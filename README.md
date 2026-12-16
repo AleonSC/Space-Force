@@ -31,7 +31,7 @@ Assets/Scripts/
                SimEvent(Buffer), UpgradeDefinition, SaveSystem, GameController, Bootstrap, ...
   Simulation/  SimulationService (+ .World: objects, launches, conjunctions, flux, breakups), Modifiers,
                BalanceSimulator, BalanceTargets
-  View/        OrbitCamera, LaunchCam, EarthView, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX),
+  View/        OrbitCamera, LaunchCam, EarthView (+ EarthSurface, Noise3D, SphereMesh), OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX),
                LaunchPreview, Trajectory, WorldSpace, ViewColors
   UI/          UIFactory, UIController, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter

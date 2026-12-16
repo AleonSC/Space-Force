@@ -5,8 +5,9 @@ using UnityEngine;
 namespace Orbital.View
 {
     /// <summary>
-    /// The Earth (procedural texture, turning at the simulation's rotation rate), its atmosphere, the launch
-    /// site, the sun, a star field and one guide ring per orbital band coloured by that band's collision risk.
+    /// The Earth (detailed procedural maps: biomes, relief, shiny oceans, a drifting cloud layer; turning at
+    /// the simulation's rotation rate), an atmosphere glow on the limb, the launch site, the sun far away in
+    /// the light's direction, a star field and one guide ring per orbital band coloured by collision risk.
     /// </summary>
     public sealed class EarthView : MonoBehaviour
     {
@@ -16,6 +17,13 @@ namespace Orbital.View
         private LineRenderer[] _rings, _bandEdges;
         private const int RingSegments = 160;
         private int _framedShell = -1;
+        /// <summary>Halo quad size relative to the limb radius (the glow extends this far past the horizon).</summary>
+        private const float HaloScale = 1.1f;
+        private const float SunDistance = 280f;
+        private Material _earthMaterial, _cloudMaterial;
+        private Texture[] _textures;
+        private Transform _clouds, _halo, _sunCore, _sunGlow;
+        private System.Threading.Tasks.Task<EarthSurface> _surfaceTask;
 
         public static EarthView Create(Transform parent, GameController controller, OrbitCamera camera)
         {
@@ -33,21 +41,40 @@ namespace Orbital.View
             var cfg = _controller.Config;
             float R = (float)cfg.earthRadius;
 
+            var sphere = SphereMesh.Build(256, 128);
             var earth = new GameObject("Globe");
             earth.transform.SetParent(transform, false);
             earth.transform.localScale = Vector3.one * (2 * R);
-            earth.AddComponent<MeshFilter>().sharedMesh = WorldSpace.Sphere;
-            var mat = WorldSpace.Lit(Color.white, 0.25f, 0f);
-            mat.mainTexture = BuildEarthTexture(512, 256);
-            earth.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            earth.AddComponent<MeshFilter>().sharedMesh = sphere;
+            _earthMaterial = WorldSpace.Lit(new Color(0.08f, 0.22f, 0.42f), 0.6f, 0f); // ocean blue until the maps are ready
+            earth.AddComponent<MeshRenderer>().sharedMaterial = _earthMaterial;
             _earth = earth.transform;
 
-            // Atmosphere: the reentry radius, where drag finishes things off.
-            var atmo = new GameObject("Atmosphere");
-            atmo.transform.SetParent(transform, false);
-            atmo.transform.localScale = Vector3.one * (2 * (float)cfg.reentryRadius);
-            atmo.AddComponent<MeshFilter>().sharedMesh = WorldSpace.Sphere;
-            atmo.AddComponent<MeshRenderer>().sharedMaterial = WorldSpace.Unlit(new Color(0.35f, 0.65f, 1f, 0.07f));
+            // Cloud layer: lit, alpha-blended, drifting slowly relative to the ground.
+            var clouds = new GameObject("Clouds");
+            clouds.transform.SetParent(transform, false);
+            clouds.transform.localScale = Vector3.one * (2 * R * 1.006f);
+            clouds.AddComponent<MeshFilter>().sharedMesh = sphere;
+            _cloudMaterial = WorldSpace.MakeFade(WorldSpace.Lit(new Color(1, 1, 1, 0), 0.1f, 0f));
+            var cr = clouds.AddComponent<MeshRenderer>();
+            cr.sharedMaterial = _cloudMaterial;
+            cr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _clouds = clouds.transform;
+
+            // Atmosphere: a glow around the limb (a camera-facing ring placed at the horizon plane).
+            var halo = new GameObject("AtmosphereGlow");
+            halo.transform.SetParent(transform, false);
+            halo.AddComponent<MeshFilter>().sharedMesh = WorldSpace.Quad;
+            var haloTex = WorldSpace.Radial("Halo", 256, r =>
+            {
+                const float limb = 1f / HaloScale;
+                if (r < limb) return Mathf.Pow(Mathf.InverseLerp(limb - 0.06f, limb, r), 2) * 0.9f;
+                return Mathf.Pow(1 - Mathf.InverseLerp(limb, 1f, r), 2.2f) * 0.9f;
+            });
+            halo.AddComponent<MeshRenderer>().sharedMaterial = WorldSpace.Unlit(new Color(0.42f, 0.68f, 1f, 0.85f), haloTex);
+            _halo = halo.transform;
+
+            _surfaceTask = EarthSurface.GenerateAsync(2048, 1024, (float)cfg.LaunchLatitude, 0f);
 
             var site = new GameObject("LaunchSite");
             site.transform.SetParent(transform, false);
@@ -56,8 +83,9 @@ namespace Orbital.View
             site.AddComponent<MeshRenderer>().sharedMaterial = WorldSpace.Lit(new Color(1f, 0.6f, 0.2f), 0.5f, 0f, new Color(1f, 0.45f, 0.1f));
             _site = site.transform;
 
-            SetupLighting();
+            var light = SetupLighting();
             BuildStars();
+            BuildSun(light);
 
             int n = cfg.shells.Length;
             _rings = new LineRenderer[n];
@@ -87,6 +115,24 @@ namespace Orbital.View
             double t = _controller.RenderTime;
             float angle = (float)(sim.Physics.EarthRotationRate * t * Mathf.Rad2Deg);
             _earth.localRotation = Quaternion.AngleAxis(-angle, Vector3.up); // ccw about north, seen from above
+            _clouds.localRotation = Quaternion.AngleAxis(-angle - (float)t * 0.35f, Vector3.up);
+
+            if (_surfaceTask != null && _surfaceTask.IsCompleted)
+            {
+                if (_surfaceTask.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) ApplySurface(_surfaceTask.Result);
+                else Debug.LogWarning("[Orbital] Earth surface generation failed: " + _surfaceTask.Exception);
+                _surfaceTask = null;
+            }
+
+            // Limb glow: the horizon seen from distance d is a circle of radius sqrt(1 - 1/d^2) at 1/d from the centre.
+            Vector3 cam = _camera.transform.position;
+            float d = Mathf.Max(1.001f, cam.magnitude / (float)_controller.Config.earthRadius);
+            Vector3 toCam = cam.normalized;
+            _halo.localPosition = toCam * ((float)_controller.Config.earthRadius / d);
+            _halo.localRotation = Quaternion.LookRotation(-toCam, _camera.transform.up);
+            _halo.localScale = Vector3.one * (2f * (float)_controller.Config.earthRadius * Mathf.Sqrt(1 - 1 / (d * d)) * HaloScale);
+            Quaternion face = Quaternion.LookRotation(_sunCore.position - cam, _camera.transform.up);
+            _sunCore.rotation = _sunGlow.rotation = face;
             _site.localPosition = WorldSpace.ToUnity(sim.SitePosition(t)) * 1.003f;
             _site.localScale = Vector3.one * _camera.PixelsAt(_site.position, 9f);
 
@@ -112,7 +158,72 @@ namespace Orbital.View
             }
         }
 
-        private static void SetupLighting()
+        /// <summary>The sun, far away in the direction the light comes from: a bright disc and a wide glow.</summary>
+        private void BuildSun(Light light)
+        {
+            Vector3 pos = -light.transform.forward * SunDistance;
+            var glowTex = WorldSpace.Radial("SunGlow", 256, r => Mathf.Pow(Mathf.Clamp01(1 - r), 2.6f));
+            var coreTex = WorldSpace.Radial("SunCore", 128, r => Mathf.Clamp01((1 - r) * 6f));
+            _sunGlow = Billboard("SunGlow", pos, 46f, WorldSpace.Unlit(new Color(1f, 0.86f, 0.55f, 0.55f), glowTex));
+            _sunCore = Billboard("SunCore", pos, 7f, WorldSpace.Unlit(new Color(1f, 0.98f, 0.9f, 1f), coreTex));
+        }
+
+        private Transform Billboard(string name, Vector3 pos, float size, Material m)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = pos;
+            go.transform.localScale = Vector3.one * size;
+            go.AddComponent<MeshFilter>().sharedMesh = WorldSpace.Quad;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = m;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return go.transform;
+        }
+
+        private void ApplySurface(EarthSurface s)
+        {
+            var albedo = new Texture2D(s.width, s.height, TextureFormat.RGBA32, true) { name = "EarthAlbedo", wrapMode = TextureWrapMode.Clamp, anisoLevel = 4 };
+            albedo.SetPixelData(s.albedo, 0);
+            albedo.Apply(true, true);
+            var normal = new Texture2D(s.width, s.height, TextureFormat.RGBA32, true, true) { name = "EarthNormal", wrapMode = TextureWrapMode.Clamp };
+            normal.SetPixelData(s.normal, 0);
+            normal.Apply(true, true);
+            var gloss = new Texture2D(s.width, s.height, TextureFormat.RGBA32, true, true) { name = "EarthGloss", wrapMode = TextureWrapMode.Clamp };
+            gloss.SetPixelData(s.gloss, 0);
+            gloss.Apply(true, true);
+            var clouds = new Texture2D(s.cloudWidth, s.cloudHeight, TextureFormat.RGBA32, true) { name = "EarthClouds", wrapMode = TextureWrapMode.Clamp };
+            clouds.SetPixelData(s.clouds, 0);
+            clouds.Apply(true, true);
+
+            var m = _earthMaterial;
+            m.color = Color.white;
+            m.mainTexture = albedo;
+            if (m.HasProperty("_BumpMap"))
+            {
+                m.SetTexture("_BumpMap", normal);
+                m.SetFloat("_BumpScale", 1f);
+                m.EnableKeyword("_NORMALMAP");
+            }
+            if (m.HasProperty("_MetallicGlossMap"))
+            {
+                m.SetTexture("_MetallicGlossMap", gloss);
+                m.SetFloat("_GlossMapScale", 1f);
+                m.EnableKeyword("_METALLICGLOSSMAP");
+            }
+            _cloudMaterial.mainTexture = clouds;
+            _cloudMaterial.color = Color.white;
+            _textures = new Texture[] { albedo, normal, gloss, clouds };
+        }
+
+        /// <summary>New Game rebuilds the views: free the big generated maps.</summary>
+        private void OnDestroy()
+        {
+            if (_textures == null) return;
+            foreach (var t in _textures) if (t != null) Destroy(t);
+        }
+
+        private static Light SetupLighting()
         {
             Light sun = null;
 #if UNITY_2022_2_OR_NEWER
@@ -128,7 +239,8 @@ namespace Orbital.View
             sun.shadows = LightShadows.None;
             sun.transform.rotation = Quaternion.Euler(38f, -50f, 0f);
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.16f, 0.18f, 0.24f);
+            RenderSettings.ambientLight = new Color(0.11f, 0.12f, 0.16f); // a dark night side, objects still visible
+            return sun;
         }
 
         private void BuildStars()
@@ -153,58 +265,6 @@ namespace Orbital.View
             go.transform.SetParent(transform, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = WorldSpace.Unlit(Color.white);
-        }
-
-        /// <summary>Equirectangular Earth-like texture: noise continents, ice caps, cloud wisps (seam-free).</summary>
-        private static Texture2D BuildEarthTexture(int w, int h)
-        {
-            var tex = new Texture2D(w, h, TextureFormat.RGB24, true) { name = "EarthProcedural", wrapMode = TextureWrapMode.Repeat };
-            var px = new Color32[w * h];
-            var ocean = new Color(0.04f, 0.16f, 0.36f);
-            var shallow = new Color(0.08f, 0.32f, 0.52f);
-            var land = new Color(0.20f, 0.40f, 0.16f);
-            var desert = new Color(0.62f, 0.54f, 0.34f);
-            var ice = new Color(0.92f, 0.95f, 0.98f);
-            for (int y = 0; y < h; y++)
-            {
-                float lat = ((y + 0.5f) / h - 0.5f) * Mathf.PI;
-                for (int x = 0; x < w; x++)
-                {
-                    float lon = (x + 0.5f) / w * Mathf.PI * 2;
-                    var p = new Vector3(Mathf.Cos(lat) * Mathf.Cos(lon), Mathf.Sin(lat), Mathf.Cos(lat) * Mathf.Sin(lon));
-                    float n = Fbm(p * 1.6f, 5);
-                    float dry = Fbm(p * 3.1f + new Vector3(9, 3, 1), 3);
-                    float clouds = Fbm(p * 4.5f + new Vector3(-4, 7, 2), 4);
-                    Color c;
-                    if (n < 0.5f) c = Color.Lerp(ocean, shallow, Mathf.InverseLerp(0.38f, 0.5f, n));
-                    else c = Color.Lerp(land, desert, Mathf.Clamp01((dry - 0.45f) * 4f) * (1 - Mathf.Abs(lat) / 1.2f));
-                    float polar = Mathf.Abs(lat) / (Mathf.PI * 0.5f);
-                    if (polar > 0.86f + (n - 0.5f) * 0.1f) c = ice;
-                    float cl = Mathf.Clamp01((clouds - 0.56f) * 3.5f);
-                    c = Color.Lerp(c, Color.white, cl * 0.75f);
-                    px[y * w + x] = c;
-                }
-            }
-            tex.SetPixels32(px);
-            tex.Apply(true);
-            return tex;
-        }
-
-        private static float Fbm(Vector3 p, int octaves)
-        {
-            float sum = 0, amp = 0.5f, norm = 0;
-            for (int o = 0; o < octaves; o++)
-            {
-                // Three orthogonal 2D slices of Perlin noise: continuous over the sphere (no seam at the date line).
-                float v = (Mathf.PerlinNoise(p.x + 31.4f, p.y + 12.7f) + Mathf.PerlinNoise(p.y + 5.2f, p.z + 47.1f) +
-                           Mathf.PerlinNoise(p.z + 21.9f, p.x + 3.3f)) / 3f;
-                sum += v * amp;
-                norm += amp;
-                amp *= 0.5f;
-                p *= 2.03f;
-            }
-            float r = sum / norm;
-            return Mathf.Clamp01((r - 0.5f) * 2.2f + 0.5f);
         }
     }
 }
