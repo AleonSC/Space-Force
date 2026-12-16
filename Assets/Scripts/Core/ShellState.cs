@@ -15,6 +15,8 @@ namespace Orbital.Core
         /// Count = number of satellites.
         /// </summary>
         public List<double> satelliteExpiry = new List<double>();
+        /// <summary>Launch mods (<see cref="LaunchMod"/> bitmask) of each satellite, parallel to satelliteExpiry.</summary>
+        public List<int> satelliteMods = new List<int>();
 
         public int totalLaunches;
         /// <summary>Launches destroyed by debris on the way up.</summary>

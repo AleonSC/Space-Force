@@ -34,6 +34,8 @@ namespace Orbital.UI
         private EventLogView _log;
         private Button _launchButton, _cleanButton;
         private HoldButton _launchHold;
+        private Image[] _modBgs;
+        private BufferedText[] _modLabels;
 #if ENABLE_LEGACY_INPUT_MANAGER
         private bool _spaceHeld, _spaceCancelled;
         private float _spaceDownTime;
@@ -137,7 +139,24 @@ namespace Orbital.UI
             x += 256;
 
             _autoLaunch = new BufferedText(UIFactory.Text("AutoLaunch", bar, 18, UIFactory.TextColor, TextAlignmentOptions.TopLeft));
-            UIFactory.Place(_autoLaunch.Target.rectTransform, x, y, 460, h);
+            UIFactory.Place(_autoLaunch.Target.rectTransform, x, y, 300, h);
+            x += 308;
+
+            // Launch loadout: 2x2 toggles, applied to every launch (manual and auto).
+            _modBgs = new Image[LaunchMods.Count];
+            _modLabels = new BufferedText[LaunchMods.Count];
+            const float modW = 196, gap = 6;
+            float modH = (h - gap) * 0.5f;
+            for (int i = 0; i < LaunchMods.Count; i++)
+            {
+                var mod = LaunchMods.At(i);
+                UIFactory.Button("Mod " + mod, bar, UIFactory.RowColor, () => _controller.Sim.ToggleLaunchMod(mod), out var bg);
+                UIFactory.Place(bg.rectTransform, x + (i % 2) * (modW + gap), y + (i / 2) * (modH + gap), modW, modH);
+                var t = UIFactory.Text("Label", bg.transform, 15, UIFactory.TextColor, TextAlignmentOptions.Center);
+                UIFactory.Stretch(t.rectTransform, 4, 2, 4, 2);
+                _modBgs[i] = bg;
+                _modLabels[i] = new BufferedText(t);
+            }
         }
 
         private void BuildEventLog(RectTransform root)
@@ -270,6 +289,12 @@ namespace Orbital.UI
             _cleanCooldown.fillAmount = (float)(state.cleanCooldown / sim.Config.manualCleanCooldown);
             SetInteractable(_cleanButton, sim.CanClean(shell));
 
+            for (int i = 0; i < _modBgs.Length; i++)
+            {
+                Color target = sim.HasLaunchMod(LaunchMods.At(i)) ? new Color(0.16f, 0.5f, 0.42f, 1f) : UIFactory.RowColor;
+                if (_modBgs[i].color != target) _modBgs[i].color = target;
+            }
+
             for (int i = 0; i < _shellButtonBgs.Length; i++)
             {
                 Color target = i == shell ? new Color(0.2f, 0.42f, 0.7f, 1f) : UIFactory.RowColor;
@@ -322,6 +347,24 @@ namespace Orbital.UI
             l.Append("Fail risk ").AppendPercent(fail).Append("</color>");
             l.Append(_controller.LaunchPreviewHeld ? "  <color=#ffffff>release to launch</color>" : "  <color=#c8d0e0>hold to preview</color>");
             _launchLabel.Commit();
+
+            for (int i = 0; i < _modLabels.Length; i++)
+            {
+                var mod = LaunchMods.At(i);
+                bool on = sim.HasLaunchMod(mod);
+                var m = _modLabels[i].Begin();
+                m.Append(on ? "<b><color=#9fffd8>[x] " : "<b>[ ] ").Append(LaunchMods.Name(mod)).Append(on ? "</color></b>" : "</b>");
+                m.Append("\n<size=12><color=#ffd0b0>+").AppendPercent(cfg.LaunchModCost(mod)).Append(" cost</color> ");
+                switch (mod)
+                {
+                    case LaunchMod.Shield: m.Append("fail x").AppendFixed1(cfg.shieldFailureMultiplier).Append(", sat saves ").AppendPercent(cfg.shieldSatelliteSaveChance); break;
+                    case LaunchMod.ReusableBooster: m.Append("launch debris -").AppendPercent(1 - cfg.reusableBoosterDebrisMultiplier); break;
+                    case LaunchMod.StageDisposal: m.Append("launch debris -").AppendPercent(1 - cfg.stageDisposalDebrisMultiplier); break;
+                    case LaunchMod.DeorbitKit: m.Append("no debris at end of life"); break;
+                }
+                m.Append("</size>");
+                _modLabels[i].Commit();
+            }
 
             var c = _cleanLabel.Begin();
             c.Append("<b>CLEAN</b> ").Append(cfg.shells[shell].name).Append("  <size=16>[C]</size>\n<size=18>-")

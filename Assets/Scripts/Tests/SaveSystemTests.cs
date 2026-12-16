@@ -32,6 +32,8 @@ namespace Orbital.Tests
             var sim = new SimulationService(_config, state);
             sim.Launch(0);
             sim.Advance(5);
+            sim.ToggleLaunchMod(LaunchMod.Shield);
+            sim.ToggleLaunchMod(LaunchMod.DeorbitKit);
             sim.Launch(0);
             sim.BuyUpgrade(_config.FindUpgradeIndex("launch_cooldown"));
             sim.SelectShell(1);
@@ -104,6 +106,7 @@ namespace Orbital.Tests
             Assert.AreEqual(a.selectedShell, b.selectedShell);
             Assert.AreEqual(a.launchCooldown, b.launchCooldown, 1e-6);
             Assert.AreEqual(a.rngState, b.rngState);
+            Assert.AreEqual(a.launchMods, b.launchMods);
             Assert.AreEqual(a.shells.Length, b.shells.Length);
             for (int i = 0; i < a.shells.Length; i++)
             {
@@ -113,6 +116,7 @@ namespace Orbital.Tests
                 Assert.AreEqual(a.shells[i].satelliteExpiry.Count, b.shells[i].satelliteExpiry.Count);
                 for (int k = 0; k < a.shells[i].satelliteExpiry.Count; k++)
                     Assert.AreEqual(a.shells[i].satelliteExpiry[k], b.shells[i].satelliteExpiry[k], 1e-6);
+                CollectionAssert.AreEqual(a.shells[i].satelliteMods, b.shells[i].satelliteMods);
             }
             Assert.AreEqual(a.upgrades.Count, b.upgrades.Count);
             for (int i = 0; i < a.upgrades.Count; i++)

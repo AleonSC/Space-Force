@@ -59,10 +59,31 @@ namespace Orbital.Simulation
         public double GetLaunchCost(int shell)
         {
             var sc = Config.shells[shell];
-            return sc.launchCost * Math.Pow(sc.launchCostGrowth, State.shells[shell].SatelliteCount) * Mods.launchCostMultiplier;
+            return sc.launchCost * Math.Pow(sc.launchCostGrowth, State.shells[shell].SatelliteCount) * Mods.launchCostMultiplier
+                   * (1 + GetLaunchModCostFraction());
         }
 
-        public double GetLaunchDebris(int shell) => Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier;
+        /// <summary>Extra launch cost from the loadout, as a fraction of the base cost.</summary>
+        public double GetLaunchModCostFraction()
+        {
+            double extra = 0;
+            for (int i = 0; i < LaunchMods.Count; i++)
+                if (HasLaunchMod(LaunchMods.At(i))) extra += Config.LaunchModCost(LaunchMods.At(i));
+            return extra;
+        }
+
+        public bool HasLaunchMod(LaunchMod mod) => LaunchMods.Has(State.launchMods, mod);
+
+        /// <summary>Fits or removes a mod from the launch loadout (applies to manual and auto launches).</summary>
+        public void ToggleLaunchMod(LaunchMod mod) => State.launchMods ^= (int)mod;
+
+        public double GetLaunchDebris(int shell)
+        {
+            double debris = Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier;
+            if (HasLaunchMod(LaunchMod.ReusableBooster)) debris *= Config.reusableBoosterDebrisMultiplier;
+            if (HasLaunchMod(LaunchMod.StageDisposal)) debris *= Config.stageDisposalDebrisMultiplier;
+            return debris;
+        }
 
         /// <summary>
         /// Chance that a launch into this shell is struck by debris during orbit insertion: scales with the shell's
@@ -71,6 +92,7 @@ namespace Orbital.Simulation
         public double GetLaunchFailureChance(int shell)
         {
             double chance = Math.Min(Config.launchFailureMax, Config.launchFailureRiskScale * GetRisk(shell));
+            if (HasLaunchMod(LaunchMod.Shield)) chance *= Config.shieldFailureMultiplier;
             return chance * (1 - Mods.dodgeChance * Mods.trackedFraction);
         }
 
@@ -206,11 +228,12 @@ namespace Orbital.Simulation
                 // Destroyed by debris on the way to orbit: no satellite, and the rocket + payload become debris.
                 s.debris += Config.launchFailureDebris;
                 s.launchFailures++;
-                Push(type, shell, 1, 0.15 + 0.75 * NextDouble()); // value = failed, value2 = where in the transfer
+                Push(type, shell, 1, 0.15 + 0.75 * NextDouble(), State.launchMods); // value = failed, value2 = where in the transfer
                 return;
             }
             s.satelliteExpiry.Add(State.simTime + Config.shells[shell].satelliteLifespan * Mods.lifespanMultiplier);
-            Push(type, shell, 0);
+            s.satelliteMods.Add(State.launchMods);
+            Push(type, shell, 0, 0, State.launchMods);
         }
 
         private void TickShell(int index, double dt)
@@ -223,7 +246,8 @@ namespace Orbital.Simulation
             while (sats.Count > 0 && sats[0] <= State.simTime)
             {
                 sats.RemoveAt(0);
-                if (Mods.deorbitChance > 0 && NextDouble() < Mods.deorbitChance)
+                int mods = TakeSatelliteMods(s, 0);
+                if (LaunchMods.Has(mods, LaunchMod.DeorbitKit) || Mods.deorbitChance > 0 && NextDouble() < Mods.deorbitChance)
                     Push(SimEventType.SatelliteDeorbited, index, 0);
                 else
                 {
@@ -284,7 +308,15 @@ namespace Orbital.Simulation
                 }
                 int victim = (int)(NextDouble() * satCount);
                 if (victim >= satCount) victim = satCount - 1;
+                if (LaunchMods.Has(SatelliteModsAt(s, victim), LaunchMod.Shield) && NextDouble() < Config.shieldSatelliteSaveChance)
+                {
+                    // The shield stops the piece: the satellite survives, the impactor is destroyed in the shield.
+                    s.totalCollisions++;
+                    Push(SimEventType.ShieldHit, index, 0);
+                    return;
+                }
                 s.satelliteExpiry.RemoveAt(victim); // keeps ascending order
+                TakeSatelliteMods(s, victim);
                 s.debris += Config.fragmentsPerSatelliteHit;
                 s.totalCollisions++;
                 s.satellitesLost++;
@@ -296,6 +328,76 @@ namespace Orbital.Simulation
                 s.totalCollisions++;
                 Push(SimEventType.DebrisCollision, index, Config.fragmentsPerDebrisHit);
             }
+        }
+
+        private static int SatelliteModsAt(ShellState s, int index) =>
+            index < s.satelliteMods.Count ? s.satelliteMods[index] : 0;
+
+        /// <summary>Removes and returns the mods of satellite <paramref name="index"/> (call with the expiry removal).</summary>
+        private static int TakeSatelliteMods(ShellState s, int index)
+        {
+            if (index >= s.satelliteMods.Count) return 0;
+            int mods = s.satelliteMods[index];
+            s.satelliteMods.RemoveAt(index);
+            return mods;
+        }
+
+        // ------------------------------------------------------------------ physical contacts (reported by the view)
+
+        /// <summary>
+        /// A piece of debris physically struck one of this shell's satellites. A shielded satellite may survive;
+        /// otherwise it is destroyed exactly like a simulated satellite collision. The event's value2 = 1 marks
+        /// it as already shown (views must not animate it again).
+        /// </summary>
+        public StrikeResult ReportSatelliteStrike(int shell)
+        {
+            if (!ValidShell(shell)) return StrikeResult.None;
+            var s = State.shells[shell];
+            int count = s.SatelliteCount;
+            if (count == 0) return StrikeResult.None;
+            int victim = Math.Min(count - 1, (int)(NextDouble() * count));
+            s.totalCollisions++;
+            if (LaunchMods.Has(SatelliteModsAt(s, victim), LaunchMod.Shield) && NextDouble() < Config.shieldSatelliteSaveChance)
+            {
+                Push(SimEventType.ShieldHit, shell, 0, 1);
+                return StrikeResult.Shielded;
+            }
+            s.satelliteExpiry.RemoveAt(victim);
+            TakeSatelliteMods(s, victim);
+            s.debris += Config.fragmentsPerSatelliteHit;
+            s.satellitesLost++;
+            Push(SimEventType.SatelliteDestroyed, shell, Config.fragmentsPerSatelliteHit, 1);
+            RefreshDerived();
+            return StrikeResult.Destroyed;
+        }
+
+        /// <summary>
+        /// A rocket on its way to <paramref name="shell"/> physically struck debris. With a shield it may survive;
+        /// otherwise the launch is lost: its satellite (already counted at launch) is removed and the wreckage
+        /// becomes debris.
+        /// </summary>
+        public StrikeResult ReportLaunchStrike(int shell, int launchMods)
+        {
+            if (!ValidShell(shell)) return StrikeResult.None;
+            var s = State.shells[shell];
+            if (LaunchMods.Has(launchMods, LaunchMod.Shield) && NextDouble() < Config.shieldSatelliteSaveChance)
+            {
+                Push(SimEventType.ShieldHit, shell, 0, 1);
+                return StrikeResult.Shielded;
+            }
+            // Remove the newest satellite with this loadout (the one riding this rocket).
+            for (int i = s.SatelliteCount - 1; i >= 0; i--)
+            {
+                if (SatelliteModsAt(s, i) != launchMods) continue;
+                s.satelliteExpiry.RemoveAt(i);
+                TakeSatelliteMods(s, i);
+                break;
+            }
+            s.debris += Config.launchFailureDebris;
+            s.launchFailures++;
+            Push(SimEventType.LaunchLost, shell, 1, 1);
+            RefreshDerived();
+            return StrikeResult.Destroyed;
         }
 
         private void RefreshDerived()
@@ -324,10 +426,10 @@ namespace Orbital.Simulation
             return x / 4294967296.0;
         }
 
-        private void Push(SimEventType type, int shell, double value, double value2 = 0)
+        private void Push(SimEventType type, int shell, double value, double value2 = 0, int flags = 0)
         {
             if (!Events.Enabled) return;
-            Events.Push(new SimEvent { type = type, shell = shell, time = State.simTime, value = value, value2 = value2 });
+            Events.Push(new SimEvent { type = type, shell = shell, time = State.simTime, value = value, value2 = value2, flags = flags });
         }
     }
 }

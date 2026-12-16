@@ -50,8 +50,10 @@ namespace Orbital.View
                 switch (e.type)
                 {
                     case SimEventType.Launch:
-                    case SimEventType.AutoLaunch: _launches.Fire(e.shell, e.value > 0, (float)e.value2); break;
-                    case SimEventType.SatelliteDestroyed: _collisions.SatelliteDestroyed(e.shell); break;
+                    case SimEventType.AutoLaunch: _launches.Fire(e.shell, e.value > 0, (float)e.value2, e.flags); break;
+                    // value2 = 1: a physical contact the views already showed.
+                    case SimEventType.SatelliteDestroyed: if (e.value2 == 0) _collisions.SatelliteDestroyed(e.shell); break;
+                    case SimEventType.ShieldHit: if (e.value2 == 0) _collisions.ShieldHit(e.shell); break;
                     case SimEventType.DebrisCollision: _collisions.DebrisCollision(e.shell); break;
                     case SimEventType.Dodge: _collisions.Dodge(e.shell); break;
                     case SimEventType.SatelliteExpired: Expire(e.shell); break;

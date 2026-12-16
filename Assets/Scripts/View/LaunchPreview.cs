@@ -97,7 +97,9 @@ namespace Orbital.View
             float pulse = 0.75f + 0.25f * Mathf.Sin(Time.unscaledTime * Mathf.Lerp(3f, 12f, t));
 
             BuildPath(plan, out Vector2 fairingPos, out Vector2 insertion);
-            BuildStageOrbit(plan);
+            // A reusable booster flies home: no first-stage orbit to show.
+            if (sim.HasLaunchMod(LaunchMod.ReusableBooster)) _stageOrbit.positionCount = 0;
+            else BuildStageOrbit(plan);
 
             Color pathColor = new Color(c.r, c.g, c.b, 0.85f * _alpha * pulse);
             _path.startColor = new Color(c.r, c.g, c.b, 0.25f * _alpha);

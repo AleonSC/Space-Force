@@ -33,6 +33,8 @@ namespace Orbital.Core
 
         /// <summary>Target shell for manual and auto launches / manual clean.</summary>
         public int selectedShell;
+        /// <summary>Launch loadout: <see cref="LaunchMod"/> bitmask fitted to every launch.</summary>
+        public int launchMods;
         public double launchCooldown;
         public double cleanCooldown;
         public double autoLaunchTimer;
@@ -65,6 +67,10 @@ namespace Orbital.Core
             {
                 if (shells[i] == null) shells[i] = new ShellState();
                 if (shells[i].satelliteExpiry == null) shells[i].satelliteExpiry = new List<double>();
+                if (shells[i].satelliteMods == null) shells[i].satelliteMods = new List<int>();
+                var mods = shells[i].satelliteMods; // older saves: no mods
+                while (mods.Count < shells[i].satelliteExpiry.Count) mods.Add(0);
+                if (mods.Count > shells[i].satelliteExpiry.Count) mods.RemoveRange(shells[i].satelliteExpiry.Count, mods.Count - shells[i].satelliteExpiry.Count);
             }
 
             var old = upgrades ?? new List<UpgradeLevel>();

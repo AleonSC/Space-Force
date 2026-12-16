@@ -48,7 +48,8 @@ namespace Orbital.Core
             PhysicsBodies.SetDragProfile(ringRadii, ringDrag);
             var launches = LaunchView.Create(world.transform, controller, shells, bodies, fx);
             LaunchPreview.Create(world.transform, controller, launches);
-            var collisions = CollisionView.Create(world.transform, shells, bodies, fx);
+            var collisions = CollisionView.Create(world.transform, controller, shells, bodies, fx);
+            launches.SetCollisions(collisions);
             var beams = CleanupBeams.Create(world.transform, shells, fx, bodies, s => controller.Sim.Mods.cleanupRate[s]);
             VisualEventRouter.Create(world.transform, controller, shells, launches, collisions, beams, bodies, fx);
 

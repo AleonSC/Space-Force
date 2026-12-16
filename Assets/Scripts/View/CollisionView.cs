@@ -33,7 +33,7 @@ namespace Orbital.View
         /// </summary>
         private const float CloudParticleWeight = 0.25f;
 
-        private enum Kind { Satellite, Debris, Dodge }
+        private enum Kind { Satellite, Debris, Dodge, Shield }
 
         private struct Impact
         {
@@ -51,6 +51,7 @@ namespace Orbital.View
         public const float SatelliteRadius = 0.035f;
         private readonly int[] _overlaps = new int[8];
 
+        private Orbital.Core.GameController _controller;
         private ShellView[] _shells;
         private PhysicsBodies _bodies;
         private ParticleFx _fx;
@@ -64,11 +65,12 @@ namespace Orbital.View
         private static readonly Color ImpactorColor = new Color(1f, 0.6f, 0.35f);
         private static readonly Color DodgeColor = new Color(0.45f, 0.9f, 1f);
 
-        public static CollisionView Create(Transform parent, ShellView[] shells, PhysicsBodies bodies, ParticleFx fx)
+        public static CollisionView Create(Transform parent, Orbital.Core.GameController controller, ShellView[] shells, PhysicsBodies bodies, ParticleFx fx)
         {
             var go = new GameObject("Collisions");
             go.transform.SetParent(parent, false);
             var view = go.AddComponent<CollisionView>();
+            view._controller = controller;
             view._shells = shells;
             view._bodies = bodies;
             view._fx = fx;
@@ -144,6 +146,23 @@ namespace Orbital.View
             };
         }
 
+        /// <summary>Simulated hit on a shielded satellite that survived: the impactor is stopped by the shield.</summary>
+        public void ShieldHit(int shell)
+        {
+            var view = _shells[shell];
+            int slot = FreeSlot();
+            int sat = view.RandomVisibleSlot(_rng);
+            if (slot < 0 || sat < 0) return;
+            float hitTime = ShellView.Now + ImpactDelay;
+            Vector2 hit = view.SlotPosition(sat, hitTime);
+            int imp = LaunchImpactor(hit, view.SlotVelocity(sat, hitTime), 0f);
+            _impacts[slot] = new Impact
+            {
+                active = true, kind = Kind.Shield, shell = shell, slot = sat, hitTime = hitTime, hitPos = hit,
+                impactor = imp, impactorSerial = _bodies.SerialOf(imp), target = -1
+            };
+        }
+
         public void Dodge(int shell)
         {
             var view = _shells[shell];
@@ -174,9 +193,13 @@ namespace Orbital.View
             HitDerelict(sb >= 0 ? sb : NearestShell(pb.magnitude), b, va);
         }
 
-        /// <summary>Debris that runs into a satellite glances off its shielding (or vaporises if small).</summary>
+        /// <summary>
+        /// Debris that touches a satellite collides with it. The simulation decides the outcome (a shielded
+        /// satellite may survive); either way the debris piece takes the hit itself.
+        /// </summary>
         private void SatelliteContacts(float now)
         {
+            var sim = _controller.Sim;
             for (int s = 0; s < _shells.Length; s++)
             {
                 var view = _shells[s];
@@ -186,9 +209,50 @@ namespace Orbital.View
                     int n = _bodies.Overlapping(p, SatelliteRadius, _overlaps);
                     if (n == 0) continue;
                     Vector2 v = view.SlotVelocity(k, now);
-                    for (int j = 0; j < n; j++) _bodies.StrikeHeavy(_overlaps[j], p, SatelliteRadius, v, VaporiseBelowSize);
+                    int body = -1;
+                    for (int j = 0; j < n && body < 0; j++)
+                    {
+                        _bodies.GetState(_overlaps[j], out Vector2 bp, out Vector2 bv, out _, out _, out _);
+                        if (Vector2.Dot(bp - p, bv - v) < 0f) body = _overlaps[j]; // approaching
+                    }
+                    if (body < 0) continue;
+
+                    _bodies.GetState(body, out _, out Vector2 bodyVel, out _, out _, out _);
+                    _bodies.MarkHit(body);
+                    var result = sim.ReportSatelliteStrike(s);
+                    if (result == Orbital.Core.StrikeResult.Destroyed)
+                    {
+                        view.RemoveSlot(k);
+                        _fx.Flash(p, new Color(1f, 0.85f, 0.55f), 0.85f, 0.45f);
+                        _fx.Flash(p, Color.white, 0.3f, 0.15f);
+                        _fx.SmokeBurst(p, v * 0.95f, 5, 0.1f, new Color(0.55f, 0.5f, 0.5f, 0.5f));
+                        BreakUp(s, p, v, bodyVel, 10, 0.5f, 1.4f, 0.45f, SatColor);
+                        HitDerelict(ShellOrNearest(body), body, v);
+                        break; // slots were reshuffled: check the rest of this shell next frame
+                    }
+                    if (result == Orbital.Core.StrikeResult.Shielded) ShieldFlash(p, v);
+                    HitDerelict(ShellOrNearest(body), body, v);
                 }
             }
+        }
+
+        /// <summary>A body collided with something else (e.g. a rocket moving at <paramref name="otherVel"/>).</summary>
+        public void StrikeBody(int body, Vector2 otherVel) => HitDerelict(ShellOrNearest(body), body, otherVel);
+
+        /// <summary>A shield stops a piece of debris: a cyan bubble lights up around the satellite.</summary>
+        public void ShieldFlash(Vector2 pos, Vector2 vel)
+        {
+            _fx.Flash(pos, new Color(0.45f, 0.85f, 1f), 0.5f, 0.35f);
+            _fx.Flash(pos, Color.white, 0.18f, 0.12f);
+            _fx.Sparks(pos, vel, 12, 0.5f, new Color(0.6f, 0.9f, 1f));
+        }
+
+        private int ShellOrNearest(int body)
+        {
+            int s = _bodies.ShellOf(body);
+            if (s >= 0) return s;
+            _bodies.GetState(body, out Vector2 p, out _, out _, out _, out _);
+            return NearestShell(p.magnitude);
         }
 
         private int NearestShell(float radius)
@@ -243,7 +307,12 @@ namespace Orbital.View
                     _bodies.Destroy(im.impactor); // the impactor is consumed in the collision
                 }
 
-                if (im.kind == Kind.Satellite)
+                if (im.kind == Kind.Shield)
+                {
+                    Vector2 p = im.slot < view.VisibleSatellites ? view.SlotPosition(im.slot, now) : im.hitPos;
+                    ShieldFlash(p, im.slot < view.VisibleSatellites ? view.SlotVelocity(im.slot, now) : impactorVel);
+                }
+                else if (im.kind == Kind.Satellite)
                 {
                     Vector2 pos = view.GhostPosition(im.ghost, now);
                     Vector2 vel = view.GhostVelocity(im.ghost, now);

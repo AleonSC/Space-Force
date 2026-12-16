@@ -50,6 +50,18 @@ namespace Orbital.Core
         [Tooltip("Extra debris when a launch is destroyed by debris (the rocket and payload break up).")]
         public double launchFailureDebris = 6;
 
+        [Header("Launch mods (cost = fraction of the base launch cost)")]
+        public double shieldCost = 0.5;
+        [Tooltip("Launch failure chance multiplier with a debris shield.")]
+        public double shieldFailureMultiplier = 0.3;
+        [Tooltip("Chance a shielded satellite survives a debris hit.")]
+        public double shieldSatelliteSaveChance = 0.6;
+        public double reusableBoosterCost = 0.25;
+        public double reusableBoosterDebrisMultiplier = 0.65;
+        public double stageDisposalCost = 0.15;
+        public double stageDisposalDebrisMultiplier = 0.75;
+        public double deorbitKitCost = 0.2;
+
         [Header("Satellites")]
         [Tooltip("Debris created when a satellite reaches end of life without deorbit tech.")]
         public double expiredSatelliteDebris = 2;
@@ -72,6 +84,18 @@ namespace Orbital.Core
         public UpgradeDefinition[] upgrades = CreateDefaultUpgrades();
 
         public double TickInterval => 1.0 / ticksPerSecond;
+
+        public double LaunchModCost(LaunchMod mod)
+        {
+            switch (mod)
+            {
+                case LaunchMod.Shield: return shieldCost;
+                case LaunchMod.ReusableBooster: return reusableBoosterCost;
+                case LaunchMod.StageDisposal: return stageDisposalCost;
+                case LaunchMod.DeorbitKit: return deorbitKitCost;
+                default: return 0;
+            }
+        }
         public int ShellCount => shells.Length;
 
         /// <summary>Loads Resources/GameConfig if present, otherwise builds an in-memory default instance.</summary>

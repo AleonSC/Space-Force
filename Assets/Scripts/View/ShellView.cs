@@ -245,6 +245,25 @@ namespace Orbital.View
             return true;
         }
 
+        /// <summary>
+        /// The sim just removed one satellite because of a physical contact with the drawn slot
+        /// <paramref name="slot"/>: that slot takes over the top slot's orbit, and the top slot stops being drawn.
+        /// </summary>
+        public void RemoveSlot(int slot)
+        {
+            if (_cursor <= 0 || slot < 0 || slot >= _cursor) return;
+            int top = --_cursor;
+            _satPhase[slot] = _satPhase[top];
+            _satRadius[slot] = _satRadius[top];
+            _satOmega[slot] = _satOmega[top];
+        }
+
+        /// <summary>A launch riding a rocket was lost (the sim already removed its satellite).</summary>
+        public void CancelArrival()
+        {
+            if (_pending > 0) _pending--;
+        }
+
         public int AddGhost(float phase, float radius, float omega)
         {
             for (int i = 0; i < MaxGhosts; i++)

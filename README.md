@@ -30,7 +30,12 @@ The world view has its own gravity model (`OrbitalMechanics`, Earth at the origi
 - **Launch failures**: the simulation can fail a launch. The chance is `min(launchFailureMax, launchFailureRiskScale * risk)`, reduced by dodge x tracking upgrades. A failed launch delivers no satellite and adds `launchFailureDebris` extra debris. In the view, a debris impactor strikes the rocket mid-transfer and it breaks up into wrecks and fragments.
 - **Trajectory preview**: holding Launch draws the exact planned flight. It shows the ascent and transfer path, the stage-separation point, the orbit the first stage is left on, the fairing jettison point and the insertion point. The path is colored by failure risk.
 - **Collisions**: an impactor, a real debris body on a crossing orbit, hits the actual target. Satellites and wrecks break into fragments that carry real momentum onto new orbits. Big fragments shatter into smaller ones, and fragments below a size threshold are vaporized completely.
-- **Real contacts**: wrecks, spent stages, fairings and fragments physically collide. A grid broadphase finds overlapping, approaching pairs every frame. Fast contacts are impacts: wrecks break up, big fragments shatter, small ones vaporize. Slow contacts bounce and exchange momentum. Debris that runs into a satellite or a rocket in flight glances off its shielding with sparks, or vaporizes if it is a small fragment. Satellite and launch losses still come from the simulation, so balance holds.
+- **Real contacts**: every contact is a collision. A grid broadphase finds overlapping, approaching bodies every frame. Wrecks break up, big fragments shatter, and small ones vaporize. Debris that touches a satellite or a rocket in flight hits it, and the result is reported to the simulation: the satellite or launch is lost unless a debris shield saves it. The breakup then adds more debris. The headless simulation (balance tool, offline progress) still uses its statistical collision model only.
+- **Launch mods** (loadout toggles in the bottom bar, applied to manual and auto launches, each adds a fraction of the base cost):
+  - *Debris Shield*: launch failure x0.3. Shielded rockets and satellites survive 60% of hits, shown as a cyan shield flash.
+  - *Reusable Booster*: the first stage flies back and lands on the pad. Launch debris -35%.
+  - *Stage Disposal*: the upper stage burns back into the atmosphere after insertion. Launch debris -25%.
+  - *Deorbit Kit*: the satellite deorbits cleanly at end of life instead of becoming debris.
 - **Debris never fades**: upper stages, dead satellites, fragments and missed impactors all stay in orbit. They leave only physically: drag-driven reentry (LEO quickly, MEO slowly, GEO never), deorbit pushes from cleanup lasers, or destruction in a collision. When the simulation's debris count drops, the removed cloud pieces visibly fall and burn up, or vaporize.
 - **Other events**: dodges show an avoidance burn and a near miss. Expired satellites tumble dead in orbit. Deorbit tech fires a retro-burn and the satellite reenters. Cleaning fires laser beams at individual debris pieces.
 - **Debris**: each piece follows its own ellipse.
@@ -42,7 +47,7 @@ The simulation stays the single source of truth; these visuals never change it.
 - **Delete Save File** / **Open Save Folder**.
 
 ## Tests
-Window > General > Test Runner > EditMode > Run All. Covers collision scaling, launch failure rate and wreckage, drag decay, save/load round trip, determinism after load, offline cap, number formatting, and a balance-target regression test.
+Window > General > Test Runner > EditMode > Run All. Covers collision scaling, launch failure rate and wreckage, launch mods, physical strikes, drag decay, save/load round trip, determinism after load, offline cap, number formatting, and a balance-target regression test.
 
 ## Balance model
 - Collisions per second = `collisionRate * (debris/capacity)^2`. Risk shown in the UI = `(debris/capacity)^2`.

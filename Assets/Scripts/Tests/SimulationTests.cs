@@ -80,6 +80,71 @@ namespace Orbital.Tests
             Assert.AreEqual(0.5, sim.GetLaunchFailureChance(0), 1e-9);
         }
 
+        // ------------------------------------------------------------------ launch mods and physical strikes
+
+        [Test]
+        public void LaunchMods_AddCost_AndCutLaunchDebris()
+        {
+            var sim = NewSim(TestConfigs.StationaryShell(), 0);
+            double cost = sim.GetLaunchCost(0), debris = sim.GetLaunchDebris(0);
+            sim.ToggleLaunchMod(LaunchMod.ReusableBooster);
+            sim.ToggleLaunchMod(LaunchMod.StageDisposal);
+            var c = sim.Config;
+            Assert.AreEqual(cost * (1 + c.reusableBoosterCost + c.stageDisposalCost), sim.GetLaunchCost(0), 1e-9);
+            Assert.AreEqual(debris * c.reusableBoosterDebrisMultiplier * c.stageDisposalDebrisMultiplier, sim.GetLaunchDebris(0), 1e-9);
+            sim.ToggleLaunchMod(LaunchMod.ReusableBooster);
+            Assert.IsFalse(sim.HasLaunchMod(LaunchMod.ReusableBooster), "toggling twice removes the mod");
+        }
+
+        [Test]
+        public void DeorbitKit_SatelliteLeavesNoDebrisAtEndOfLife()
+        {
+            var sim = NewSim(TestConfigs.StationaryShell(collisionRate: 0), 0);
+            sim.Config.shells[0].launchDebris = 0;
+            sim.Config.shells[0].satelliteLifespan = 5;
+            sim.ToggleLaunchMod(LaunchMod.DeorbitKit);
+            LaunchMany(sim, 3);
+            sim.Advance(10);
+            Assert.AreEqual(0, sim.State.shells[0].SatelliteCount);
+            Assert.AreEqual(0, sim.State.shells[0].debris, 1e-9, "kit-equipped satellites deorbit cleanly");
+        }
+
+        [Test]
+        public void PhysicalStrikes_ShieldSavesSome_UnshieldedAlwaysLost()
+        {
+            var sim = NewSim(TestConfigs.StationaryShell(), 0);
+            sim.Config.shells[0].launchDebris = 0;
+            LaunchMany(sim, 50);
+            for (int i = 0; i < 50; i++) Assert.AreEqual(StrikeResult.Destroyed, sim.ReportSatelliteStrike(0));
+            Assert.AreEqual(StrikeResult.None, sim.ReportSatelliteStrike(0), "no satellites left");
+            Assert.AreEqual(50 * sim.Config.fragmentsPerSatelliteHit, sim.State.shells[0].debris, 1e-9);
+
+            sim.State.shells[0].debris = 0; // no launch failures while stocking up
+            sim.ToggleLaunchMod(LaunchMod.Shield);
+            LaunchMany(sim, 2000);
+            int saved = 0;
+            for (int i = 0; i < 1000; i++)
+                if (sim.ReportSatelliteStrike(0) == StrikeResult.Shielded) saved++;
+            Assert.AreEqual(sim.Config.shieldSatelliteSaveChance, saved / 1000.0, 0.05);
+            Assert.AreEqual(sim.State.shells[0].satelliteExpiry.Count, sim.State.shells[0].satelliteMods.Count);
+        }
+
+        [Test]
+        public void PhysicalLaunchStrike_RemovesThatLaunchsSatellite_AndAddsWreckage()
+        {
+            var sim = NewSim(TestConfigs.StationaryShell(), 0);
+            sim.Config.shells[0].launchDebris = 0;
+            LaunchMany(sim, 1);
+            sim.ToggleLaunchMod(LaunchMod.DeorbitKit);
+            LaunchMany(sim, 1);
+            Assert.AreEqual(StrikeResult.Destroyed, sim.ReportLaunchStrike(0, (int)LaunchMod.DeorbitKit));
+            var shell = sim.State.shells[0];
+            Assert.AreEqual(1, shell.SatelliteCount);
+            Assert.AreEqual(0, shell.satelliteMods[0], "the satellite with the struck launch's loadout is the one removed");
+            Assert.AreEqual(sim.Config.launchFailureDebris, shell.debris, 1e-9);
+            Assert.AreEqual(1, shell.launchFailures);
+        }
+
         // ------------------------------------------------------------------ collision probability
 
         [Test]

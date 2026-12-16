@@ -18,7 +18,12 @@ namespace Orbital.View
     ///  strikes the rocket mid-transfer and it breaks up into persistent wrecks and fragments.
     /// Trajectories are planned one launch ahead per shell (<see cref="GetPlan"/>), so the hold-to-preview path
     /// (<see cref="LaunchPreview"/>) is exactly the flight the next launch will take.
-    /// All jettisoned hardware becomes persistent wrecks. Where an orbit dips into the drag of LEO it
+    /// Launch mods change the flight: a debris shield shows as a bubble, a reusable booster flies back and
+    /// lands at the pad instead of staying in orbit, and stage disposal burns the upper stage back into the
+    /// atmosphere after insertion.
+    /// Contacts: any debris the rocket touches collides with it; the simulation decides whether it survives
+    /// (shield) or the launch is lost, and the rocket breaks up.
+    /// All other jettisoned hardware becomes persistent wrecks. Where an orbit dips into the drag of LEO it
     /// slowly decays; at GEO nothing does. The simulation already counts this debris; this shows it.
     /// </summary>
     public sealed class LaunchView : MonoBehaviour
@@ -53,6 +58,14 @@ namespace Orbital.View
             public bool failed, impactorLaunched;
             public float failTime;
             public int impactor; public long impactorSerial;
+            public int mods;
+            public SpriteRenderer shield;
+            // Reusable booster fly-back (its own objects: it outlives the rocket's root).
+            public Transform booster;
+            public SpriteRenderer boosterFlame;
+            public bool boosterActive;
+            public float boosterT;
+            public Vector2 b0, b1, b2, b3;
         }
 
         /// <summary>A planned ascent: Bezier control points of the powered arc, then a Hohmann transfer coast.</summary>
@@ -72,6 +85,8 @@ namespace Orbital.View
         private readonly System.Random _rng = new System.Random(3);
         private float[] _plannedAngle;
         private readonly int[] _overlaps = new int[8];
+        private CollisionView _collisions;
+        private const float BoosterReturnTime = 2.6f;
         private const float RocketRadius = 0.05f;
 
         private static readonly Color ExhaustSmoke = new Color(0.85f, 0.85f, 0.9f, 0.45f);
@@ -143,6 +158,17 @@ namespace Orbital.View
                 flame = Part(root, "Flame", ProceduralSprites.Flame, 0, 0, 5)
             };
             r.fairingR.flipX = true;
+            r.shield = Part(root, "Shield", ProceduralSprites.Glow, 0, 0.25f, 8);
+            r.shield.color = new Color(0.45f, 0.85f, 1f, 0.3f);
+            r.shield.transform.localScale = Vector3.one * 0.32f;
+
+            var booster = new GameObject("Booster").transform;
+            booster.SetParent(parent, false);
+            booster.localScale = Vector3.one * RocketScale;
+            Part(booster, "Body", ProceduralSprites.Stage1, 0, 0, 6);
+            r.boosterFlame = Part(booster, "Flame", ProceduralSprites.Flame, 0, -0.095f, 5);
+            r.booster = booster;
+            booster.gameObject.SetActive(false);
             r.payload.transform.localScale = new Vector3(0.35f, 0.35f, 1f); // folded panels inside the fairing
             r.payload.transform.localRotation = Quaternion.Euler(0, 0, 90);
             root.gameObject.SetActive(false);
@@ -164,7 +190,10 @@ namespace Orbital.View
         /// Called by the event router for every Launch/AutoLaunch event. <paramref name="failed"/>: the simulation
         /// decided debris destroys this launch, at <paramref name="failAt"/> (0..1) of the transfer coast.
         /// </summary>
-        public void Fire(int shell, bool failed = false, float failAt = 0.5f)
+        /// <summary>Lets launches resolve debris they run into (set once both views exist).</summary>
+        public void SetCollisions(CollisionView collisions) => _collisions = collisions;
+
+        public void Fire(int shell, bool failed = false, float failAt = 0.5f, int mods = 0)
         {
             int slot = -1;
             for (int i = 0; i < PoolSize; i++)
@@ -180,6 +209,7 @@ namespace Orbital.View
             r.failTime = plan.transferTime * Mathf.Clamp(failAt, 0.05f, 0.95f);
             r.impactorLaunched = false;
             r.impactor = -1;
+            r.mods = mods;
             r.shell = shell;
             r.age = 0;
             r.coastTime = 0;
@@ -200,6 +230,7 @@ namespace Orbital.View
             r.flame.gameObject.SetActive(true);
             r.flame.transform.localPosition = new Vector3(0, 0.005f, 0);
             r.flame.transform.localScale = Vector3.one;
+            r.shield.gameObject.SetActive(LaunchMods.Has(mods, LaunchMod.Shield));
             r.root.gameObject.SetActive(true);
 
             _fx.SmokeBurst(r.p0, r.p0.normalized * 0.05f, 8, 0.25f, ExhaustSmoke); // pad cloud
@@ -212,6 +243,29 @@ namespace Orbital.View
             {
                 ref var r = ref _rockets[i];
                 if (r.active) Step(ref r, dt);
+                if (r.boosterActive) StepBooster(ref r, dt);
+            }
+        }
+
+        /// <summary>Reusable booster: boost-back burn, unpowered arc back down, landing burn at the pad.</summary>
+        private void StepBooster(ref Rocket r, float dt)
+        {
+            r.boosterT += dt / BoosterReturnTime;
+            float u = Mathf.Clamp01(r.boosterT);
+            Vector2 pos = Bezier(r.b0, r.b1, r.b2, r.b3, u);
+            Vector2 vel = BezierDerivative(r.b0, r.b1, r.b2, r.b3, u);
+            // Engine first along the direction of travel (sprite +Y points up the stage).
+            float rot = OrbitalMechanics.AngleDeg(vel.sqrMagnitude > 1e-8f ? vel : -r.b3) + 90f;
+            r.booster.SetPositionAndRotation(pos, Quaternion.Euler(0, 0, rot));
+            bool burning = u < 0.18f || u > 0.72f;
+            if (r.boosterFlame.gameObject.activeSelf != burning) r.boosterFlame.gameObject.SetActive(burning);
+            if (burning)
+                _fx.Smoke(r.boosterFlame.transform.position, vel / BoosterReturnTime * 0.3f, 0.05f, 1f, ExhaustSmoke);
+            if (u >= 1f)
+            {
+                r.boosterActive = false;
+                r.booster.gameObject.SetActive(false);
+                _fx.SmokeBurst(r.b3, r.b3.normalized * 0.04f, 8, 0.12f, ExhaustSmoke); // touchdown
             }
         }
 
@@ -259,11 +313,7 @@ namespace Orbital.View
                 }
             }
 
-            // Debris in the way hits the rocket: small pieces vaporise on it, larger ones glance off.
-            int hits = _bodies.Overlapping(r.pos, RocketRadius, _overlaps);
-            for (int k = 0; k < hits; k++)
-                if (_bodies.StrikeHeavy(_overlaps[k], r.pos, RocketRadius, r.vel, CollisionView.VaporiseBelowSize))
-                    _fx.SmokeBurst(r.pos, r.vel * 0.9f, 3, 0.05f, new Color(0.5f, 0.5f, 0.55f, 0.5f));
+            if (DebrisContact(ref r)) return;
 
             Vector2 dir = r.vel.sqrMagnitude > 1e-8f ? r.vel.normalized : r.p0.normalized;
             r.root.SetPositionAndRotation(r.pos, Quaternion.Euler(0, 0, OrbitalMechanics.AngleDeg(dir) - 90f));
@@ -280,6 +330,42 @@ namespace Orbital.View
             }
         }
 
+        /// <summary>
+        /// Debris touching the rocket collides with it. Returns true if the launch was destroyed.
+        /// </summary>
+        private bool DebrisContact(ref Rocket r)
+        {
+            if (_collisions == null) return false;
+            float radius = LaunchMods.Has(r.mods, LaunchMod.Shield) ? RocketRadius * 1.4f : RocketRadius;
+            int hits = _bodies.Overlapping(r.pos, radius, _overlaps);
+            for (int k = 0; k < hits; k++)
+            {
+                int body = _overlaps[k];
+                _bodies.GetState(body, out Vector2 bp, out Vector2 bv, out _, out _, out _);
+                if (Vector2.Dot(bp - r.pos, bv - r.vel) >= 0f) continue; // separating
+                _bodies.MarkHit(body);
+                bool destroyed;
+                if (r.failed) destroyed = true; // the sim already wrote this launch off: this is the hit that does it
+                else
+                {
+                    var result = _controller.Sim.ReportLaunchStrike(r.shell, r.mods);
+                    destroyed = result == StrikeResult.Destroyed;
+                    if (result == StrikeResult.Shielded) _collisions.ShieldFlash(r.pos, r.vel);
+                }
+                _collisions.StrikeBody(body, r.vel);
+                if (destroyed)
+                {
+                    if (r.reserved) _shells[r.shell].CancelArrival();
+                    r.reserved = false;
+                    if (r.impactor >= 0 && _bodies.IsAlive(r.impactor, r.impactorSerial)) _bodies.Destroy(r.impactor);
+                    r.impactor = -1;
+                    BreakUp(ref r);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /// <summary>Main-engine cut-off at the parking radius: the first stage separates and stays in orbit.</summary>
         private void Stage(ref Rocket r)
         {
@@ -292,9 +378,24 @@ namespace Orbital.View
 
             Vector2 stagePos = r.stage1.transform.position;
             r.stage1.gameObject.SetActive(false);
-            // Separation springs push it slightly back: it is still faster than circular at perigee, so it
-            // stays on a (slightly smaller) ellipse, trailing the rocket.
-            SpawnWreck(ProceduralSprites.Stage1, stagePos, r.vel - dir * StagePush, rotDeg, RandSign() * Rand(15f, 45f));
+            if (LaunchMods.Has(r.mods, LaunchMod.ReusableBooster))
+            {
+                // Boost-back: the stage flips, burns back towards the launch site and lands on the pad.
+                r.boosterActive = true;
+                r.boosterT = 0f;
+                r.b0 = stagePos;
+                r.b1 = stagePos + r.vel * (BoosterReturnTime * 0.12f);
+                r.b3 = r.p0;
+                r.b2 = r.p0 + r.p0.normalized * 0.6f;
+                r.booster.gameObject.SetActive(true);
+                r.booster.SetPositionAndRotation(stagePos, Quaternion.Euler(0, 0, rotDeg));
+            }
+            else
+            {
+                // Separation springs push it slightly back: it is still faster than circular at perigee, so it
+                // stays on a (slightly smaller) ellipse, trailing the rocket.
+                SpawnWreck(ProceduralSprites.Stage1, stagePos, r.vel - dir * StagePush, rotDeg, RandSign() * Rand(15f, 45f));
+            }
             _fx.SmokeBurst(stagePos, r.vel * 0.9f, 5, 0.06f, ExhaustSmoke);
             _fx.Sparks(stagePos, r.vel, 6, 0.25f, new Color(1f, 0.8f, 0.5f));
 
@@ -336,7 +437,16 @@ namespace Orbital.View
 
             // Spent upper stage: a small retrograde separation push leaves it on a slightly lower orbit.
             Vector2 stagePos = r.stage2.transform.position;
-            SpawnWreck(ProceduralSprites.Stage2, stagePos, circular * 0.985f - r.pos.normalized * 0.02f, rotDeg,
+            if (LaunchMods.Has(r.mods, LaunchMod.StageDisposal))
+            {
+                // Disposal burn: a deep retrograde burn drops its periapsis into the atmosphere; it reenters and burns up.
+                Vector2 v = circular * 0.55f;
+                _bodies.Spawn(ProceduralSprites.Stage2, stagePos, v, rotDeg, RandSign() * Rand(20f, 60f), RocketScale, 90f,
+                    SpentGrey, BodyFlags.Gravity | BodyFlags.BurnsUp, 4);
+                _fx.Sparks(stagePos, v + circular.normalized * 0.2f, 10, 0.25f, new Color(1f, 0.75f, 0.4f));
+                _fx.SmokeBurst(stagePos, v, 4, 0.06f, ExhaustSmoke);
+            }
+            else SpawnWreck(ProceduralSprites.Stage2, stagePos, circular * 0.985f - r.pos.normalized * 0.02f, rotDeg,
                 RandSign() * Rand(30f, 90f));
             _fx.SmokeBurst(stagePos, circular * 0.95f, 3, 0.05f, ExhaustSmoke);
         }

@@ -14,9 +14,8 @@ namespace Orbital.View
     /// The simulation's debris counts already include what these represent; this is the visible sample.
     ///
     /// Contacts: persistent bodies really collide. A uniform-grid broadphase finds overlapping, approaching
-    /// pairs each frame. Fast contacts (relative speed above <see cref="BounceSpeed"/>) are impacts, handed to
-    /// <see cref="OnImpact"/> (wrecks break up, fragments shatter or vaporise). Slow contacts bounce with
-    /// momentum exchange. Satellites and rockets query the same grid (<see cref="Overlapping"/>).
+    /// pairs each frame and every one is an impact, handed to <see cref="OnImpact"/> (wrecks break up, fragments
+    /// shatter or vaporise). Satellites and rockets query the same grid (<see cref="Overlapping"/>).
     /// </summary>
     public sealed class PhysicsBodies : MonoBehaviour
     {
@@ -28,9 +27,6 @@ namespace Orbital.View
 
         /// <summary>New bodies ignore contacts this long (pieces of one breakup start out overlapping).</summary>
         public const float ContactGrace = 1.0f;
-        /// <summary>Contacts slower than this bounce; faster ones are destructive impacts.</summary>
-        public const float BounceSpeed = 0.06f;
-        private const float Restitution = 0.4f;
         private const int MaxImpactsPerFrame = 24;
         private const float CellSize = 0.15f;
         private const float GridHalfExtent = 9f;
@@ -89,7 +85,6 @@ namespace Orbital.View
         private ParticleFx _fx;
         private readonly System.Random _rng = new System.Random(11);
         private static readonly Color HotColor = new Color(1f, 0.55f, 0.15f);
-        private static readonly Color SparkColor = new Color(1f, 0.8f, 0.5f);
 
         private readonly int[] _cellHead = new int[GridN * GridN];
         private readonly int[] _cellNext = new int[Capacity];
@@ -427,8 +422,7 @@ namespace Orbital.View
                             if (dp.sqrMagnitude > rr * rr) continue;
                             Vector2 dv = b.vel - a.vel;
                             if (Vector2.Dot(dp, dv) >= 0f) continue; // already separating
-                            if (dv.sqrMagnitude < BounceSpeed * BounceSpeed) Bounce(ref a, ref b, dp, dv);
-                            else if (impacts < MaxImpactsPerFrame && OnImpact != null)
+                            if (impacts < MaxImpactsPerFrame && OnImpact != null)
                             {
                                 a.hitFrame = b.hitFrame = _frame;
                                 _impactA[impacts] = i;
@@ -443,27 +437,9 @@ namespace Orbital.View
             for (int k = 0; k < impacts; k++) OnImpact(_impactA[k], _impactB[k]);
         }
 
-        private static float Mass(in Body b) => b.size * b.size * (b.kind == DerelictKind.Wreck ? 3f : 1f);
-
-        /// <summary>Slow contact: momentum-conserving bounce, pushed apart, with a small spark.</summary>
-        private void Bounce(ref Body a, ref Body b, Vector2 dp, Vector2 dv)
-        {
-            float dist = dp.magnitude;
-            Vector2 n = dist > 1e-6f ? dp / dist : Vector2.right;
-            float ma = Mass(a), mb = Mass(b);
-            float jn = -(1f + Restitution) * Vector2.Dot(dv, n) / (1f / ma + 1f / mb);
-            a.vel -= n * (jn / ma);
-            b.vel += n * (jn / mb);
-            float overlap = a.radius + b.radius - dist;
-            a.pos -= n * (overlap * mb / (ma + mb));
-            b.pos += n * (overlap * ma / (ma + mb));
-            a.angVel += (float)(_rng.NextDouble() - 0.5) * 200f;
-            b.angVel += (float)(_rng.NextDouble() - 0.5) * 200f;
-            _fx.Sparks(a.pos + n * a.radius, (a.vel + b.vel) * 0.5f, 3, 0.15f, SparkColor);
-        }
-
         /// <summary>
         /// Collidable bodies overlapping a circle (for satellites and rockets). Returns how many were written.
+        /// Call <see cref="MarkHit"/> on a body you resolve, so nothing else hits it again this frame.
         /// </summary>
         public int Overlapping(Vector2 pos, float radius, int[] results)
         {
@@ -476,7 +452,7 @@ namespace Orbital.View
                 for (int j = _cellHead[ny * GridN + nx]; j >= 0 && n < results.Length; j = _cellNext[j])
                 {
                     ref var b = ref _bodies[j];
-                    if (!b.active || b.hitFrame == _frame) continue;
+                    if (!Collides(b) || b.hitFrame == _frame) continue;
                     float rr = radius + b.radius;
                     if ((b.pos - pos).sqrMagnitude <= rr * rr) results[n++] = j;
                 }
@@ -484,50 +460,7 @@ namespace Orbital.View
             return n;
         }
 
-        /// <summary>
-        /// Body contacts a satellite or rocket (heavy, shielded, not destroyed by the view; the simulation decides
-        /// losses). Fast small fragments vaporise on the shielding; anything else glances off with sparks.
-        /// Returns true if there was a contact.
-        /// </summary>
-        public bool StrikeHeavy(int index, Vector2 point, float otherRadius, Vector2 otherVel, float vaporiseBelowSize)
-        {
-            ref var b = ref _bodies[index];
-            Vector2 contact = point + (b.pos - point).normalized * otherRadius;
-            float speed = Deflect(index, point, otherRadius, otherVel);
-            if (speed <= 0f) return false;
-            if (speed >= BounceSpeed && b.kind == DerelictKind.Fragment && b.size < vaporiseBelowSize)
-            {
-                _fx.Flash(contact, new Color(1f, 0.95f, 0.8f), 0.25f, 0.2f);
-                _fx.Sparks(contact, otherVel, 10, 0.5f, SparkColor);
-                Kill(ref b);
-            }
-            else
-            {
-                _fx.Flash(contact, SparkColor, speed >= BounceSpeed ? 0.2f : 0.1f, 0.15f);
-                _fx.Sparks(contact, otherVel, speed >= BounceSpeed ? 8 : 3, 0.3f, SparkColor);
-            }
-            return true;
-        }
-
-        /// <summary>
-        /// A body strikes something much heavier (a satellite or a rocket) at <paramref name="point"/> moving at
-        /// <paramref name="otherVel"/>: it rebounds off it. Returns the impact speed (0 if they were separating).
-        /// </summary>
-        public float Deflect(int index, Vector2 point, float otherRadius, Vector2 otherVel)
-        {
-            ref var b = ref _bodies[index];
-            Vector2 dp = b.pos - point;
-            float dist = dp.magnitude;
-            Vector2 n = dist > 1e-6f ? dp / dist : Vector2.right;
-            Vector2 dv = b.vel - otherVel;
-            float vn = Vector2.Dot(dv, n);
-            if (vn >= 0f) return 0f;
-            b.vel -= n * ((1f + Restitution) * vn);
-            b.pos = point + n * (otherRadius + b.radius);
-            b.angVel += (float)(_rng.NextDouble() - 0.5) * 400f;
-            b.hitFrame = _frame;
-            return dv.magnitude;
-        }
+        public void MarkHit(int index) => _bodies[index].hitFrame = _frame;
 
         private void ReleaseDerelict(ref Body b)
         {
