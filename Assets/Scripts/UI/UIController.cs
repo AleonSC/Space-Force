@@ -72,6 +72,7 @@ namespace Orbital.UI
             BuildUpgradePanel(root);
             BuildCameraButton(root);
             _followDebug = new FollowDebugPanel(root, (LeftWidth - RightWidth) * 0.5f);
+            HoverInfo.Create(root, controller, () => _menu != null && _menu.IsOpen);
             _menu = new PauseMenu(root, controller); // last: drawn above everything
             RefreshTexts();
         }

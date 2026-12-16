@@ -48,6 +48,34 @@ namespace Orbital.View
         private float _nextSpawn = 1f;
         private float _mu;
 
+        /// <summary>The live asteroid field (for hover info), or null.</summary>
+        public static AsteroidView Current { get; private set; }
+
+        public int Capacity => MaxAsteroids;
+
+        /// <summary>Read-only view of one asteroid for UI. Returns false for an empty slot.</summary>
+        public bool TryGet(int index, out Vector3 pos, out Vector3 vel, out float diameterMeters, out string status)
+        {
+            ref var r = ref _rocks[index];
+            pos = r.pos;
+            vel = r.vel;
+            diameterMeters = r.sizePx * 14f;
+            switch (r.phase)
+            {
+                case Phase.Incoming: status = "Inbound, falling towards Earth"; break;
+                case Phase.Capturing: status = "Being captured into orbit"; break;
+                case Phase.Orbiting: status = "Captured in orbit"; break;
+                case Phase.Leaving: status = "Drifting away"; break;
+                default: status = null; return false;
+            }
+            return true;
+        }
+
+        private void OnDestroy()
+        {
+            if (Current == this) Current = null;
+        }
+
         private static readonly Color DustColor = new Color(0.62f, 0.56f, 0.5f, 0.55f);
 
         public static AsteroidView Create(Transform parent, GameController controller, OrbitCamera camera, EffectsView fx)
@@ -59,6 +87,7 @@ namespace Orbital.View
             v._camera = camera;
             v._fx = fx;
             v._mu = (float)controller.Sim.Physics.mu;
+            Current = v;
             v._meshes = new Mesh[Variants];
             for (int i = 0; i < Variants; i++)
             {
