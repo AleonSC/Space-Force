@@ -37,6 +37,8 @@ namespace Orbital.Simulation
             State.Normalize(config);
             InitWorld();
             Mods.Recompute(config, state);
+            for (int i = 0; i < config.upgrades.Length; i++) // older saves that already own cleanup tech
+                if (config.upgrades[i].category == UpgradeCategory.Cleanup && state.upgrades[i].level > 0) state.cleanupRevealed = true;
             RefreshCounts();
             RefreshDerived();
         }
@@ -71,6 +73,17 @@ namespace Orbital.Simulation
         {
             double life = Config.shells[shell].satelliteLifespan * Mods.lifespanMultiplier;
             return 1 - Math.Exp(-GetSatelliteHitRate(shell) * life);
+        }
+
+        /// <summary>
+        /// Risk for a satellite launched now with loadout <paramref name="mods"/> (a Shield stops part of the hits).
+        /// What the add-on buttons compare; <see cref="GetRisk"/> is the unshielded figure.
+        /// </summary>
+        public double GetNewSatelliteRisk(int shell, int mods)
+        {
+            double rate = GetSatelliteHitRate(shell);
+            if (LaunchMods.Has(mods, LaunchMod.Shield)) rate *= 1 - Config.shieldSatelliteSaveChance;
+            return 1 - Math.Exp(-rate * Config.shells[shell].satelliteLifespan * Mods.lifespanMultiplier);
         }
 
         /// <summary>
@@ -124,11 +137,17 @@ namespace Orbital.Simulation
         /// Debris a launch leaves: small untracked pieces plus the tracked hardware it sheds (first stage unless
         /// it flies home, two fairing halves, the upper stage unless it is disposed of).
         /// </summary>
-        public double GetLaunchDebris(int shell)
+        public double GetLaunchDebris(int shell) => GetLaunchDebris(shell, State.launchMods);
+
+        /// <summary>Chance each fairing half is left in orbit (Clean Separation catches the rest).</summary>
+        private double FairingKeepChance => Math.Min(1, Mods.launchDebrisMultiplier);
+
+        /// <summary>Expected debris of a launch with loadout <paramref name="mods"/> (fairings may be caught: Clean Separation).</summary>
+        public double GetLaunchDebris(int shell, int mods)
         {
-            double tracked = 2;
-            if (!HasLaunchMod(LaunchMod.ReusableBooster)) tracked++;
-            if (!HasLaunchMod(LaunchMod.StageDisposal)) tracked++;
+            double tracked = 2 * FairingKeepChance;
+            if (!LaunchMods.Has(mods, LaunchMod.ReusableBooster)) tracked++;
+            if (!LaunchMods.Has(mods, LaunchMod.StageDisposal)) tracked++;
             return Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier + tracked;
         }
 
@@ -185,6 +204,18 @@ namespace Orbital.Simulation
 
         public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier;
 
+        /// <summary>Small debris per second a held Clean sweeps (same throughput as one Clean per cooldown).</summary>
+        public double GetSweepRate() => GetManualCleanAmount() / Config.manualCleanCooldown;
+
+        /// <summary>Money per second a held Clean costs in <paramref name="shell"/> while there is debris to sweep.</summary>
+        public double GetSweepCostRate(int shell) => GetCleanCost(shell) / Config.manualCleanCooldown;
+
+        public bool CanSweep(int shell) => ValidShell(shell) && GetDebris(shell) >= 1 && State.money > 0;
+
+        /// <summary>Cleanup upgrades stay hidden until debris has become a problem once.</summary>
+        public bool IsUpgradeRevealed(int index) =>
+            State.cleanupRevealed || Config.upgrades[index].category != UpgradeCategory.Cleanup;
+
         // ------------------------------------------------------------------ commands
 
         /// <summary>Manual launch into <paramref name="shell"/> (selected plane and loadout).</summary>
@@ -222,6 +253,9 @@ namespace Orbital.Simulation
             Push(SimEventType.ManualClean, shell, removed);
             return true;
         }
+
+        /// <summary>Starts or stops sweeping the selected shell (hold Clean). Applied in the ticks that follow.</summary>
+        public void SetSweeping(bool on) => State.sweeping = on;
 
         public void SelectShell(int shell)
         {
@@ -281,16 +315,70 @@ namespace Orbital.Simulation
             if (State.launchCooldown > 0) State.launchCooldown = Math.Max(0, State.launchCooldown - dt);
             if (State.cleanCooldown > 0) State.cleanCooldown = Math.Max(0, State.cleanCooldown - dt);
 
+            TickSweep(dt);
             TickAutoLauncher(dt);
             StepWorld(dt, conjunctions);
 
             RefreshDerived();
+            CheckCleanupReveal();
             double earned = IncomePerSecond * dt;
             State.money += earned;
             State.totalEarned += earned;
         }
 
         // ------------------------------------------------------------------ internals
+
+        private double _sweptPending, _sweepEventTimer;
+
+        /// <summary>
+        /// Held Clean: sweeps small debris from the selected shell and, every cooldown's worth of sweeping, pushes
+        /// one tracked object into reentry. Paid per second as far as the money goes; free when there is nothing to sweep.
+        /// </summary>
+        private void TickSweep(double dt)
+        {
+            int s = State.selectedShell;
+            if (!State.sweeping || !ValidShell(s) || GetDebris(s) < 1 || State.money <= 0)
+            {
+                FlushSweepEvent(s);
+                return;
+            }
+            double cost = GetSweepCostRate(s) * dt;
+            double frac = cost > 0 ? Math.Min(1, State.money / cost) : 1;
+            State.money -= cost * frac;
+            double removed = RemoveUntracked(s, GetSweepRate() * dt * frac);
+            State.sweepProgress += dt * frac / Config.manualCleanCooldown;
+            if (State.sweepProgress >= 1)
+            {
+                State.sweepProgress -= 1;
+                if (DeorbitTrackedDebris(s)) removed += 1;
+            }
+            _sweptPending += removed;
+            _sweepEventTimer += dt;
+            if (_sweepEventTimer >= 0.5) FlushSweepEvent(s);
+        }
+
+        private void FlushSweepEvent(int shell)
+        {
+            if (_sweptPending > 0 && ValidShell(shell)) Push(SimEventType.ManualClean, shell, _sweptPending);
+            _sweptPending = 0;
+            _sweepEventTimer = 0;
+        }
+
+        /// <summary>Unlocks the Cleanup upgrades the first time a populated shell gets risky or loses a satellite.</summary>
+        private void CheckCleanupReveal()
+        {
+            if (State.cleanupRevealed) return;
+            for (int s = 0; s < State.shells.Length; s++)
+            {
+                double risk = GetRisk(s);
+                if (State.shells[s].satellitesLost > 0 || _satellites[s] > 0 && risk >= Config.cleanupRevealRisk)
+                {
+                    State.cleanupRevealed = true;
+                    Push(SimEventType.CleanupRevealed, s, risk);
+                    return;
+                }
+            }
+        }
 
         private void TickAutoLauncher(double dt)
         {

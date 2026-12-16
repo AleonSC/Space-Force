@@ -195,6 +195,8 @@ namespace Orbital.Core
 
         public bool Launch() => Sim.Launch(State.selectedShell);
         public bool Clean() => Sim.Clean(State.selectedShell);
+        /// <summary>Hold Clean: sweep the selected shell while on.</summary>
+        public void SetSweeping(bool on) => Sim.SetSweeping(on);
         public bool BuyUpgrade(int index) => Sim.BuyUpgrade(index);
         public void SelectShell(int shell) => Sim.SelectShell(shell);
         public void SelectFamily(int family) => Sim.SelectFamily(family);

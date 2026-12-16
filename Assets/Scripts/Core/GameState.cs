@@ -51,6 +51,12 @@ namespace Orbital.Core
         public double autoLaunchTimer;
         /// <summary>Player switched the auto-launcher off (false by default, so older saves keep it running).</summary>
         public bool autoLaunchPaused;
+        /// <summary>Debris has become a problem once: the Cleanup upgrades are shown.</summary>
+        public bool cleanupRevealed;
+        /// <summary>The player is holding Clean (sweeping the selected shell). Not saved.</summary>
+        [NonSerialized] public bool sweeping;
+        /// <summary>Sweep time towards the next tracked object pushed down, in units of manualCleanCooldown.</summary>
+        public double sweepProgress;
 
         /// <summary>Xorshift RNG state; stored so a loaded game continues deterministically.</summary>
         public uint rngState = 2463534242u;
@@ -96,12 +102,18 @@ namespace Orbital.Core
             }
 
             var old = upgrades ?? new List<UpgradeLevel>();
+            // Retired "solar_arrays" (lifespan +100%/level) folds into Hardened Buses: each level counts as two.
+            int solarArrays = 0;
+            foreach (var u in old)
+                if (u != null && u.id == "solar_arrays") solarArrays = Math.Max(0, u.level);
             var ordered = new List<UpgradeLevel>(config.upgrades.Length);
             foreach (var def in config.upgrades)
             {
                 int level = 0;
                 foreach (var u in old)
-                    if (u != null && u.id == def.id) { level = Math.Min(Math.Max(0, u.level), def.maxLevel); break; }
+                    if (u != null && u.id == def.id) { level = Math.Max(0, u.level); break; }
+                if (def.id == "sat_lifespan") level += 2 * solarArrays;
+                level = Math.Min(level, def.maxLevel);
                 ordered.Add(new UpgradeLevel { id = def.id, level = level });
             }
             upgrades = ordered;

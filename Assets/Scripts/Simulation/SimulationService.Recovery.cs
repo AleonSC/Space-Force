@@ -40,6 +40,15 @@ namespace Orbital.Simulation
         public double GetRecoveryCost(double apogee) =>
             Config.shells[BandOf(apogee)].launchCost * Config.recoveryCostFactor * Mods.launchCostMultiplier * (1 + GetLaunchModCostFraction());
 
+        /// <summary>
+        /// What recovering <paramref name="a"/> pays right now: its reward times the income multiplier, so a dirty
+        /// sky cuts it like every other income.
+        /// </summary>
+        public double GetRecoveryPayout(Asteroid a) => a.reward * SustainabilityMultiplier;
+
+        /// <summary>Small debris a recovery of <paramref name="a"/> would sweep from its band right now.</summary>
+        public double GetRecoverySweep(Asteroid a) => GetUntrackedDebris(BandOf(a.orbit.a)) * Config.recoverySweepFraction;
+
         public bool CanLaunchRecovery(double apogee) => State.launchCooldown <= 0 && State.money >= GetRecoveryCost(apogee);
 
         /// <summary>One revolution of the parking orbit: the longest useful coast.</summary>
@@ -169,7 +178,7 @@ namespace Orbital.Simulation
             {
                 var a = list[i];
                 if (now - dt < a.arrival && now >= a.arrival)
-                    Push(SimEventType.AsteroidCaptured, BandOf(a.orbit.a), a.reward, 0, 0, a.id, 0, a.orbit.PositionAt(now, _k));
+                    Push(SimEventType.AsteroidCaptured, BandOf(a.orbit.a), GetRecoveryPayout(a), 0, 0, a.id, 0, a.orbit.PositionAt(now, _k));
                 if (now >= a.departure)
                 {
                     Push(SimEventType.AsteroidDeparted, BandOf(a.orbit.a), 0, 0, 0, a.id, 0, a.orbit.PositionAt(now, _k));
@@ -247,10 +256,16 @@ namespace Orbital.Simulation
                     best = Refine(ship.orbit, a.orbit, Math.Max(t1, tMin - h), Math.Min(t2, tMin + h), ref tMin, best);
                     if (best <= CaptureRange(a))
                     {
-                        State.money += a.reward;
-                        State.totalEarned += a.reward;
+                        double payout = GetRecoveryPayout(a);
+                        State.money += payout;
+                        State.totalEarned += payout;
+                        // The ship and its catch sweep the asteroid's band clean on the way home.
+                        int band = BandOf(a.orbit.a);
+                        double swept = RemoveUntracked(band, GetRecoverySweep(a));
                         State.asteroids.Remove(a);
-                        Push(SimEventType.AsteroidRecovered, l.shell, a.reward, best, l.mods, a.id, l.id, ship.orbit.PositionAt(tMin, _k));
+                        Vec3d where = ship.orbit.PositionAt(tMin, _k);
+                        Push(SimEventType.AsteroidRecovered, l.shell, payout, best, (int)Math.Round(swept), a.id, l.id, where);
+                        if (swept > 0) Push(SimEventType.ManualClean, band, swept, 0, 0, 0, 0, where);
                         MarkDead(ri); // the ship and its catch head home
                         return true;
                     }

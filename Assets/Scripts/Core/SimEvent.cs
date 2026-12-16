@@ -32,18 +32,22 @@ namespace Orbital.Core
         RunawayStarted,
         RunawayEnded,
         UpgradeBought,
+        /// <summary>Clean swept a shell (value = debris removed since the last one; pushed about twice a second while held).</summary>
         ManualClean,
         OfflineProgress,
-        /// <summary>An asteroid was captured into orbit (id = asteroid, value = reward).</summary>
+        /// <summary>An asteroid was captured into orbit (id = asteroid, value = payout at that moment).</summary>
         AsteroidCaptured,
         /// <summary>An asteroid left Earth orbit unrecovered (id = asteroid).</summary>
         AsteroidDeparted,
         /// <summary>A recovery mission is on its way (id = launch, id2 = asteroid, value = cost, value2 = family).</summary>
         RecoveryLaunch,
-        /// <summary>A recovery ship met its asteroid (id = asteroid, id2 = launch, value = reward, value2 = miss distance).</summary>
+        /// <summary>A recovery ship met its asteroid (id = asteroid, id2 = launch, value = payout, value2 = miss distance,
+        /// flags = small debris swept from the asteroid's band, rounded).</summary>
         AsteroidRecovered,
         /// <summary>A recovery ship missed its asteroid and deorbited (id = asteroid, id2 = launch).</summary>
-        RecoveryMissed
+        RecoveryMissed,
+        /// <summary>Debris became a problem for the first time: the Cleanup upgrades unlock (shell = where, value = its risk).</summary>
+        CleanupRevealed
     }
 
     /// <summary>

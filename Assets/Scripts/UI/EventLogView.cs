@@ -77,10 +77,15 @@ namespace Orbital.UI
                         break;
                     case SimEventType.AsteroidRecovered:
                         AddLine(Stamp(e.time) + "<color=#5cd97a><b>Asteroid " + e.id + " recovered!</b> +$" + NumberFormatter.Format(e.value) +
+                                (e.flags > 0 ? ", swept " + e.flags + " debris" : "") +
                                 " (passed " + (int)(e.value2 * 6371) + " km away)</color>");
                         break;
                     case SimEventType.RecoveryMissed:
                         AddLine(Stamp(e.time) + "<color=#ff8a5a>Recovery ship missed asteroid " + e.id + " and deorbited</color>");
+                        break;
+                    case SimEventType.CleanupRevealed:
+                        AddLine(Stamp(e.time) + "<color=#ffd24a><b>Debris is becoming a problem in " + ShellName(e.shell) +
+                                ".</b> Cleanup upgrades unlocked.</color>");
                         break;
                     case SimEventType.OfflineProgress:
                         AddLine("<color=#ffd24a>Offline for " + FormatDuration(e.value) + ": earned $" + NumberFormatter.Format(e.value2) + "</color>");

@@ -191,7 +191,7 @@ namespace Orbital.UI
                 int band = sim.BandOf(a.orbit.a);
                 v.Append("<b>Asteroid ").AppendInt(a.id).Append("</b>  ").Append(cfg.shells[band].name).Append(' ')
                  .AppendInt((long)((a.orbit.a - cfg.earthRadius) * 6371)).Append(" km  ")
-                 .AppendFixed1(a.orbit.i / Deg).Append("°  <color=#ffd24a>$").AppendNumber(a.reward).Append("</color>\n<size=12><color=#8fa0bf>");
+                 .AppendFixed1(a.orbit.i / Deg).Append("°  <color=#ffd24a>$").AppendNumber(sim.GetRecoveryPayout(a)).Append("</color>\n<size=12><color=#8fa0bf>");
                 if (now < a.arrival) v.Append("falling in, captured in ").AppendFixed1(a.arrival - now).Append('s');
                 else v.Append("leaves in ").AppendInt((long)(a.departure - now)).Append('s');
                 v.Append("  (").AppendInt(state.asteroids.Count).Append(" in sky)</color></size>");
@@ -255,7 +255,14 @@ namespace Orbital.UI
             var lb = _launchLabel.Begin();
             lb.Append("<b>LAUNCH RECOVERY</b> <size=13>[Enter]</size>  ")
               .Append(state.money >= cost ? "<color=#ffffff>$" : "<color=#ffb0a0>$").AppendNumber(cost).Append("</color>");
-            if (has) lb.Append("\n<size=12>reward $").AppendNumber(a.reward).Append(" - a miss deorbits the ship</size>");
+            if (has)
+            {
+                lb.Append("\n<size=12>pays $").AppendNumber(sim.GetRecoveryPayout(a));
+                if (sim.SustainabilityMultiplier < 0.995) lb.Append(" (x").AppendFixed1(sim.SustainabilityMultiplier).Append(" health)");
+                double sweep = sim.GetRecoverySweep(a);
+                if (sweep >= 1) lb.Append(", sweeps ").AppendNumber(sweep).Append(" debris");
+                lb.Append(" - a miss deorbits the ship</size>");
+            }
             _launchLabel.Commit();
         }
     }

@@ -48,6 +48,8 @@ namespace Orbital.UI
         private UpgradeRow[] _upgradeRows;
         private readonly List<UpgradeCategory> _tabs = new List<UpgradeCategory>();
         private Image[] _tabBgs;
+        private float _tabInner;
+        private bool _cleanupTabShown = true;
         private BufferedText[] _tabLabels;
         private int _tab = -1;
         private ScrollRect _upgradeScroll;
@@ -60,6 +62,8 @@ namespace Orbital.UI
         private Button _launchButton, _cleanButton, _autoButton;
         private HoldButton _launchHold;
         private Image _launchCooldown, _cleanCooldown;
+        private HoldButton _cleanHold;
+        private BufferedText[] _modDesc;
         private Image[] _familyBgs, _modBgs;
         private Outline[] _familyBorders, _modBorders;
         private BufferedText[] _familyDv;
@@ -101,6 +105,7 @@ namespace Orbital.UI
             HoverInfo.Create(root, controller, () => _menu != null && _menu.IsOpen);
             _menu = new PauseMenu(root, controller); // last: drawn above everything
             SelectTab(0);
+            LayoutTabs();
             RefreshTexts();
         }
 
@@ -263,6 +268,7 @@ namespace Orbital.UI
             // Category tabs (segmented control).
             var seg = UIFactory.Panel("Tabs", panel, UIFactory.SegmentColor);
             UIFactory.Place(seg.rectTransform, Pad, 46, inner, 44);
+            _tabInner = inner;
             _tabBgs = new Image[_tabs.Count];
             _tabLabels = new BufferedText[_tabs.Count];
             float tabW = (inner - 6) / Mathf.Max(1, _tabs.Count);
@@ -310,6 +316,27 @@ namespace Orbital.UI
             _upgradeRows = new UpgradeRow[defs.Length];
             for (int i = 0; i < defs.Length; i++)
                 _upgradeRows[i] = new UpgradeRow(content, i, defs[i], _controller);
+        }
+
+        private bool TabRevealed(int t) => _tabs[t] != UpgradeCategory.Cleanup || Sim.State.cleanupRevealed;
+
+        /// <summary>Spreads the visible tabs across the segmented control (Cleanup stays hidden until revealed).</summary>
+        private void LayoutTabs()
+        {
+            _cleanupTabShown = Sim.State.cleanupRevealed;
+            int visible = 0;
+            for (int t = 0; t < _tabs.Count; t++) if (TabRevealed(t)) visible++;
+            float tabW = (_tabInner - 6) / Mathf.Max(1, visible);
+            int slot = 0;
+            for (int t = 0; t < _tabs.Count; t++)
+            {
+                bool show = TabRevealed(t);
+                if (_tabBgs[t].gameObject.activeSelf != show) _tabBgs[t].gameObject.SetActive(show);
+                if (!show) continue;
+                UIFactory.Place(_tabBgs[t].rectTransform, 3 + slot * tabW, 3, tabW, 38);
+                slot++;
+            }
+            if (_tab >= 0 && !TabRevealed(_tab)) SelectTab(0);
         }
 
         private void SelectTab(int tab)
@@ -418,7 +445,9 @@ namespace Orbital.UI
             _launchLabel = new BufferedText(lt, 512);
             right += launchW + gap;
 
-            _cleanButton = UIFactory.Button("Clean", dock, UIFactory.Hex(0x0F2E2A), () => _controller.Clean(), out var cleanBg);
+            // Clean is held to sweep (the click itself does nothing; HoldButton tracks the press).
+            _cleanButton = UIFactory.Button("Clean", dock, UIFactory.Hex(0x0F2E2A), () => { }, out var cleanBg);
+            _cleanHold = cleanBg.gameObject.AddComponent<HoldButton>();
             UIFactory.Border(cleanBg, UIFactory.Hex(0x2F9E83));
             PlaceDockRight(cleanBg.rectTransform, right, cleanW, pad);
             _cleanCooldown = UIFactory.CooldownOverlay(cleanBg.transform);
@@ -435,6 +464,7 @@ namespace Orbital.UI
             var cfg = _controller.Config;
             _modBgs = new Image[LaunchMods.Count];
             _modBorders = new Outline[LaunchMods.Count];
+            _modDesc = new BufferedText[LaunchMods.Count];
             for (int i = 0; i < LaunchMods.Count; i++)
             {
                 var mod = LaunchMods.At(i);
@@ -453,8 +483,9 @@ namespace Orbital.UI
                 var cost = UIFactory.Text("Cost", bg.transform, 12, UIFactory.Hex(0xFFB36B), TextAlignmentOptions.TopRight,
                     "+" + Mathf.RoundToInt((float)cfg.LaunchModCost(mod) * 100f) + "%");
                 UIFactory.Stretch(cost.rectTransform, 10, 6, 10, 0);
-                var desc = UIFactory.Text("Desc", bg.transform, 11, UIFactory.LabelColor, TextAlignmentOptions.BottomLeft, ModDescription(mod));
+                var desc = UIFactory.Text("Desc", bg.transform, 11, UIFactory.LabelColor, TextAlignmentOptions.BottomLeft);
                 UIFactory.Stretch(desc.rectTransform, 10, 0, 10, 5);
+                _modDesc[i] = new BufferedText(desc);
                 _modBgs[i] = bg;
             }
         }
@@ -497,16 +528,35 @@ namespace Orbital.UI
             UIFactory.Place(_autoStatus.Target.rectTransform, 0, 66, w, 30);
         }
 
-        private string ModDescription(LaunchMod mod)
+        /// <summary>
+        /// Live effect of each add-on on the selected band, as "without -> with": risk for the Shield, debris per
+        /// launch for the stage options. Cheap enough for the text refresh (no allocations).
+        /// </summary>
+        private void RefreshModDescriptions()
         {
-            var cfg = _controller.Config;
-            switch (mod)
+            var sim = Sim;
+            int shell = sim.State.selectedShell, mods = sim.State.launchMods;
+            for (int i = 0; i < _modDesc.Length; i++)
             {
-                case LaunchMod.Shield: return "stops " + Mathf.RoundToInt((float)cfg.shieldSatelliteSaveChance * 100f) + "% of small hits";
-                case LaunchMod.ReusableBooster: return "1st stage flies home";
-                case LaunchMod.StageDisposal: return "upper stage deorbits";
-                case LaunchMod.DeorbitKit: return "no debris at end of life";
-                default: return "";
+                var mod = LaunchMods.At(i);
+                int off = mods & ~(int)mod, on = mods | (int)mod;
+                var d = _modDesc[i].Begin();
+                switch (mod)
+                {
+                    case LaunchMod.Shield:
+                        d.Append("risk ").AppendPercent(sim.GetNewSatelliteRisk(shell, off)).Append(" \u2192 <color=#7FF0C8>")
+                         .AppendPercent(sim.GetNewSatelliteRisk(shell, on)).Append("</color>");
+                        break;
+                    case LaunchMod.ReusableBooster:
+                    case LaunchMod.StageDisposal:
+                        d.Append("debris ").AppendFixed1(sim.GetLaunchDebris(shell, off)).Append(" \u2192 <color=#7FF0C8>")
+                         .AppendFixed1(sim.GetLaunchDebris(shell, on)).Append("</color> /launch");
+                        break;
+                    case LaunchMod.DeorbitKit:
+                        d.Append(shell == 0 ? "dead bus burns up" : "no dead bus left forever");
+                        break;
+                }
+                _modDesc[i].Commit();
             }
         }
 
@@ -515,6 +565,7 @@ namespace Orbital.UI
         private void Update()
         {
             HandleKeyboard();
+            UpdateSweep();
 #if ENABLE_LEGACY_INPUT_MANAGER
             float spaceHeldFor = _spaceHeld && !_spaceCancelled ? Time.unscaledTime - _spaceDownTime : 0f;
 #else
@@ -532,6 +583,16 @@ namespace Orbital.UI
             _log.Update(dt);
             if (!_menu.IsOpen) _recovery.Update(dt);
             RefreshButtons();
+        }
+
+        /// <summary>Clean is held (button or C key) to sweep the selected band.</summary>
+        private void UpdateSweep()
+        {
+            bool held = _cleanHold.HeldFor > 0;
+#if ENABLE_LEGACY_INPUT_MANAGER
+            held |= Input.GetKey(KeyCode.C);
+#endif
+            _controller.SetSweeping(held && !_menu.IsOpen);
         }
 
         private void HandleKeyboard()
@@ -560,7 +621,6 @@ namespace Orbital.UI
                 _spaceHeld = false;
                 if (!_spaceCancelled) _controller.Launch();
             }
-            if (Input.GetKeyDown(KeyCode.C)) _controller.Clean();
             if (Input.GetKeyDown(KeyCode.P)) _controller.CycleFamily();
             if (Input.GetKeyDown(KeyCode.A)) _controller.ToggleAutoLaunch();
             if (Input.GetKeyDown(KeyCode.T)) _controller.CycleTimeScale();
@@ -593,8 +653,10 @@ namespace Orbital.UI
             _launchCooldown.fillAmount = launchDuration > 0 ? (float)(state.launchCooldown / launchDuration) : 0;
             SetInteractable(_launchButton, sim.CanLaunch(shell));
 
-            _cleanCooldown.fillAmount = (float)(state.cleanCooldown / sim.Config.manualCleanCooldown);
-            SetInteractable(_cleanButton, sim.CanClean(shell));
+            // While sweeping, the fill shows progress to the next tracked object pushed down.
+            _cleanCooldown.fillAmount = state.sweeping && sim.CanSweep(shell) ? (float)state.sweepProgress : 0f;
+            SetInteractable(_cleanButton, sim.CanSweep(shell));
+            if (_cleanupTabShown != state.cleanupRevealed) LayoutTabs();
 
             for (int i = 0; i < _modBgs.Length; i++)
             {
@@ -715,10 +777,10 @@ namespace Orbital.UI
             _launchLabel.Commit();
 
             var c = _cleanLabel.Begin();
-            c.Append("<b>CLEAN</b>  <size=12><color=#A9B4C8>[C]</color></size>\n<size=13>")
-             .Append(state.money >= sim.GetCleanCost(shell) ? "<color=#FFD27A>$" : "<color=#FF6B6B>$")
-             .AppendNumber(sim.GetCleanCost(shell)).Append("</color>  <color=#A9B4C8>-")
-             .AppendNumber(sim.GetManualCleanAmount()).Append(" debris</color></size>");
+            c.Append("<b>SWEEP</b>  <size=12><color=#A9B4C8>hold [C]</color></size>\n<size=13>")
+             .Append(state.money > 0 ? "<color=#FFD27A>$" : "<color=#FF6B6B>$")
+             .AppendNumber(sim.GetSweepCostRate(shell)).Append("/s</color>  <color=#A9B4C8>-")
+             .AppendFixed1(sim.GetSweepRate()).Append("/s</color></size>");
             _cleanLabel.Commit();
 
             var a = _autoStatus.Begin();
@@ -737,6 +799,7 @@ namespace Orbital.UI
 
             _followDebug.Refresh(_controller);
             _recovery.Refresh();
+            RefreshModDescriptions();
         }
 
         private static string CategoryName(UpgradeCategory c)

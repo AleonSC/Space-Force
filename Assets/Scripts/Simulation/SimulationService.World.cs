@@ -294,8 +294,10 @@ namespace Orbital.Simulation
                     var r = State.objects[ri];
                     r.orbit.StateAt(now, _k, out Vec3d p, out Vec3d v);
                     Vec3d side = Vec3d.Cross(r.orbit.Normal(now), v.Normalized);
+                    double keep = FairingKeepChance;
                     for (int s = -1; s <= 1; s += 2)
                     {
+                        if (keep < 1 && _rand() >= keep) continue; // caught for reuse (Clean Separation)
                         Vec3d fv = v + side * (0.03 * s) - v.Normalized * 0.01;
                         var fairing = NewObject(ObjectKind.Fairing, OrbitalElements.FromState(p + side * (0.004 * s), fv, now, _k),
                             BandOf(p.Length), l.family);

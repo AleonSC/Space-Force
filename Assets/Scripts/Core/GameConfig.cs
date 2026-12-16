@@ -117,7 +117,10 @@ namespace Orbital.Core
 
         [Header("Manual clean")]
         public double manualCleanAmount = 4;
+        [Tooltip("Clean is held to sweep: it removes manualCleanAmount pieces and costs one cleanCost per this many seconds (and deorbits one tracked object).")]
         public double manualCleanCooldown = 2;
+        [Tooltip("The Cleanup upgrades appear once a shell with satellites reaches this risk (or a satellite is lost to debris).")]
+        public double cleanupRevealRisk = 0.03;
 
         [Header("Sustainability")]
         [Tooltip("Income multiplier = max(min, averageShellHealth^exponent).")]
@@ -143,6 +146,8 @@ namespace Orbital.Core
         public double asteroidRewardMin = 6, asteroidRewardMax = 12;
         [Tooltip("A recovery ship grabs its asteroid within this fraction of the asteroid's orbit radius.")]
         public double recoveryCaptureFraction = 0.035;
+        [Tooltip("Share of the asteroid's band's small debris a successful recovery sweeps up on the way home.")]
+        public double recoverySweepFraction = 0.25;
 
         [Header("Upgrades")]
         public UpgradeDefinition[] upgrades = CreateDefaultUpgrades();
@@ -233,16 +238,15 @@ namespace Orbital.Core
                     UpgradeCategory.Launch, UpgradeEffect.LaunchCostMultiplier, 60, 3, 5, 0.10),
                 new UpgradeDefinition("launch_cooldown", "Pad Turnaround", "Launch cooldown -15% per level.",
                     UpgradeCategory.Launch, UpgradeEffect.LaunchCooldownMultiplier, 40, 2.5, 4, 0.15),
-                new UpgradeDefinition("reusable_boosters", "Reusable Boosters", "Launch debris -20% per level.",
+                new UpgradeDefinition("reusable_boosters", "Clean Separation", "Launch debris -20% per level: fewer separation pieces, and fairings caught for reuse.",
                     UpgradeCategory.Launch, UpgradeEffect.LaunchDebrisReduction, 150, 2.5, 4, 0.20),
                 new UpgradeDefinition("auto_launcher", "Auto-Launcher", "Launches to the selected shell automatically. Extra levels: -20% interval.",
                     UpgradeCategory.Launch, UpgradeEffect.AutoLauncher, 250, 3, 5, 0.20),
 
                 // Satellites
-                new UpgradeDefinition("sat_lifespan", "Hardened Buses", "Satellite lifespan +25% per level.",
-                    UpgradeCategory.Satellites, UpgradeEffect.SatelliteLifespan, 100, 2.5, 4, 0.25),
-                new UpgradeDefinition("solar_arrays", "Solar Arrays", "Satellite lifespan +100% per level.",
-                    UpgradeCategory.Satellites, UpgradeEffect.SatelliteLifespan, 500, 3, 3, 1.0),
+                // Absorbed the retired "solar_arrays" line (GameState.Normalize converts old saves).
+                new UpgradeDefinition("sat_lifespan", "Hardened Buses", "Satellite lifespan +50% per level.",
+                    UpgradeCategory.Satellites, UpgradeEffect.SatelliteLifespan, 100, 2.6, 6, 0.5),
                 new UpgradeDefinition("sat_income", "Better Transponders", "Satellite income +25% per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.SatelliteIncome, 80, 2.5, 5, 0.25),
                 new UpgradeDefinition("sat_deorbit", "Onboard Deorbit", "25% per level: expired satellites deorbit instead of becoming debris.",

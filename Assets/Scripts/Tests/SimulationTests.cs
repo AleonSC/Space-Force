@@ -185,15 +185,85 @@ namespace Orbital.Tests
             double risk = sim.GetRisk(0), health = sim.GetHealth(0), mult = sim.SustainabilityMultiplier;
             Assert.Less(mult, 1, "debris costs income");
 
-            int buses = cfg.FindUpgradeIndex("sat_lifespan"), arrays = cfg.FindUpgradeIndex("solar_arrays");
+            int buses = cfg.FindUpgradeIndex("sat_lifespan");
             sim.State.upgrades[buses].level = cfg.upgrades[buses].maxLevel;
-            sim.State.upgrades[arrays].level = cfg.upgrades[arrays].maxLevel;
             sim.Mods.Recompute(cfg, sim.State);
 
             Assert.Greater(sim.GetRisk(0), risk, "a longer life means more exposure before end of life");
             Assert.AreEqual(health, sim.GetHealth(0), 1e-12, "health measures the orbit, not the bus lifespan");
             sim.Tick();
             Assert.AreEqual(mult, sim.SustainabilityMultiplier, 0.02, "lifespan upgrades do not cut income");
+        }
+
+        [Test]
+        public void HeldClean_SweepsAtTheClickRate_AndCostsPerSecond()
+        {
+            var cfg = TestConfigs.Default();
+            var sim = NewSim(cfg, s => { s.money = 10000; s.shells[1].untracked[0] = 200; }); // MEO: no drag to blur the count
+            sim.SelectShell(1);
+            sim.SetSweeping(true);
+            sim.Advance(cfg.manualCleanCooldown * 2);
+            sim.SetSweeping(false);
+            Assert.AreEqual(200 - 2 * cfg.manualCleanAmount, sim.GetUntrackedDebris(1), 0.5, "two Cleans' worth of debris");
+            Assert.AreEqual(10000 - 2 * cfg.shells[1].cleanCost, sim.State.money, 1e-6, "paid by the second");
+            double left = sim.GetUntrackedDebris(1);
+            sim.Advance(1);
+            Assert.AreEqual(left, sim.GetUntrackedDebris(1), 1e-9, "released: sweeping stops");
+        }
+
+        [Test]
+        public void CleanSeparation_CatchesFairings()
+        {
+            var cfg = TestConfigs.Default();
+            int index = cfg.FindUpgradeIndex("reusable_boosters");
+            var sim = NewSim(cfg, s => s.upgrades[index].level = cfg.upgrades[index].maxLevel);
+            double keep = sim.Mods.launchDebrisMultiplier;
+            Assert.Less(keep, 1);
+            Assert.AreEqual(cfg.shells[0].launchDebris * keep + 2 * keep + 2, sim.GetLaunchDebris(0, 0), 1e-9);
+            int fairings = 0, launches = 20;
+            for (int k = 0; k < launches; k++)
+            {
+                sim.State.launchCooldown = 0;
+                Assert.IsTrue(sim.Launch(0));
+                var plan = sim.State.launches[sim.State.launches.Count - 1];
+                sim.Advance(plan.fairingTime - sim.State.simTime + 0.15);
+                foreach (var o in sim.State.objects) if (o.kind == ObjectKind.Fairing && o.born >= plan.t0) fairings++;
+                sim.Advance(plan.arrivalTime - sim.State.simTime + 0.2);
+            }
+            Assert.Less(fairings, launches, "most fairing halves are caught");
+        }
+
+        [Test]
+        public void CleanupUpgrades_AppearOnceDebrisIsAProblem()
+        {
+            var cfg = TestConfigs.Default();
+            int nets = cfg.FindUpgradeIndex("nets"), radar = cfg.FindUpgradeIndex("radar");
+            var sim = NewSim(cfg);
+            Assert.IsFalse(sim.IsUpgradeRevealed(nets));
+            Assert.IsTrue(sim.IsUpgradeRevealed(radar), "only the Cleanup tab hides");
+
+            sim.State.objects.Add(new SpaceObject { id = 500, kind = ObjectKind.Satellite, shell = 0, mass = 500, radius = 0.003, expiry = 1e9, born = -10,
+                orbit = new OrbitalElements { a = 1.12, e = 0, i = 0.5, raan = 0, argp = 0, m0 = 0, epoch = 0 } });
+            sim.State.nextId = 501;
+            sim.State.shells[0].untracked[0] = 3000;
+            long cursor = sim.Events.Head;
+            sim.Tick();
+            Assert.IsTrue(sim.IsUpgradeRevealed(nets));
+            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.CleanupRevealed));
+        }
+
+        [Test]
+        public void RetiredSolarArrays_FoldIntoHardenedBuses()
+        {
+            var cfg = TestConfigs.Default();
+            _config = cfg;
+            int buses = cfg.FindUpgradeIndex("sat_lifespan");
+            var state = GameState.CreateNew(cfg);
+            state.upgrades[buses].level = 1;
+            state.upgrades.Add(new UpgradeLevel { id = "solar_arrays", level = 2 });
+            state.Normalize(cfg);
+            Assert.AreEqual(5, state.upgrades[buses].level, "each Solar Arrays level counts as two");
+            Assert.AreEqual(-1, state.upgrades.FindIndex(u => u.id == "solar_arrays"));
         }
 
         [Test]
@@ -415,7 +485,7 @@ namespace Orbital.Tests
         [Test]
         public void Recovery_FlyingThePredictedWindow_RecoversTheAsteroidAndPays()
         {
-            var sim = NewSim(TestConfigs.Default(), s => s.asteroidTimer = 1e9); // no random arrivals
+            var sim = NewSim(TestConfigs.Default(), s => { s.asteroidTimer = 1e9; s.shells[0].untracked[0] = 40; }); // no random arrivals
             var a = AddAsteroid(sim, 1.25, 40);
             BestPlan(sim, a, out double t0, out double coast, out double miss);
             Assert.LessOrEqual(miss, sim.CaptureRange(a), "a window exists with the planner's settings");
@@ -433,7 +503,16 @@ namespace Orbital.Tests
             Assert.IsFalse(sim.TryGetAsteroid(a.id, out _));
             Assert.AreEqual(0, sim.State.launches.Count);
             Assert.AreEqual(0, Count(sim, ObjectKind.Rocket), "the ship heads home with its catch");
-            Assert.AreEqual(money - cost + a.reward, sim.State.money, 1e-3 * money + 1e-6 * money, "reward paid (plus a little income)");
+            double payout = 0;
+            int swept = 0;
+            for (long c = cursor; c < sim.Events.Head; c++)
+            {
+                var e = sim.Events.Get(c);
+                if (e.type == SimEventType.AsteroidRecovered) { payout = e.value; swept = e.flags; }
+            }
+            Assert.AreEqual(a.reward * sim.SustainabilityMultiplier, payout, 0.05 * a.reward, "pays the reward times the income multiplier");
+            Assert.AreEqual(money - cost + payout, sim.State.money, 1e-3 * money + 1e-6 * money, "payout received (plus a little income)");
+            Assert.GreaterOrEqual(swept, 1, "the catch sweeps debris from the asteroid's band");
         }
 
         [Test]

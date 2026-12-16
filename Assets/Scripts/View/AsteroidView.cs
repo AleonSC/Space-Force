@@ -69,7 +69,9 @@ namespace Orbital.View
                 : t < a.arrival + CaptureDuration ? "Being captured into orbit"
                 : a.departure - t < FadeTime ? "Drifting away"
                 : "Captured in orbit";
-            status = phase + "\nRecovery reward $" + NumberFormatter.Format(a.reward) + "  [M] to plan";
+            var sim = _controller.Sim;
+            status = phase + "\nRecovery pays $" + NumberFormatter.Format(sim.GetRecoveryPayout(a)) + ", sweeps " +
+                     NumberFormatter.Format(sim.GetRecoverySweep(a)) + " debris  [M] to plan";
             return true;
         }
 
