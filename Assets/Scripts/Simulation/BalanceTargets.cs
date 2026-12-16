@@ -27,7 +27,16 @@ namespace Orbital.Simulation
             clean.snapshots[2].incomePerSecond > dirty.snapshots[2].incomePerSecond &&
             clean.snapshots[3].totalEarned > dirty.snapshots[3].totalEarned;
 
-        public static string Evaluate(BalanceResult dirty, BalanceResult clean)
+        /// <summary>
+        /// Riding the hot zone is a real strategy: it stays out of runaway, beats ignoring debris, and ends within
+        /// 15% of the careful player's 30-minute earnings (the premium pays for the losses it takes).
+        /// </summary>
+        public static bool EdgeRidingViable(BalanceResult dirty, BalanceResult clean, BalanceResult edge) =>
+            edge.firstRunaway[0] < 0 &&
+            edge.snapshots[3].totalEarned > dirty.snapshots[3].totalEarned &&
+            edge.snapshots[3].totalEarned >= clean.snapshots[3].totalEarned * 0.85;
+
+        public static string Evaluate(BalanceResult dirty, BalanceResult clean, BalanceResult edge = null)
         {
             var sb = new StringBuilder("Balance targets:\n");
             Line(sb, "2 min: manual LEO launches rewarding", EarlyLaunchesRewarding(dirty));
@@ -35,6 +44,7 @@ namespace Orbital.Simulation
             Line(sb, "~15 min: ignoring cleanup -> LEO runaway (10-20 min)", DirtyRunawayNear15Min(dirty));
             Line(sb, "clean strategy never goes runaway", CleanAvoidsRunaway(clean));
             Line(sb, "clean out-earns dirty long-term", CleanOutEarnsLongTerm(dirty, clean));
+            if (edge != null) Line(sb, "riding the hot zone is viable (no runaway, near clean earnings)", EdgeRidingViable(dirty, clean, edge));
             return sb.ToString();
         }
 

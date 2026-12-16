@@ -105,6 +105,13 @@ namespace Orbital.Core
         public double reusableBoosterCost = 0.25;
         public double stageDisposalCost = 0.15;
         public double deorbitKitCost = 0.2;
+        [Tooltip("Rideshare: satellites carried by one launch.")]
+        public int rideshareSatellites = 3;
+        public double rideshareCost = 0.8;
+        [Tooltip("Rideshare smallsats live this fraction of a normal satellite's lifespan.")]
+        public double rideshareLifespan = 0.6;
+        [Tooltip("Small untracked debris a rideshare dispenser sheds at deployment (springs, adapters, covers).")]
+        public double rideshareDebris = 2;
 
         [Header("Satellites")]
         [Tooltip("Small untracked debris shed when a satellite dies without deorbit tech (the dead bus itself stays tracked).")]
@@ -126,6 +133,27 @@ namespace Orbital.Core
         [Tooltip("Income multiplier = max(min, averageShellHealth^exponent).")]
         public double sustainabilityExponent = 2;
         public double sustainabilityMinimum = 0.1;
+
+        [Header("Hot-band premium (crowded bands pay more)")]
+        [Tooltip("Satellite risk where the premium starts.")]
+        public double hotRiskStart = 0.1;
+        [Tooltip("Satellite risk where the premium is full (the red danger line on the risk bar).")]
+        public double hotRiskFull = 0.6;
+        [Tooltip("Extra income from a band's satellites at full premium. Zero once the band is in runaway.")]
+        public double hotBandPremium = 0.75;
+
+        [Header("Kessler pressure (how close a band is to runaway; 1 = runaway)")]
+        [Tooltip("Pressure that raises the critical warning; it re-arms once pressure falls below pressureWarningReset.")]
+        public double pressureWarning = 0.8;
+        public double pressureWarningReset = 0.6;
+
+        [Header("Close calls")]
+        [Tooltip("Near misses reported per debris hit (an alert cross-section this many times the hit cross-section). Display only.")]
+        public double closeCallFactor = 12;
+
+        [Header("Salvage")]
+        [Tooltip("Bounty per tracked object pulled down by cleanup, per Salvage Contracts level, as a multiple of the band's base launch cost. Scaled by (1 + band pressure).")]
+        public double salvageBountyFactor = 0.1;
 
         [Header("Asteroids and recovery missions")]
         [Tooltip("Seconds between asteroid arrivals (random in this range).")]
@@ -180,6 +208,7 @@ namespace Orbital.Core
                 case LaunchMod.ReusableBooster: return reusableBoosterCost;
                 case LaunchMod.StageDisposal: return stageDisposalCost;
                 case LaunchMod.DeorbitKit: return deorbitKitCost;
+                case LaunchMod.Rideshare: return rideshareCost;
                 default: return 0;
             }
         }
@@ -273,6 +302,8 @@ namespace Orbital.Core
                     UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 1500, 2, 6, 0.4, MEO | GEO),
                 new UpgradeDefinition("laser", "Ground Laser", "Removes 3 debris/s per level in LEO.",
                     UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 2500, 2.5, 4, 3.0, LEO),
+                new UpgradeDefinition("salvage", "Salvage Contracts", "Cleanup refunds 25% of its cost per level, and every object pulled down pays a bounty (more in hot bands).",
+                    UpgradeCategory.Cleanup, UpgradeEffect.Salvage, 400, 3, 3, 0.25),
                 new UpgradeDefinition("sweepers", "Sweeper Drones", "Removes 1 debris/s per level in every shell.",
                     UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 10000, 2.5, 4, 1.0, LEO | MEO | GEO),
             };

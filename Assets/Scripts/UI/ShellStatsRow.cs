@@ -9,17 +9,17 @@ namespace Orbital.UI
 {
     /// <summary>
     /// Left-panel card for one shell. The card is also the target picker: click it (or press its number) to
-    /// aim launches there. Shows status, satellites / income / debris, a Kessler-risk bar with the danger line,
-    /// and what a launch there costs and earns.
+    /// aim launches there. Shows status, satellites / income / debris, a satellite-risk bar with the hot zone and
+    /// the danger line, the band's cascade pressure and near misses, and what a launch there costs and earns.
     /// </summary>
     public sealed class ShellStatsRow
     {
-        public const float Height = 184f;
+        public const float Height = 206f;
 
         private readonly int _shell;
         private readonly Image _background, _statusBg, _riskFill;
         private readonly Outline _border;
-        private readonly BufferedText _name, _status, _sats, _income, _debris, _risk, _launch;
+        private readonly BufferedText _name, _status, _sats, _income, _debris, _risk, _pressure, _launch;
 
         public ShellStatsRow(Transform parent, float y, float width, int shell, GameController controller)
         {
@@ -48,7 +48,7 @@ namespace Orbital.UI
             _income = Stat(t, "Income", 16 + col, col, UIFactory.Green);
             _debris = Stat(t, "Debris", 16 + col * 2, col, UIFactory.TextColor);
 
-            var riskLabel = UIFactory.Label("RiskLabel", t, "Kessler risk", 12);
+            var riskLabel = UIFactory.Label("RiskLabel", t, "Satellite risk", 12);
             UIFactory.Place(riskLabel.rectTransform, 16, 100, 120, 16);
             _risk = new BufferedText(UIFactory.Text("Risk", t, 12, UIFactory.LabelColor, TextAlignmentOptions.TopRight));
             UIFactory.Place(_risk.Target.rectTransform, width - 16 - 180, 100, 180, 16);
@@ -57,16 +57,26 @@ namespace Orbital.UI
             var barRt = (RectTransform)_riskFill.transform.parent;
             UIFactory.Place(barRt, 16, 120, inner, 6);
             barRt.GetComponent<Image>().raycastTarget = false;
-            // Danger line: past it, debris starts breeding debris.
-            var marker = UIFactory.Panel("DangerLine", barRt, UIFactory.Red);
-            marker.raycastTarget = false;
-            var mrt = marker.rectTransform;
-            mrt.anchorMin = mrt.anchorMax = new Vector2((float)ViewColors.DangerRisk, 0.5f);
-            mrt.pivot = new Vector2(0.5f, 0.5f);
-            mrt.sizeDelta = new Vector2(2, 14);
+            // Hot zone: from the gold line the band pays a premium, rising to the full premium at the red line.
+            var cfg = controller.Config;
+            Marker(barRt, "HotLine", (float)cfg.hotRiskStart, UIFactory.Gold);
+            Marker(barRt, "DangerLine", (float)cfg.hotRiskFull, UIFactory.Red);
+
+            _pressure = new BufferedText(UIFactory.Text("Pressure", t, 12, UIFactory.LabelColor));
+            UIFactory.Place(_pressure.Target.rectTransform, 16, 134, inner, 18);
 
             _launch = new BufferedText(UIFactory.Text("Launch", t, 14, UIFactory.DimTextColor));
-            UIFactory.Place(_launch.Target.rectTransform, 16, 138, inner, 22);
+            UIFactory.Place(_launch.Target.rectTransform, 16, 158, inner, 22);
+        }
+
+        private static void Marker(RectTransform bar, string name, float at, Color color)
+        {
+            var marker = UIFactory.Panel(name, bar, color);
+            marker.raycastTarget = false;
+            var mrt = marker.rectTransform;
+            mrt.anchorMin = mrt.anchorMax = new Vector2(Mathf.Clamp01(at), 0.5f);
+            mrt.pivot = new Vector2(0.5f, 0.5f);
+            mrt.sizeDelta = new Vector2(2, 14);
         }
 
         private static BufferedText Stat(Transform parent, string label, float x, float w, Color valueColor)
@@ -90,9 +100,12 @@ namespace Orbital.UI
             if (selected) n.Append("  <size=12><color=#4CC9F0>TARGET</color></size>");
             _name.Commit();
 
+            double pressure = sim.GetPressure(_shell), premium = sim.GetHotPremium(_shell);
             Color statusColor;
             var st = _status.Begin();
             if (s.runaway) { st.Append("<b>RUNAWAY</b>"); statusColor = UIFactory.Red; }
+            else if (pressure >= sim.Config.pressureWarning) { st.Append("<b>CRITICAL</b>"); statusColor = UIFactory.Red; }
+            else if (premium > 0) { st.Append("<b>HOT +").AppendPercent(premium).Append("</b>"); statusColor = UIFactory.Amber; }
             else if (risk >= ViewColors.CrowdedRisk) { st.Append("<b>CROWDED</b>"); statusColor = UIFactory.Gold; }
             else { st.Append("<b>STABLE</b>"); statusColor = UIFactory.Green; }
             _status.Commit();
@@ -128,9 +141,17 @@ namespace Orbital.UI
             }
             _risk.Commit();
 
+            // Cascade pressure: how close debris is to breeding debris on its own (100% = runaway).
+            var pr = _pressure.Begin().Append("Cascade ");
+            string pc = s.runaway || pressure >= sim.Config.pressureWarning ? "#FF6B6B" : pressure >= 0.5 ? "#FFD27A" : "#5BE0A0";
+            pr.Append("<color=").Append(pc).Append(">").AppendPercent(System.Math.Min(pressure, 9.99)).Append("</color>");
+            double calls = sim.GetCloseCallsPerMinute(_shell);
+            if (calls >= 0.05) pr.Append("  ·  ").AppendFixed1(calls).Append(" near misses/min");
+            _pressure.Commit();
+
             var l = _launch.Begin();
             l.Append("Launch <b><color=#FFD27A>$").AppendNumber(sim.GetLaunchCost(_shell)).Append("</color></b>  ·  +$")
-             .AppendNumber(cfg.incomePerSatellite * sim.Mods.incomeMultiplier).Append("/s each");
+             .AppendNumber(cfg.incomePerSatellite * sim.Mods.incomeMultiplier * (1 + premium)).Append("/s each");
             if (s.satellitesLost > 0) l.Append("  ·  <color=#FF6B6B>").AppendInt(s.satellitesLost).Append(" lost</color>");
             _launch.Commit();
 

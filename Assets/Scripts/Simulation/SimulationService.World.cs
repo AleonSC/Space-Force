@@ -27,6 +27,8 @@ namespace Orbital.Simulation
 
         private int[] _satellites = Array.Empty<int>(), _inFlight = Array.Empty<int>(), _trackedDebris = Array.Empty<int>();
         private double[] _shellSpeed = Array.Empty<double>();
+        /// <summary>Expected near misses per second across each shell's satellites, from the last tick.</summary>
+        private double[] _closeCallRate = Array.Empty<double>();
         private double[,] _fluxPerArea;  // [shell, family]: hits per second per unit cross-section, from the untracked field
 
         // Per-object scratch, aligned with State.objects indices.
@@ -57,6 +59,7 @@ namespace Orbital.Simulation
 
             int n = State.shells.Length;
             _satellites = new int[n];
+            _closeCallRate = new double[n];
             _inFlight = new int[n];
             _trackedDebris = new int[n];
             _shellSpeed = new double[n];
@@ -250,7 +253,7 @@ namespace Orbital.Simulation
             var l = PlanLaunch(shell, State.selectedFamily, State.simTime);
             l.id = State.nextId++;
             State.launches.Add(l);
-            _inFlight[shell]++;
+            _inFlight[shell] += SatellitesPerLaunch(l.mods);
             s.totalLaunches++;
             // Separation hardware: small untracked pieces in the low shell the ascent passes through.
             AddUntracked(BandOf(Config.parkingRadius), l.family, Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier);
@@ -337,9 +340,27 @@ namespace Orbital.Simulation
             r.radius = Config.satelliteRadius;
             r.ballistic = 1;
             r.shell = l.shell;
-            r.expiry = now + Config.shells[l.shell].satelliteLifespan * Mods.lifespanMultiplier;
+            r.expiry = now + GetSatelliteLifespan(l.shell, l.mods);
             r.born = now;
             _pos[ri] = _prev[ri] = pos;
+
+            // Rideshare: the dispenser releases the other smallsats a little ahead and behind on the same ring.
+            int extra = SatellitesPerLaunch(l.mods) - 1;
+            for (int k = 1; k <= extra; k++)
+            {
+                double angle = 0.012 * ((k + 1) / 2) * (k % 2 == 1 ? 1 : -1);
+                Vec3d along = Vec3d.Cross(normal, pos);
+                Vec3d p2 = pos * Math.Cos(angle) + along * Math.Sin(angle);
+                Vec3d v2 = Vec3d.Cross(normal, p2.Normalized) * OrbitMath.CircularSpeed(radius, _k);
+                var sat = NewObject(ObjectKind.Satellite, OrbitalElements.FromState(p2, v2, now, _k), l.shell, l.family);
+                sat.mods = l.mods;
+                sat.mass = Config.satelliteMass;
+                sat.radius = Config.satelliteRadius;
+                sat.ballistic = 1;
+                sat.expiry = r.expiry;
+                AddObject(sat, now);
+            }
+            if (extra > 0) AddUntracked(l.shell, l.family, Config.rideshareDebris);
 
             int upperId = 0;
             if (!LaunchMods.Has(l.mods, LaunchMod.StageDisposal))
@@ -528,6 +549,8 @@ namespace Orbital.Simulation
         {
             var list = State.objects;
             int n = list.Count;
+            Array.Clear(_closeCallRate, 0, _closeCallRate.Length);
+            int closeCallEvents = 0; // capped so a dense band cannot flood the event buffer
             for (int i = 0; i < n; i++)
             {
                 if (_dead[i]) continue;
@@ -537,6 +560,17 @@ namespace Orbital.Simulation
                 double sigma = CrossSection(o.radius);
                 if (o.kind == ObjectKind.Satellite) sigma /= Mods.capacityMultiplier;
                 double lambda = _fluxPerArea[s, o.family] * sigma;
+                if (o.kind == ObjectKind.Satellite && lambda > 0)
+                {
+                    // Near misses: frequent, harmless, and on their own RNG stream so they never move the real rolls.
+                    double near = lambda * Config.closeCallFactor;
+                    _closeCallRate[s] += near;
+                    if (Events.Enabled && closeCallEvents < MaxCloseCallEventsPerTick && NextAlert() < near * dt)
+                    {
+                        closeCallEvents++;
+                        Push(SimEventType.CloseCall, s, 0, 0, 0, o.id, 0, _pos[i]);
+                    }
+                }
                 if (lambda <= 0 || _rand() >= lambda * dt) continue;
 
                 // Hit: the impactor (one small piece) is consumed in the collision.
@@ -561,6 +595,18 @@ namespace Orbital.Simulation
                 State.shells[s].totalCollisions++;
                 BreakUp(i, Config.smallDebrisMass, vrel, _pos[i], now, 0);
             }
+        }
+
+        private const int MaxCloseCallEventsPerTick = 3;
+
+        private double NextAlert()
+        {
+            uint x = State.alertRngState;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            State.alertRngState = x;
+            return x / 4294967296.0;
         }
 
         private int PickImpactorFamily(int shell, int f)
@@ -691,7 +737,7 @@ namespace Orbital.Simulation
             double cleanup = Mods.cleanupRate[s];
             if (cleanup > 0)
             {
-                double perPiece = Config.shells[s].autoCleanCostPerPiece;
+                double perPiece = GetAutoCleanCostPerPiece(s);
                 double want = cleanup * dt;
                 if (perPiece > 0) want = Math.Min(want, Math.Max(0, State.money) / perPiece);
                 double removed = RemoveUntracked(s, want);
@@ -768,7 +814,6 @@ namespace Orbital.Simulation
             var sh = State.shells[s];
             double n = GetDebris(s);
             double net = GetDebrisGrowthRate(s);
-            const double Ln2 = 0.6931471805599453;
             if (!sh.runaway && n >= Config.runawayMinimumDebris && net > n * Ln2 / Config.runawayDoublingTime)
             {
                 sh.runaway = true;
@@ -780,6 +825,15 @@ namespace Orbital.Simulation
                 sh.runaway = false;
                 Push(SimEventType.RunawayEnded, s, GetRisk(s));
             }
+
+            // Critical-pressure warning, with hysteresis so it fires once per approach to the edge.
+            double p = GetPressure(s);
+            if (!sh.pressureWarned && !sh.runaway && p >= Config.pressureWarning)
+            {
+                sh.pressureWarned = true;
+                Push(SimEventType.PressureCritical, s, p);
+            }
+            else if (sh.pressureWarned && p < Config.pressureWarningReset) sh.pressureWarned = false;
         }
 
         /// <summary>Pushes one tracked debris object of the shell into a reentry orbit (cleanup). False if none.</summary>
@@ -795,9 +849,18 @@ namespace Orbital.Simulation
                 var o = list[i];
                 if (i < _dead.Length && _dead[i]) continue;
                 if (!o.IsDebris || o.shell != shell) continue;
+                Vec3d where = i < _pos.Length ? _pos[i] : o.orbit.PositionAt(State.simTime, _k);
                 o.orbit = OrbitMath.RetroBurn(o.orbit, State.simTime, DeorbitPeriapsis, _k);
                 o.ballistic = Math.Max(o.ballistic, 2);
-                Push(SimEventType.CleanupDeorbit, shell, 0, 0, 0, o.id, 0, i < _pos.Length ? _pos[i] : o.orbit.PositionAt(State.simTime, _k));
+                Push(SimEventType.CleanupDeorbit, shell, 0, 0, 0, o.id, 0, where);
+                if (Mods.salvageLevel > 0)
+                {
+                    double bounty = GetSalvageBounty(shell);
+                    State.money += bounty;
+                    State.totalEarned += bounty;
+                    State.shells[shell].salvageEarned += bounty;
+                    Push(SimEventType.Salvage, shell, bounty, 0, 0, o.id, 0, where);
+                }
                 return true;
             }
             return false;
@@ -906,7 +969,7 @@ namespace Orbital.Simulation
                 else if (o.kind != ObjectKind.Rocket) _trackedDebris[o.shell]++;
             }
             foreach (var l in State.launches)
-                if (!l.IsRecovery) _inFlight[l.shell]++;
+                if (!l.IsRecovery) _inFlight[l.shell] += SatellitesPerLaunch(l.mods);
         }
     }
 }

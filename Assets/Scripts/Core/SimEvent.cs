@@ -47,7 +47,13 @@ namespace Orbital.Core
         /// <summary>A recovery ship missed its asteroid and deorbited (id = asteroid, id2 = launch).</summary>
         RecoveryMissed,
         /// <summary>Debris became a problem for the first time: the Cleanup upgrades unlock (shell = where, value = its risk).</summary>
-        CleanupRevealed
+        CleanupRevealed,
+        /// <summary>Small debris passed close to a satellite without hitting it (id = satellite). Display only.</summary>
+        CloseCall,
+        /// <summary>A band's Kessler pressure crossed the warning level (value = pressure).</summary>
+        PressureCritical,
+        /// <summary>Cleanup pulled down a tracked object and Salvage Contracts paid for it (value = bounty, id = object).</summary>
+        Salvage
     }
 
     /// <summary>

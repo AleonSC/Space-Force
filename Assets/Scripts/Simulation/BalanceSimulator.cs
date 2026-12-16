@@ -11,7 +11,10 @@ namespace Orbital.Simulation
         /// <summary>Launches and buys launch/satellite upgrades only; never cleans or tracks.</summary>
         IgnoreCleanup,
         /// <summary>Same economy, but clicks Clean, buys cleanup/tracking/deorbit early and avoids risky shells.</summary>
-        CleanupEarly
+        CleanupEarly,
+        /// <summary>Greedy player who launches flat out into hot bands for the premium, and sweeps a band only when
+        /// its risk climbs past the middle of the hot zone.</summary>
+        RideTheEdge
     }
 
     /// <summary>State of a run at one checkpoint.</summary>
@@ -26,6 +29,7 @@ namespace Orbital.Simulation
         public double[] risk;
         public int[] satellites;
         public bool[] runaway;
+        public double[] pressure;
     }
 
     public sealed class BalanceResult
@@ -89,6 +93,11 @@ namespace Orbital.Simulation
             var state = sim.State;
             var cfg = sim.Config;
             bool clean = strategy == BalanceStrategy.CleanupEarly;
+            if (strategy == BalanceStrategy.RideTheEdge)
+            {
+                ActEdge(sim, result);
+                return;
+            }
 
             // 1. Clean strategy clicks Clean on the riskiest shell once risk is noticeable (and it can afford it).
             if (clean)
@@ -153,6 +162,50 @@ namespace Orbital.Simulation
             if (sim.Launch(target)) result.launches++;
         }
 
+        /// <summary>Edge rider: start sweeping above this risk, stop below EdgeLow.</summary>
+        private const double EdgeHigh = 0.35, EdgeLow = 0.2;
+
+        /// <summary>Edge rider: the dirty economy, plus held sweeps and cleanup purchases timed by the pressure meter.</summary>
+        private static void ActEdge(SimulationService sim, BalanceResult result)
+        {
+            var cfg = sim.Config;
+            // Best-ROI band that is not in runaway (an edge rider never launches into a cascade).
+            int target = 0;
+            double bestRoi = double.MinValue;
+            for (int i = 0; i < sim.ShellCount; i++)
+            {
+                if (sim.State.shells[i].runaway) continue;
+                double roi = cfg.shells[i].incomePerSatellite * (1 + sim.GetHotPremium(i)) / sim.GetLaunchCost(i);
+                if (roi > bestRoi) { bestRoi = roi; target = i; }
+            }
+
+            // Sweep the riskiest band once it runs past the target heat, until it has cooled back into the hot zone.
+            int hottest = 0;
+            for (int i = 1; i < sim.ShellCount; i++)
+                if (sim.GetRisk(i) > sim.GetRisk(hottest)) hottest = i;
+            double p = sim.GetRisk(hottest);
+            bool sweep = !sim.State.shells[hottest].runaway && sim.GetDebris(hottest) >= 1 &&
+                         (p > EdgeHigh || sim.State.sweeping && sim.State.selectedShell == hottest && p > EdgeLow);
+            sim.SetSweeping(sweep);
+            sim.SelectShell(sweep ? hottest : target);
+            if (sweep) result.cleans++;
+
+            // Upgrades: cheapest affordable, salvage and cleanup included once revealed, capped like the other bots.
+            int pick = -1;
+            double cheapest = double.MaxValue;
+            for (int u = 0; u < cfg.upgrades.Length; u++)
+            {
+                // Auto cleanup would flatten the heat it farms; it sweeps by hand instead.
+                if (!sim.IsUpgradeRevealed(u) || !sim.CanAffordUpgrade(u) || cfg.upgrades[u].effect == UpgradeEffect.CleanupRate) continue;
+                double cost = sim.GetUpgradeCost(u);
+                if (cost < cheapest) { cheapest = cost; pick = u; }
+            }
+            if (pick >= 0 && sim.GetUpgradeCost(pick) > 6 * sim.GetLaunchCost(target)) pick = -1;
+            if (pick >= 0 && sim.BuyUpgrade(pick)) result.upgradesBought++;
+
+            if (!sweep && sim.Launch(target)) result.launches++;
+        }
+
         private static bool Allowed(UpgradeDefinition def, bool clean, double maxRisk)
         {
             // The clean strategy buys debris-mitigation upgrades early, and tracking/cleanup once risk is noticeable.
@@ -188,7 +241,8 @@ namespace Orbital.Simulation
                 debris = new double[n],
                 risk = new double[n],
                 satellites = new int[n],
-                runaway = new bool[n]
+                runaway = new bool[n],
+                pressure = new double[n]
             };
             for (int i = 0; i < n; i++)
             {
@@ -196,6 +250,7 @@ namespace Orbital.Simulation
                 snap.risk[i] = sim.GetRisk(i);
                 snap.satellites[i] = sim.GetSatelliteCount(i);
                 snap.runaway[i] = sim.State.shells[i].runaway;
+                snap.pressure[i] = sim.GetPressure(i);
             }
             return snap;
         }
@@ -219,7 +274,8 @@ namespace Orbital.Simulation
                     {
                         sb.Append(" | ").Append(config.shells[i].name).Append(" sats=").Append(s.satellites[i])
                           .Append(" debris=").Append(Math.Floor(s.debris[i]))
-                          .Append(" risk=").Append((s.risk[i] * 100).ToString("0")).Append('%');
+                          .Append(" risk=").Append((s.risk[i] * 100).ToString("0")).Append('%')
+                          .Append(" pressure=").Append((s.pressure[i] * 100).ToString("0")).Append('%');
                         if (s.runaway[i]) sb.Append(" RUNAWAY");
                     }
                     sb.AppendLine();

@@ -561,12 +561,188 @@ namespace Orbital.Tests
             _config = TestConfigs.Default();
             var dirty = BalanceSimulator.Run(_config, BalanceStrategy.IgnoreCleanup, BalanceSimulator.DefaultCheckpoints);
             var clean = BalanceSimulator.Run(_config, BalanceStrategy.CleanupEarly, BalanceSimulator.DefaultCheckpoints);
-            string report = BalanceSimulator.FormatReport(_config, new[] { dirty, clean }) + BalanceTargets.Evaluate(dirty, clean);
+            var edge = BalanceSimulator.Run(_config, BalanceStrategy.RideTheEdge, BalanceSimulator.DefaultCheckpoints);
+            string report = BalanceSimulator.FormatReport(_config, new[] { dirty, clean, edge }) + BalanceTargets.Evaluate(dirty, clean, edge);
             Assert.IsTrue(BalanceTargets.EarlyLaunchesRewarding(dirty), report);
             Assert.IsTrue(BalanceTargets.CrowdingVisibleAt5Min(dirty, clean), report);
             Assert.IsTrue(BalanceTargets.DirtyRunawayNear15Min(dirty), report);
             Assert.IsTrue(BalanceTargets.CleanAvoidsRunaway(clean), report);
             Assert.IsTrue(BalanceTargets.CleanOutEarnsLongTerm(dirty, clean), report);
+            Assert.IsTrue(BalanceTargets.EdgeRidingViable(dirty, clean, edge), report);
+        }
+
+        // ------------------------------------------------------------------ pressure, premium, close calls, salvage, rideshare
+
+        private static void AddSatellites(GameState s, int count, int shell = 0, double a = 1.12)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var el = new OrbitalElements { a = a, e = 0, i = 0.5, raan = i * 0.3, argp = 0, m0 = i, epoch = 0 };
+                s.objects.Add(new SpaceObject { id = s.nextId++, kind = ObjectKind.Satellite, orbit = el, shell = shell, mass = 500,
+                    radius = 0.0031, expiry = 1e9, born = -10 });
+            }
+        }
+
+        [Test]
+        public void Pressure_RisesWithDebris_AndCrossesOneExactlyAtRunaway()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => s.shells[1].untracked[0] = 0);
+            Assert.AreEqual(0, sim.GetPressure(1));
+            double last = 0;
+            bool crossed = false;
+            for (int n = 50; n <= 20000; n = (int)(n * 1.5))
+            {
+                sim.State.shells[1].untracked[0] = n;
+                sim.State.shells[1].untracked[2] = n;
+                double p = sim.GetPressure(1);
+                Assert.Greater(p, last, "more debris, more pressure");
+                last = p;
+                // The meter and the Kessler criterion agree: pressure > 1 exactly when the runaway test passes.
+                double total = sim.GetDebris(1);
+                bool runawayTest = total >= _config.runawayMinimumDebris &&
+                                   sim.GetDebrisGrowthRate(1) > total * Math.Log(2) / _config.runawayDoublingTime;
+                Assert.AreEqual(runawayTest, p > 1, "n = " + n);
+                crossed |= p > 1;
+            }
+            Assert.IsTrue(crossed, "enough debris reaches the runaway line");
+        }
+
+        [Test]
+        public void PressureWarning_FiresOncePerApproach()
+        {
+            var sim = NewSim(TestConfigs.Default());
+            int Warnings()
+            {
+                int w = 0;
+                for (long c = sim.Events.ClampCursor(0); c < sim.Events.Head; c++)
+                    if (sim.Events.Get(c).type == SimEventType.PressureCritical) w++;
+                return w;
+            }
+            // Find a MEO debris load just under the runaway line but over the warning (MEO has no drag to move it).
+            double n = 100;
+            while (true)
+            {
+                sim.State.shells[1].untracked[0] = n;
+                double p = sim.GetPressure(1);
+                if (p >= _config.pressureWarning && p < 1) break;
+                n *= p < _config.pressureWarning ? 1.01 : 0.995;
+            }
+            sim.Tick();
+            sim.Tick();
+            Assert.AreEqual(1, Warnings(), "warns once, not every tick");
+            sim.State.shells[1].untracked[0] = 1;
+            sim.Tick();
+            sim.State.shells[1].untracked[0] = n;
+            sim.Tick();
+            Assert.AreEqual(2, Warnings(), "re-armed after cooling off");
+        }
+
+        [Test]
+        public void HotPremium_PaysForRisk_ButNotInRunaway()
+        {
+            var cfg = TestConfigs.Default();
+            var sim = NewSim(cfg, s => AddSatellites(s, 10));
+            sim.Tick();
+            Assert.AreEqual(0, sim.GetHotPremium(0), "a clean band pays the base rate");
+            double baseIncome = sim.GetShellIncome(0);
+
+            sim.State.shells[0].untracked[0] = 100;
+            sim.State.shells[0].untracked[2] = 100;
+            sim.Tick(); // the flux updates on the tick
+            Assert.IsFalse(sim.State.shells[0].runaway, "pressure " + sim.GetPressure(0));
+            baseIncome = sim.GetSatelliteCount(0) * cfg.shells[0].incomePerSatellite;
+            double risk = sim.GetRisk(0);
+            Assert.Greater(risk, cfg.hotRiskStart);
+            double premium = sim.GetHotPremium(0);
+            Assert.Greater(premium, 0);
+            Assert.LessOrEqual(premium, cfg.hotBandPremium);
+            Assert.AreEqual(baseIncome * (1 + premium), sim.GetShellIncome(0), 1e-9);
+
+            sim.State.shells[0].runaway = true;
+            Assert.AreEqual(0, sim.GetHotPremium(0), "the premium dies with the band");
+        }
+
+        [Test]
+        public void CloseCalls_AreFrequent_AndNeverChangeTheOutcome()
+        {
+            void Setup(GameState s)
+            {
+                s.shells[0].untracked[0] = 300;
+                s.shells[0].untracked[2] = 300;
+                AddSatellites(s, 40);
+            }
+            var shown = NewSim(TestConfigs.Default(), Setup);
+            var silent = NewSim(TestConfigs.Default(), Setup);
+            silent.Events.Enabled = false;
+            int calls = 0, lost = 0;
+            for (int t = 0; t < 300; t++)
+            {
+                long head = shown.Events.Head;
+                shown.Tick();
+                silent.Tick();
+                for (long c = head; c < shown.Events.Head; c++)
+                {
+                    var type = shown.Events.Get(c).type;
+                    if (type == SimEventType.CloseCall) calls++;
+                    if (type == SimEventType.SatelliteDestroyed) lost++;
+                }
+            }
+            Assert.Greater(calls, 3 * Math.Max(1, lost), "near misses outnumber hits");
+            Assert.Greater(shown.GetCloseCallsPerMinute(0), 0);
+            Assert.AreEqual(silent.State.rngState, shown.State.rngState, "close calls use their own random stream");
+            Assert.AreEqual(silent.GetSatelliteCount(0), shown.GetSatelliteCount(0));
+        }
+
+        [Test]
+        public void SalvageContracts_RefundCleanup_AndPayBounties()
+        {
+            var cfg = TestConfigs.Default();
+            int salvage = cfg.FindUpgradeIndex("salvage");
+            Assert.GreaterOrEqual(salvage, 0);
+            var sim = NewSim(cfg, s =>
+            {
+                s.money = 10000;
+                s.objects.Add(new SpaceObject { id = 1, kind = ObjectKind.DeadSatellite, shell = 1, mass = 500, radius = 0.008,
+                    orbit = new OrbitalElements { a = 4.17, i = 0.5 }, born = -10 });
+                s.nextId = 10;
+                s.shells[1].untracked[0] = 100;
+            });
+            double fullCost = sim.GetCleanCost(1);
+            sim.State.upgrades[salvage].level = 2;
+            sim.Mods.Recompute(cfg, sim.State);
+            Assert.AreEqual(fullCost * (1 - 2 * cfg.upgrades[salvage].valuePerLevel), sim.GetCleanCost(1), 1e-9, "refund cuts the cost");
+
+            double baseBounty = 2 * cfg.salvageBountyFactor * cfg.shells[1].launchCost;
+            Assert.AreEqual(baseBounty, sim.GetSalvageBounty(1), baseBounty, "base bounty, up to double in a hot band");
+            double money = sim.State.money;
+            Assert.IsTrue(sim.Clean(1));
+            double earned = sim.State.shells[1].salvageEarned;
+            Assert.GreaterOrEqual(earned, baseBounty - 1e-9, "the dead bus pays its bounty");
+            Assert.AreEqual(money - sim.GetCleanCost(1) + earned, sim.State.money, 1e-6);
+        }
+
+        [Test]
+        public void Rideshare_PutsSeveralShortLivedSatellitesUp_AndLeavesMoreDebris()
+        {
+            var cfg = TestConfigs.Default();
+            var sim = NewSim(cfg);
+            double baseCost = sim.GetLaunchCost(0), baseDebris = sim.GetLaunchDebris(0);
+            sim.ToggleLaunchMod(LaunchMod.Rideshare);
+            Assert.AreEqual(baseCost * (1 + cfg.rideshareCost), sim.GetLaunchCost(0), 1e-9);
+            Assert.Less(sim.GetLaunchCost(0) / cfg.rideshareSatellites, baseCost, "cheaper per satellite");
+            Assert.AreEqual(baseDebris + cfg.rideshareDebris, sim.GetLaunchDebris(0), 1e-9);
+
+            Assert.IsTrue(sim.Launch(0));
+            Assert.AreEqual(cfg.rideshareSatellites, sim.GetInFlightCount(0), "slot pricing counts every payload");
+            sim.Advance(20);
+            Assert.AreEqual(cfg.rideshareSatellites, sim.GetSatelliteCount(0));
+            foreach (var o in sim.State.objects)
+            {
+                if (o.kind != ObjectKind.Satellite) continue;
+                Assert.AreEqual(cfg.shells[0].ringRadius, o.orbit.a, 0.03);
+                Assert.Less(o.orbit.e, 1e-6);
+                Assert.AreEqual(o.born + cfg.shells[0].satelliteLifespan * cfg.rideshareLifespan, o.expiry, 1.0, "smallsats die young");
+            }
         }
     }
 }

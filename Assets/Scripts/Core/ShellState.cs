@@ -19,6 +19,10 @@ namespace Orbital.Core
         public int totalCollisions;
         public int satellitesLost;
         public bool runaway;
+        /// <summary>The critical-pressure warning has fired and not re-armed yet.</summary>
+        public bool pressureWarned;
+        /// <summary>Money earned from salvage bounties in this shell.</summary>
+        public double salvageEarned;
 
         /// <summary>Sim time this shell first went runaway (-1 = never). Useful for stats and balance checks.</summary>
         public double firstRunawayTime = -1;

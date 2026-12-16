@@ -93,6 +93,54 @@ namespace Orbital.Simulation
         /// </summary>
         public double GetHealth(int shell) => Math.Exp(-GetSatelliteHitRate(shell) * Config.shells[shell].satelliteLifespan);
 
+        /// <summary>
+        /// Kessler pressure: how close the band is to runaway. Debris-on-debris growth divided by what runaway has
+        /// to beat (drag + paid cleanup + the doubling-time margin), faded in below the minimum debris for runaway.
+        /// 1 = the runaway line; it can read above 1 in runaway.
+        /// </summary>
+        public double GetPressure(int shell)
+        {
+            double n = GetUntrackedDebris(shell);
+            if (n <= 0) return 0;
+            double total = GetDebris(shell);
+            double growth = DebrisCollisionRate(shell) * (Config.fragmentsPerDebrisHit - 2);
+            double threshold = DragRemovalRate(shell) * n + GetEffectiveCleanupRate(shell) + total * Ln2 / Config.runawayDoublingTime;
+            double p = threshold > 0 ? growth / threshold : 0;
+            if (total < Config.runawayMinimumDebris) p *= total / Config.runawayMinimumDebris;
+            return p;
+        }
+
+        /// <summary>
+        /// Hot-band premium: crowded bands are where the customers are, so their satellites pay more. Rises with the
+        /// satellite risk shown on the band's bar, from <see cref="GameConfig.hotRiskStart"/> to the full
+        /// <see cref="GameConfig.hotBandPremium"/> at <see cref="GameConfig.hotRiskFull"/>, and is gone the moment
+        /// the band tips into runaway. The catch: the same risk destroys satellites and drags down sustainability.
+        /// </summary>
+        public double GetHotPremium(int shell)
+        {
+            if (State.shells[shell].runaway) return 0;
+            double t = (GetRisk(shell) - Config.hotRiskStart) / Math.Max(1e-6, Config.hotRiskFull - Config.hotRiskStart);
+            return Config.hotBandPremium * Math.Max(0, Math.Min(1, t));
+        }
+
+        /// <summary>Near misses per minute expected across the band's satellites right now (display only).</summary>
+        public double GetCloseCallsPerMinute(int shell) => _closeCallRate[shell] * 60;
+
+        /// <summary>Satellites one launch with loadout <paramref name="mods"/> puts in orbit.</summary>
+        public int SatellitesPerLaunch(int mods) =>
+            LaunchMods.Has(mods, LaunchMod.Rideshare) ? Math.Max(1, Config.rideshareSatellites) : 1;
+
+        /// <summary>Lifespan of a satellite launched with <paramref name="mods"/> (rideshare smallsats are shorter-lived).</summary>
+        public double GetSatelliteLifespan(int shell, int mods) =>
+            Config.shells[shell].satelliteLifespan * Mods.lifespanMultiplier *
+            (LaunchMods.Has(mods, LaunchMod.Rideshare) ? Config.rideshareLifespan : 1);
+
+        /// <summary>Bounty Salvage Contracts pay for one tracked object pulled down in <paramref name="shell"/> now.</summary>
+        public double GetSalvageBounty(int shell) =>
+            Mods.salvageLevel * Config.salvageBountyFactor * Config.shells[shell].launchCost * (1 + Math.Min(1, GetPressure(shell)));
+
+        private const double Ln2 = 0.6931471805599453;
+
         /// <summary>Collisions per second between untracked pieces in the shell.</summary>
         public double GetCollisionRate(int shell) => DebrisCollisionRate(shell);
 
@@ -111,20 +159,25 @@ namespace Orbital.Simulation
 
         public double GetLaunchCost(int shell) => GetLaunchCost(shell, State.selectedFamily);
 
-        public double GetLaunchCost(int shell, int family)
+        public double GetLaunchCost(int shell, int family) => GetLaunchCost(shell, family, State.launchMods);
+
+        /// <summary>Launch cost with loadout <paramref name="mods"/> (what the add-on buttons compare).</summary>
+        public double GetLaunchCost(int shell, int family, int mods)
         {
             var sc = Config.shells[shell];
             int slots = _satellites[shell] + _inFlight[shell];
             return sc.launchCost * Math.Pow(sc.launchCostGrowth, slots) * Mods.launchCostMultiplier
-                   * GetFamilyCostFactor(shell, family) * (1 + GetLaunchModCostFraction());
+                   * GetFamilyCostFactor(shell, family) * (1 + GetLaunchModCostFraction(mods));
         }
 
         /// <summary>Extra launch cost from the loadout, as a fraction of the base cost.</summary>
-        public double GetLaunchModCostFraction()
+        public double GetLaunchModCostFraction() => GetLaunchModCostFraction(State.launchMods);
+
+        public double GetLaunchModCostFraction(int mods)
         {
             double extra = 0;
             for (int i = 0; i < LaunchMods.Count; i++)
-                if (HasLaunchMod(LaunchMods.At(i))) extra += Config.LaunchModCost(LaunchMods.At(i));
+                if (LaunchMods.Has(mods, LaunchMods.At(i))) extra += Config.LaunchModCost(LaunchMods.At(i));
             return extra;
         }
 
@@ -148,7 +201,9 @@ namespace Orbital.Simulation
             double tracked = 2 * FairingKeepChance;
             if (!LaunchMods.Has(mods, LaunchMod.ReusableBooster)) tracked++;
             if (!LaunchMods.Has(mods, LaunchMod.StageDisposal)) tracked++;
-            return Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier + tracked;
+            double small = Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier;
+            if (LaunchMods.Has(mods, LaunchMod.Rideshare)) small += Config.rideshareDebris;
+            return small + tracked;
         }
 
         /// <summary>
@@ -169,8 +224,9 @@ namespace Orbital.Simulation
 
         public double GetLaunchCooldownDuration() => Config.baseLaunchCooldown * Mods.launchCooldownMultiplier;
 
+        /// <summary>Income of a shell's satellites before the sustainability multiplier, hot-band premium included.</summary>
         public double GetShellIncome(int shell) =>
-            _satellites[shell] * Config.shells[shell].incomePerSatellite * Mods.incomeMultiplier;
+            _satellites[shell] * Config.shells[shell].incomePerSatellite * Mods.incomeMultiplier * (1 + GetHotPremium(shell));
 
         public double GetUpgradeCost(int index) => Config.upgrades[index].CostForLevel(State.upgrades[index].level);
 
@@ -183,11 +239,11 @@ namespace Orbital.Simulation
         public bool CanClean(int shell) =>
             ValidShell(shell) && State.cleanCooldown <= 0 && GetDebris(shell) >= 1 && State.money >= GetCleanCost(shell);
 
-        /// <summary>Money spent per manual Clean of <paramref name="shell"/>.</summary>
-        public double GetCleanCost(int shell) => Config.shells[shell].cleanCost;
+        /// <summary>Money spent per manual Clean of <paramref name="shell"/> (after the Salvage Contracts refund).</summary>
+        public double GetCleanCost(int shell) => Config.shells[shell].cleanCost * (1 - Mods.salvageRefund);
 
         /// <summary>Money per small debris piece removed by cleanup tech in <paramref name="shell"/>.</summary>
-        public double GetAutoCleanCostPerPiece(int shell) => Config.shells[shell].autoCleanCostPerPiece;
+        public double GetAutoCleanCostPerPiece(int shell) => Config.shells[shell].autoCleanCostPerPiece * (1 - Mods.salvageRefund);
 
         /// <summary>
         /// Debris per second cleanup tech actually removes in <paramref name="shell"/>: zero once there is no money

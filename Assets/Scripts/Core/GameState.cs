@@ -66,6 +66,8 @@ namespace Orbital.Core
         public uint rngState = 2463534242u;
         /// <summary>Separate stream for asteroid arrivals, so they do not shift the debris/collision rolls.</summary>
         public uint asteroidRngState = 88675123u;
+        /// <summary>Separate stream for close-call alerts (display only), so they never shift the collision rolls.</summary>
+        public uint alertRngState = 521288629u;
 
         public static GameState CreateNew(GameConfig config)
         {
@@ -133,6 +135,7 @@ namespace Orbital.Core
             if (nextId < 1) nextId = 1;
             if (rngState == 0) rngState = 2463534242u;
             if (asteroidRngState == 0) asteroidRngState = 88675123u;
+            if (alertRngState == 0) alertRngState = 521288629u;
             if (double.IsNaN(money) || double.IsInfinity(money)) money = 0;
         }
 
