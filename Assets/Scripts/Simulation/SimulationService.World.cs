@@ -28,6 +28,8 @@ namespace Orbital.Simulation
         private int[] _satellites = Array.Empty<int>(), _inFlight = Array.Empty<int>(), _trackedDebris = Array.Empty<int>();
         private double[] _shellSpeed = Array.Empty<double>();
         private double[,] _fluxPerArea;  // [shell, family]: hits per second per unit cross-section, from the untracked field
+        private double[,] _impactSpeed;  // [shell, family]: mean relative speed of those hits
+        private double[] _cascadeRate = Array.Empty<double>(); // [shell]: expected net debris/s from small hits on tracked objects
 
         // Per-object scratch, aligned with State.objects indices.
         private Vec3d[] _pos = new Vec3d[256], _prev = new Vec3d[256];
@@ -61,6 +63,8 @@ namespace Orbital.Simulation
             _trackedDebris = new int[n];
             _shellSpeed = new double[n];
             _fluxPerArea = new double[n, _familyCount];
+            _impactSpeed = new double[n, _familyCount];
+            _cascadeRate = new double[n];
             for (int s = 0; s < n; s++) _shellSpeed[s] = OrbitMath.CircularSpeed(Config.shells[s].ringRadius, _k);
 
             if (State.version < 2) MigrateFromVersion1();
@@ -514,9 +518,14 @@ namespace Orbital.Simulation
                 double k = _shellSpeed[s] / Config.shells[s].Volume;
                 for (int f = 0; f < _familyCount; f++)
                 {
-                    double sum = 0;
-                    for (int g = 0; g < _familyCount; g++) sum += u[g] * _relSpeed[f, g];
+                    double sum = 0, sum2 = 0;
+                    for (int g = 0; g < _familyCount; g++)
+                    {
+                        sum += u[g] * _relSpeed[f, g];
+                        sum2 += u[g] * _relSpeed[f, g] * _relSpeed[f, g];
+                    }
                     _fluxPerArea[s, f] = sum * k;
+                    _impactSpeed[s, f] = sum > 0 ? _shellSpeed[s] * sum2 / sum : 0;
                 }
             }
         }
@@ -525,6 +534,7 @@ namespace Orbital.Simulation
         {
             var list = State.objects;
             int n = list.Count;
+            Array.Clear(_cascadeRate, 0, _cascadeRate.Length);
             for (int i = 0; i < n; i++)
             {
                 if (_dead[i]) continue;
@@ -534,7 +544,9 @@ namespace Orbital.Simulation
                 double sigma = CrossSection(o.radius);
                 if (o.kind == ObjectKind.Satellite) sigma /= Mods.capacityMultiplier;
                 double lambda = _fluxPerArea[s, o.family] * sigma;
-                if (lambda <= 0 || _rand() >= lambda * dt) continue;
+                if (lambda <= 0) continue;
+                _cascadeRate[s] += lambda * NetDebrisPerHit(o, s);
+                if (_rand() >= lambda * dt) continue;
 
                 // Hit: the impactor (one small piece) is consumed in the collision.
                 int g = PickImpactorFamily(s, o.family);
@@ -558,6 +570,26 @@ namespace Orbital.Simulation
                 State.shells[s].totalCollisions++;
                 BreakUp(i, Config.smallDebrisMass, vrel, _pos[i], now, 0);
             }
+        }
+
+        /// <summary>
+        /// Expected change in the shell's debris count when one small piece hits object o: the fragments it makes,
+        /// minus the impactor, minus the object itself if it was tracked debris that shatters. Satellites count
+        /// their chance to dodge or shield the hit.
+        /// </summary>
+        private double NetDebrisPerHit(SpaceObject o, int s)
+        {
+            double v = _impactSpeed[s, o.family];
+            double pieces = BreakupModel.ExpectedFragments(o.mass, Config.smallDebrisMass, v, _k, _bp);
+            bool shatters = BreakupModel.IsCatastrophic(o.mass, Config.smallDebrisMass, v * _k.kmPerSecondPerUnit);
+            double net = pieces - 1 - (o.IsDebris && shatters ? 1 : 0);
+            if (o.kind == ObjectKind.Satellite)
+            {
+                double hit = 1 - Mods.dodgeChance * Mods.trackedFraction;
+                if (LaunchMods.Has(o.mods, LaunchMod.Shield)) hit *= 1 - Config.shieldSatelliteSaveChance;
+                net = hit * net - (1 - hit); // a dodged or shielded hit only uses up the impactor
+            }
+            return net;
         }
 
         private int PickImpactorFamily(int shell, int f)
@@ -736,12 +768,14 @@ namespace Orbital.Simulation
 
         /// <summary>
         /// Kessler criterion: RUNAWAY when net debris growth from collisions outpaces drag + cleanup fast enough
-        /// to double the shell's debris within <see cref="GameConfig.runawayDoublingTime"/>.
+        /// to double the shell's debris within <see cref="GameConfig.runawayDoublingTime"/>. Growth comes from small
+        /// debris breaking up tracked objects (satellites, stages, fragments), plus any net gain from small-vs-small
+        /// hits (none at the default <see cref="GameConfig.fragmentsPerDebrisHit"/> of 2).
         /// </summary>
         public double GetDebrisGrowthRate(int s)
         {
             double n = GetUntrackedDebris(s);
-            double growth = DebrisCollisionRate(s) * (Config.fragmentsPerDebrisHit - 2);
+            double growth = _cascadeRate[s] + DebrisCollisionRate(s) * (Config.fragmentsPerDebrisHit - 2);
             double removal = DragRemovalRate(s) * n + GetEffectiveCleanupRate(s);
             return growth - removal;
         }

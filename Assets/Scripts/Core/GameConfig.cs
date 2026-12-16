@@ -75,18 +75,19 @@ namespace Orbital.Core
         [Header("Breakup (NASA Standard Breakup Model)")]
         public double trackedFragmentSize = 1.5;
         public double untrackedFragmentSize = 0.9;
-        public double breakupCountScale = 1;
+        [Tooltip("Fragment count scale (1 = the NASA model). Above 1 because breakups are what drive a Kessler cascade: small-vs-small hits make no new debris.")]
+        public double breakupCountScale = 4.5;
         public double breakupSpreadBoost = 6;
         public int maxTrackedFragments = 8;
-        [Tooltip("Net untracked pieces created when two untracked pieces collide (they are consumed).")]
-        public int fragmentsPerDebrisHit = 5;
+        [Tooltip("Untracked pieces left after two untracked pieces collide (they are consumed). 2 = no net change: the smallest debris cannot multiply on its own, only by breaking up bigger objects.")]
+        public int fragmentsPerDebrisHit = 2;
         [Tooltip("Minimum relative-speed factor between debris (eccentricity spread), as a fraction of orbital speed.")]
         public double relativeSpeedFloor = 0.15;
         [Tooltip("Safety cap so a cascade cannot stall a tick.")]
         public int maxCollisionsPerTick = 20;
 
         [Header("Runaway (Kessler) detection")]
-        [Tooltip("RUNAWAY when collisional debris growth outpaces removal fast enough to double debris within this many seconds.")]
+        [Tooltip("RUNAWAY when debris growth from collisions (mainly small debris breaking up tracked objects) outpaces removal fast enough to double debris within this many seconds.")]
         public double runawayDoublingTime = 900;
         [Tooltip("RUNAWAY ends once the doubling time is longer than this.")]
         public double runawayExitDoublingTime = 1800;

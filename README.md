@@ -57,7 +57,7 @@ Units: Earth radii and game seconds. Distances are real proportions; time is com
 - **Planes**: three inclination families: 28°, 53° and polar 98°.
 - **Tracked objects**: satellites, dead satellites, boosters, upper stages, fairings, fragments and rockets in flight, up to 2500.
 - **Conjunctions**: a 3D grid hash finds tracked-tracked approaches. Contact happens at the closest approach within each tick.
-- **Untracked debris**: small debris is a count per band and family. It hits things through a kinetic-gas flux, `n · σ · v_rel`. Relative speed depends on the angle between planes, so polar debris hits a 28° satellite harder than debris in its own plane.
+- **Untracked debris**: small debris is a count per band and family. It hits things through a kinetic-gas flux, `n · σ · v_rel`. Relative speed depends on the angle between planes, so polar debris hits a 28° satellite harder than debris in its own plane. Small pieces also hit each other, but that makes no new debris: they're the smallest size, so only breaking up bigger objects multiplies debris.
 - **Breakups**: NASA standard breakup model. A hit above 40 J/g is catastrophic. The fragment count follows `0.1 M^0.75 L^-1.71`, fragments get log-normal Δv, and big fragments become tracked objects while small ones join the untracked cloud.
 - **Launches**: they lift off from a 28.5° latitude site on the rotating Earth. Δv depends on the target band and the plane, so polar launches cost more (rocket equation) and the cost is shown on the plane buttons. The flight is:
   - ascent to a parking radius;
@@ -71,7 +71,7 @@ Units: Earth radii and game seconds. Distances are real proportions; time is com
   - *Stage Disposal*: the upper stage deorbits.
   - *Deorbit Kit*: the satellite burns into the atmosphere at end of life.
 - **Risk**: `1 - exp(-hit rate × lifespan)`, the chance that a satellite is lost before it expires.
-- **Runaway**: Kessler criterion. A band is in runaway when debris-debris collisions alone would double its debris faster than drag and cleanup remove it.
+- **Runaway**: Kessler criterion. A band is in runaway when small debris breaking up tracked objects (satellites, stages, fragments) would double its debris faster than drag and cleanup remove it.
 - **Offline progress**: coarse 1 s steps without tracked conjunctions.
 - **Saves**: version 3. Version 2 saves (compressed space) have their orbits moved to the same relative place in the real-scale bands; flights in progress are dropped. Version 1 saves migrate too.
 

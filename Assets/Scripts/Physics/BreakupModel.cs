@@ -65,6 +65,15 @@ namespace Orbital.Physics
             return r;
         }
 
+        /// <summary>Expected number of fragments (tracked + untracked) from a collision, without random rounding.</summary>
+        public static double ExpectedFragments(double m1, double m2, double vGame, in PhysicsConstants k, in BreakupParams p)
+        {
+            double target = Math.Max(m1, m2), impactor = Math.Min(m1, m2);
+            double v = vGame * k.kmPerSecondPerUnit;
+            double mass = IsCatastrophic(target, impactor, v) ? m1 + m2 : impactor * v * v;
+            return CumulativeCount(mass, p.untrackedSize, p.countScale);
+        }
+
         /// <summary>Size (m) of a tracked fragment, drawn from the power law above the tracking threshold.</summary>
         public static double SampleSize(in BreakupParams p, double maxSize, Func<double> rand)
         {
