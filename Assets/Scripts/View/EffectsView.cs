@@ -184,6 +184,13 @@ namespace Orbital.View
                     case SimEventType.Dodge:
                         Burst(p, Vector3.zero, 5, 0.04f, Cyan, 0.2f, 0.5f);
                         break;
+                    case SimEventType.CloseCall:
+                        // Near miss: a quick amber blink on the satellite, frequent enough to feel the traffic.
+                        Flash(p, Gold, 0.7f, 0.25f);
+                        break;
+                    case SimEventType.Salvage:
+                        Burst(p, Vector3.zero, 10, 0.06f, Gold, 0.25f, 0.9f);
+                        break;
                     case SimEventType.ShieldHit:
                         Flash(p, Cyan, 1.8f, 0.4f);
                         Burst(p, Vector3.zero, 8, 0.1f, Cyan, 0.18f, 0.6f);

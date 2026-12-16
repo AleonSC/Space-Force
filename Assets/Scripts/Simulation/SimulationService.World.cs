@@ -549,6 +549,7 @@ namespace Orbital.Simulation
             var list = State.objects;
             int n = list.Count;
             Array.Clear(_closeCallRate, 0, _closeCallRate.Length);
+            int closeCallEvents = 0; // capped so a dense band cannot flood the event buffer
             for (int i = 0; i < n; i++)
             {
                 if (_dead[i]) continue;
@@ -563,7 +564,11 @@ namespace Orbital.Simulation
                     // Near misses: frequent, harmless, and on their own RNG stream so they never move the real rolls.
                     double near = lambda * Config.closeCallFactor;
                     _closeCallRate[s] += near;
-                    if (Events.Enabled && NextAlert() < near * dt) Push(SimEventType.CloseCall, s, 0, 0, 0, o.id, 0, _pos[i]);
+                    if (Events.Enabled && closeCallEvents < MaxCloseCallEventsPerTick && NextAlert() < near * dt)
+                    {
+                        closeCallEvents++;
+                        Push(SimEventType.CloseCall, s, 0, 0, 0, o.id, 0, _pos[i]);
+                    }
                 }
                 if (lambda <= 0 || _rand() >= lambda * dt) continue;
 
@@ -590,6 +595,8 @@ namespace Orbital.Simulation
                 BreakUp(i, Config.smallDebrisMass, vrel, _pos[i], now, 0);
             }
         }
+
+        private const int MaxCloseCallEventsPerTick = 3;
 
         private double NextAlert()
         {

@@ -242,7 +242,7 @@ namespace Orbital.UI
                 _shellRows[i] = new ShellStatsRow(rowsRoot, i * ShellStatsRow.Height, inner, i, _controller);
 
             var foot = UIFactory.Text("Footnote", panel, 12, UIFactory.LabelColor, TextAlignmentOptions.BottomLeft,
-                "<color=#FF6B6B>Red line</color> = cascade threshold. Past it, debris breeds debris.");
+                "<color=#FFD27A>Gold line</color>: crowded, income premium starts. <color=#FF6B6B>Red line</color>: full premium, but most satellites die young.");
             var frt = foot.rectTransform;
             frt.anchorMin = Vector2.zero;
             frt.anchorMax = new Vector2(1, 0);
@@ -456,7 +456,7 @@ namespace Orbital.UI
             _cleanLabel = new BufferedText(cl);
             right += cleanW + gap + 4;
 
-            // --- Mission add-ons: 2x2 toggles between the plane column and Clean, applied to every launch.
+            // --- Mission add-ons: toggles in a 3x2 grid between the plane column and Clean, applied to every launch.
             var ml = UIFactory.Label("ModsLabel", dock, "MISSION ADD-ONS", 12);
             UIFactory.Place(ml.rectTransform, modsLeft, pad - 2, 300, labelH);
             var grid = UIFactory.Rect("AddOns", dock);
@@ -470,11 +470,12 @@ namespace Orbital.UI
                 var mod = LaunchMods.At(i);
                 UIFactory.Button("Mod " + mod, grid, ModOffColor, () => _controller.Sim.ToggleLaunchMod(mod), out var bg);
                 var rt = bg.rectTransform;
-                int col = i % 2, row = i / 2;
-                rt.anchorMin = new Vector2(col * 0.5f, row == 0 ? 0.5f : 0f);
-                rt.anchorMax = new Vector2(col * 0.5f + 0.5f, row == 0 ? 1f : 0.5f);
-                rt.offsetMin = new Vector2(col == 0 ? 0 : 4, row == 0 ? 4 : 0);
-                rt.offsetMax = new Vector2(col == 0 ? -4 : 0, row == 0 ? 0 : -4);
+                const int Cols = 3;
+                int col = i % Cols, row = i / Cols;
+                rt.anchorMin = new Vector2(col / (float)Cols, row == 0 ? 0.5f : 0f);
+                rt.anchorMax = new Vector2((col + 1) / (float)Cols, row == 0 ? 1f : 0.5f);
+                rt.offsetMin = new Vector2(col == 0 ? 0 : 3, row == 0 ? 4 : 0);
+                rt.offsetMax = new Vector2(col == Cols - 1 ? 0 : -3, row == 0 ? 0 : -4);
                 _modBorders[i] = UIFactory.Border(bg, UIFactory.StrongLineColor);
 
                 var name = UIFactory.Text("Name", bg.transform, 13, UIFactory.TextColor, TextAlignmentOptions.TopLeft,
@@ -554,6 +555,12 @@ namespace Orbital.UI
                         break;
                     case LaunchMod.DeorbitKit:
                         d.Append(shell == 0 ? "dead bus burns up" : "no dead bus left forever");
+                        break;
+                    case LaunchMod.Rideshare:
+                        // Cost per satellite without -> with, and the catch.
+                        d.Append("$").AppendNumber(sim.GetLaunchCost(shell, sim.State.selectedFamily, off) / sim.SatellitesPerLaunch(off))
+                         .Append(" \u2192 <color=#7FF0C8>$").AppendNumber(sim.GetLaunchCost(shell, sim.State.selectedFamily, on) / sim.SatellitesPerLaunch(on))
+                         .Append("</color>/sat, life x").AppendFixed1(sim.Config.rideshareLifespan);
                         break;
                 }
                 _modDesc[i].Commit();
@@ -730,14 +737,17 @@ namespace Orbital.UI
             SetColor(_healthFill, healthColor);
 
             int sats = 0, tracked = 0, lost = 0;
+            double salvage = 0;
             for (int i = 0; i < sim.ShellCount; i++)
             {
                 sats += sim.GetSatelliteCount(i);
                 tracked += sim.GetTrackedDebris(i);
                 lost += state.shells[i].satellitesLost;
+                salvage += state.shells[i].salvageEarned;
             }
-            _totals.Begin().Append("Satellites <b><color=#E6ECF5>").AppendInt(sats).Append("</color></b>     Tracked debris <b><color=#E6ECF5>")
+            var tot = _totals.Begin().Append("Satellites <b><color=#E6ECF5>").AppendInt(sats).Append("</color></b>     Tracked debris <b><color=#E6ECF5>")
                 .AppendInt(tracked).Append("</color></b>     Lost <b><color=#E6ECF5>").AppendInt(lost).Append("</color></b>");
+            if (salvage > 0) tot.Append("     Salvage <b><color=#FFD27A>$").AppendNumber(salvage).Append("</color></b>");
             _totals.Commit();
 
             var cam = _camLabel.Begin();

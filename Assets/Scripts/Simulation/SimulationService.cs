@@ -159,20 +159,25 @@ namespace Orbital.Simulation
 
         public double GetLaunchCost(int shell) => GetLaunchCost(shell, State.selectedFamily);
 
-        public double GetLaunchCost(int shell, int family)
+        public double GetLaunchCost(int shell, int family) => GetLaunchCost(shell, family, State.launchMods);
+
+        /// <summary>Launch cost with loadout <paramref name="mods"/> (what the add-on buttons compare).</summary>
+        public double GetLaunchCost(int shell, int family, int mods)
         {
             var sc = Config.shells[shell];
             int slots = _satellites[shell] + _inFlight[shell];
             return sc.launchCost * Math.Pow(sc.launchCostGrowth, slots) * Mods.launchCostMultiplier
-                   * GetFamilyCostFactor(shell, family) * (1 + GetLaunchModCostFraction());
+                   * GetFamilyCostFactor(shell, family) * (1 + GetLaunchModCostFraction(mods));
         }
 
         /// <summary>Extra launch cost from the loadout, as a fraction of the base cost.</summary>
-        public double GetLaunchModCostFraction()
+        public double GetLaunchModCostFraction() => GetLaunchModCostFraction(State.launchMods);
+
+        public double GetLaunchModCostFraction(int mods)
         {
             double extra = 0;
             for (int i = 0; i < LaunchMods.Count; i++)
-                if (HasLaunchMod(LaunchMods.At(i))) extra += Config.LaunchModCost(LaunchMods.At(i));
+                if (LaunchMods.Has(mods, LaunchMods.At(i))) extra += Config.LaunchModCost(LaunchMods.At(i));
             return extra;
         }
 

@@ -70,16 +70,21 @@ Units: Earth radii and game seconds. Distances are real proportions; time is com
   - *Reusable Booster*: no first stage left in orbit.
   - *Stage Disposal*: the upper stage deorbits.
   - *Deorbit Kit*: the satellite burns into the atmosphere at end of life.
+  - *Rideshare*: three smallsats per launch for +80%, so each satellite costs about 40% less. The catch: they live 0.6× as long and the dispenser leaves 2 extra small debris.
 
   Each add-on button shows its live effect on the selected band (risk or debris per launch, without → with).
-- **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. *Clean Separation* cuts launch debris and catches fairings for reuse.
+- **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. *Clean Separation* cuts launch debris and catches fairings for reuse. *Salvage Contracts* refund 25% of all cleanup spending per level and pay a bounty for every object cleanup pulls down (bigger in hot bands).
 - **Risk**: `1 - exp(-hit rate × lifespan)`, the chance that a satellite is lost before it expires.
+- **The core tension: greed vs. sustainability.**
+  - *Hot-band premium*: a crowded band pays more. Income per satellite rises with the band's risk, from the gold line (10%) to +75% at the red line (60%), and drops to zero the moment the band goes runaway. The same risk destroys satellites and lowers sustainability, so the best play is to run a band hot and sweep it back before it tips over.
+  - *Cascade pressure*: how close a band is to runaway (100% = the Kessler criterion below). At 80% the log warns once; it re-arms below 60%.
+  - *Near misses*: small debris passing close to a satellite blinks amber and shows as near misses per minute on the band card. About 12 per real hit. Display only: they run on their own random stream and never change the simulation.
 - **Runaway**: Kessler criterion. A band is in runaway when debris-debris collisions alone would double its debris faster than drag and cleanup remove it.
 - **Offline progress**: coarse 1 s steps without tracked conjunctions.
 - **Saves**: version 3. Version 2 saves (compressed space) have their orbits moved to the same relative place in the real-scale bands; flights in progress are dropped. Version 1 saves migrate too.
 
 ## Tools menu
-- **Tools > Orbital > Run Balance Sim**: runs both scripted strategies headlessly and logs money, debris, risk and runaway timing at 2/5/15/30 minutes, plus PASS/FAIL for each balance target.
+- **Tools > Orbital > Run Balance Sim**: runs the three scripted strategies (ignore cleanup, clean early, ride the hot zone) headlessly and logs money, debris, risk and runaway timing at 2/5/15/30 minutes, plus PASS/FAIL for each balance target.
 - **Create GameConfig Asset**: writes `Assets/Resources/GameConfig.asset` so you can tune values in the Inspector. Once it exists, the asset overrides the code defaults.
 - **Delete Save File** / **Open Save Folder**.
 
@@ -88,4 +93,5 @@ Window > General > Test Runner > EditMode > Run All.
 - Physics: Kepler, J2, drag and the breakup model.
 - Launch lifecycle and mods, plane costs, n² collision scaling and inclination-dependent flux.
 - Conjunctions, shields, expiry, v1 migration, save/load and determinism, offline cap.
-- Balance targets: early income, crowding at 5 minutes, dirty LEO runaway at 10–20 minutes, the clean strategy never running away, and clean out-earning dirty.
+- Balance targets: early income, crowding at 5 minutes, dirty LEO runaway at 10–20 minutes, the clean strategy never running away, clean out-earning dirty, and riding the hot zone staying out of runaway within 15% of clean earnings.
+- Cascade pressure matching the runaway criterion, the critical warning, the hot-band premium, near misses not changing outcomes, Salvage Contracts and Rideshare.

@@ -59,6 +59,10 @@ namespace Orbital.UI
                     case SimEventType.RunawayStarted:
                         AddLine(Stamp(e.time) + "<color=#ff4a3a><b>" + ShellName(e.shell) + " RUNAWAY!</b> Kessler cascade underway.</color>");
                         break;
+                    case SimEventType.PressureCritical:
+                        AddLine(Stamp(e.time) + "<color=#ffb36b><b>" + ShellName(e.shell) + " cascade pressure " + (int)(e.value * 100) +
+                                "%.</b> Hold [C] to sweep, or ride it for the premium.</color>");
+                        break;
                     case SimEventType.RunawayEnded:
                         AddLine(Stamp(e.time) + "<color=#5cd97a>" + ShellName(e.shell) + " stabilised.</color>");
                         break;
