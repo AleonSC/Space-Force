@@ -41,6 +41,43 @@ namespace Orbital.View
         private readonly int[] _counts = new int[Variants];
         private float _mu;
 
+        /// <summary>The live asteroid field (for hover info), or null.</summary>
+        public static AsteroidView Current { get; private set; }
+
+        /// <summary>Number of asteroid indices <see cref="TryGet"/> accepts (the simulation's asteroid list).</summary>
+        public int Capacity => _controller.Sim.State.asteroids.Count;
+
+        /// <summary>Read-only view of asteroid <paramref name="index"/> (in the simulation's list) as drawn this frame.</summary>
+        public bool TryGet(int index, out Vector3 pos, out Vector3 vel, out float diameterMeters, out string status)
+        {
+            pos = vel = default;
+            diameterMeters = 0;
+            status = null;
+            var list = _controller.Sim.State.asteroids;
+            if (index < 0 || index >= list.Count) return false;
+            var a = list[index];
+            if (!_drawn.TryGetValue(a.id, out pos) || !_rocks.TryGetValue(a.id, out var r)) return false;
+            double t = _controller.RenderTime;
+            if (t >= a.arrival)
+            {
+                a.orbit.StateAt(t, _controller.Sim.Physics, out _, out Vec3d v);
+                vel = WorldSpace.ToUnity(v);
+            }
+            else vel = r.vel;
+            diameterMeters = r.sizePx * 14f;
+            string phase = t < a.arrival ? "Inbound, falling towards Earth"
+                : t < a.arrival + CaptureDuration ? "Being captured into orbit"
+                : a.departure - t < FadeTime ? "Drifting away"
+                : "Captured in orbit";
+            status = phase + "\nRecovery reward $" + NumberFormatter.Format(a.reward) + "  [M] to plan";
+            return true;
+        }
+
+        private void OnDestroy()
+        {
+            if (Current == this) Current = null;
+        }
+
         private static readonly Color DustColor = new Color(0.62f, 0.56f, 0.5f, 0.55f);
 
         /// <summary>Unity-space position of asteroid <paramref name="id"/> as drawn this frame (for markers).</summary>
@@ -55,6 +92,7 @@ namespace Orbital.View
             v._camera = camera;
             v._fx = fx;
             v._mu = (float)controller.Sim.Physics.mu;
+            Current = v;
             v._meshes = new Mesh[Variants];
             for (int i = 0; i < Variants; i++)
             {

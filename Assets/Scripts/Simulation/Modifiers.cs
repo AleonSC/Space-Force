@@ -17,6 +17,7 @@ namespace Orbital.Simulation
         public double lifespanMultiplier = 1;
         public double incomeMultiplier = 1;
         public double deorbitChance;
+        public bool deorbitThrusters;
         public double capacityMultiplier = 1;
         public double trackedFraction;
         public double dodgeChance;
@@ -30,6 +31,7 @@ namespace Orbital.Simulation
             launchCostMultiplier = launchCooldownMultiplier = launchDebrisMultiplier = 1;
             lifespanMultiplier = incomeMultiplier = capacityMultiplier = manualCleanMultiplier = cleanupEfficiency = 1;
             deorbitChance = dodgeChance = 0;
+            deorbitThrusters = false;
             trackedFraction = config.baseTrackedFraction;
             autoLauncherUnlocked = false;
             autoLaunchInterval = config.autoLaunchBaseInterval;
@@ -55,6 +57,7 @@ namespace Orbital.Simulation
                     case UpgradeEffect.SatelliteLifespan: lifespanMultiplier *= 1 + v * level; break;
                     case UpgradeEffect.SatelliteIncome: incomeMultiplier *= 1 + v * level; break;
                     case UpgradeEffect.DeorbitChance: deorbitChance += v * level; break;
+                    case UpgradeEffect.DeorbitThrusters: deorbitThrusters = true; break;
                     case UpgradeEffect.ShellCapacity: capacityMultiplier *= 1 + v * level; break;
                     case UpgradeEffect.TrackedFraction: trackedFraction += v * level; break;
                     case UpgradeEffect.DodgeChance: dodgeChance += v * level; break;

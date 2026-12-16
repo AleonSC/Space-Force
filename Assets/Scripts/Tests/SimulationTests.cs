@@ -177,6 +177,40 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void DeadSatellite_HoldsOrbit_UnlessDeorbitThrusters_AndCleanupCollectsIt()
+        {
+            var cfg = TestConfigs.Default();
+            int thrusters = System.Array.FindIndex(cfg.upgrades, u => u.effect == UpgradeEffect.DeorbitThrusters);
+            SimulationService Make(bool owned) => NewSim(cfg, s =>
+            {
+                if (owned) s.upgrades[thrusters].level = 1;
+                s.objects.Add(new SpaceObject { id = 1, kind = ObjectKind.Satellite, shell = 0, mass = 500, radius = 0.008,
+                    orbit = new OrbitalElements { a = 1.12, i = 0.5 }, expiry = 1, born = -10 });
+                s.nextId = 10;
+            });
+
+            var plain = Make(false);
+            plain.Advance(1.2);
+            Assert.IsTrue(plain.TryGetObject(1, out var dead));
+            Assert.AreEqual(ObjectKind.DeadSatellite, dead.kind);
+            double a0 = dead.orbit.a;
+            plain.Advance(20);
+            Assert.IsTrue(plain.TryGetObject(1, out dead));
+            Assert.AreEqual(a0, dead.orbit.a, 1e-12, "no drag on a dead satellite without thrusters");
+            Assert.IsTrue(plain.Clean(0), "cleanup can collect it");
+            Assert.Less(dead.orbit.Periapsis, cfg.reentryRadius);
+            plain.Advance(30);
+            Assert.IsFalse(plain.TryGetObject(1, out _), "collected dead satellite reentered");
+
+            var withThrusters = Make(true);
+            withThrusters.Advance(1.2);
+            Assert.IsTrue(withThrusters.TryGetObject(1, out var decaying));
+            a0 = decaying.orbit.a;
+            withThrusters.Advance(5);
+            if (withThrusters.TryGetObject(1, out decaying)) Assert.Less(decaying.orbit.a, a0, "thrusters: it decays");
+        }
+
+        [Test]
         public void ExpiredSatellite_BecomesDebris_UnlessDeorbitKit()
         {
             void Setup(GameState s)

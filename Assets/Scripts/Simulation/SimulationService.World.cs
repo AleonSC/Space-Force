@@ -392,6 +392,8 @@ namespace Orbital.Simulation
                 return;
             }
             o.kind = ObjectKind.DeadSatellite;
+            // A dead bus keeps the stable orbit it was holding; only deorbit thrusters let drag take it down.
+            o.ballistic = Mods.deorbitThrusters ? 1 : 0;
             AddUntracked(o.shell, o.family, Config.expiredSatelliteDebris);
             Push(SimEventType.SatelliteExpired, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
         }

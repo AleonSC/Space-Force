@@ -165,6 +165,7 @@ namespace Orbital.Simulation
                 case UpgradeEffect.TrackedFraction:
                 case UpgradeEffect.DodgeChance:
                 case UpgradeEffect.DeorbitChance:
+                case UpgradeEffect.DeorbitThrusters:
                 case UpgradeEffect.LaunchDebrisReduction:
                 case UpgradeEffect.ShellCapacity:
                     return false;
