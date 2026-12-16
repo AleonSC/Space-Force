@@ -31,6 +31,18 @@ namespace Orbital.Core
         public int FollowedObjectId { get; set; } = -1;
         public int FollowedLaunchId { get; set; } = -1;
 
+        /// <summary>Game-speed multipliers the speed button cycles through.</summary>
+        public static readonly int[] TimeScales = { 1, 2, 4, 8 };
+
+        /// <summary>Simulation seconds per real second (the sim still ticks at its fixed 10 Hz step, just more often).</summary>
+        public int TimeScale { get; private set; } = 1;
+
+        public void CycleTimeScale()
+        {
+            int i = System.Array.IndexOf(TimeScales, TimeScale);
+            TimeScale = TimeScales[(i + 1) % TimeScales.Length];
+        }
+
         /// <summary>Pause menu open: no ticks, no autosave.</summary>
         public bool Paused { get; set; }
 
@@ -64,7 +76,7 @@ namespace Orbital.Core
 
             // Fixed-timestep accumulator, independent of frame rate and Time.timeScale.
             if (Paused) { _accumulator = 0; return; } // pause menu open: the world stands still
-            _accumulator += Time.unscaledDeltaTime;
+            _accumulator += Time.unscaledDeltaTime * TimeScale;
             double dt = Sim.TickInterval;
             int ticks = 0;
             while (_accumulator >= dt && ticks < MaxTicksPerFrame)

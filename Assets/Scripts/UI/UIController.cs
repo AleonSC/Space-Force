@@ -37,6 +37,8 @@ namespace Orbital.UI
         private Image[] _modBgs, _familyBgs;
         private BufferedText[] _familyLabels;
         private PauseMenu _menu;
+        private Image _speedBg;
+        private BufferedText _speedLabel;
         private FollowDebugPanel _followDebug;
         private Image _camBg, _autoBg;
         private Button _autoButton;
@@ -203,6 +205,16 @@ namespace Orbital.UI
             UIFactory.Stretch(t.rectTransform, 4, 2, 4, 2);
             _camLabel = new BufferedText(t);
 
+            UIFactory.Button("Speed", root, UIFactory.RowColor, () => _controller.CycleTimeScale(), out _speedBg);
+            var srt = _speedBg.rectTransform;
+            srt.anchorMin = srt.anchorMax = new Vector2(0.5f, 1);
+            srt.pivot = new Vector2(0, 1);
+            srt.anchoredPosition = new Vector2((LeftWidth - RightWidth) * 0.5f + 158, -Margin);
+            srt.sizeDelta = new Vector2(140, 44);
+            var stx = UIFactory.Text("Label", srt, 18, UIFactory.TextColor, TextAlignmentOptions.Center);
+            UIFactory.Stretch(stx.rectTransform, 4, 2, 4, 2);
+            _speedLabel = new BufferedText(stx);
+
             UIFactory.Button("Menu", root, UIFactory.RowColor, () => _menu.Open(), out var menuBg);
             var mrt = menuBg.rectTransform;
             mrt.anchorMin = mrt.anchorMax = new Vector2(0.5f, 1);
@@ -335,6 +347,7 @@ namespace Orbital.UI
             if (Input.GetKeyDown(KeyCode.C)) _controller.Clean();
             if (Input.GetKeyDown(KeyCode.P)) _controller.CycleFamily();
             if (Input.GetKeyDown(KeyCode.A)) _controller.ToggleAutoLaunch();
+            if (Input.GetKeyDown(KeyCode.T)) _controller.CycleTimeScale();
             if (Input.GetKeyDown(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
             for (int i = 0; i < _controller.Config.shells.Length && i < 9; i++)
                 if (Input.GetKeyDown(KeyCode.Alpha1 + i)) _controller.SelectShell(i);
@@ -366,6 +379,9 @@ namespace Orbital.UI
             Color autoTarget = !autoUnlocked ? UIFactory.RowColor
                 : state.autoLaunchPaused ? new Color(0.45f, 0.2f, 0.16f, 1f) : new Color(0.16f, 0.5f, 0.42f, 1f);
             if (_autoBg.color != autoTarget) _autoBg.color = autoTarget;
+
+            Color speedTarget = _controller.TimeScale > 1 ? new Color(0.62f, 0.45f, 0.12f, 1f) : UIFactory.RowColor;
+            if (_speedBg.color != speedTarget) _speedBg.color = speedTarget;
 
             Color camTarget = _controller.LaunchCamOn ? new Color(0.2f, 0.42f, 0.7f, 1f) : UIFactory.RowColor;
             if (_camBg.color != camTarget) _camBg.color = camTarget;
@@ -465,6 +481,10 @@ namespace Orbital.UI
             else at.Append(state.autoLaunchPaused ? "<b>AUTO OFF</b>" : "<b>AUTO ON</b>");
             at.Append("\n<size=12>[A]</size>");
             _autoToggleLabel.Commit();
+
+            var sp = _speedLabel.Begin();
+            sp.Append(_controller.TimeScale > 1 ? "<b>>> x" : "<b>> x").AppendInt(_controller.TimeScale).Append("</b> <size=14>[T]</size>");
+            _speedLabel.Commit();
 
             var cam = _camLabel.Begin();
             cam.Append(_controller.LaunchCamOn ? "<b>LAUNCH CAM</b> on  <size=14>[F / Esc] back</size>"
