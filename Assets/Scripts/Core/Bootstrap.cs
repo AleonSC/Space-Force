@@ -42,7 +42,12 @@ namespace Orbital.Core
                 shells[i] = ShellView.Create(world.transform, controller, i);
                 shells[i].SetEffects(bodies, fx);
             }
+            var ringRadii = new float[shells.Length];
+            var ringDrag = new float[shells.Length];
+            for (int i = 0; i < shells.Length; i++) { ringRadii[i] = shells[i].Radius; ringDrag[i] = shells[i].DerelictDecay; }
+            PhysicsBodies.SetDragProfile(ringRadii, ringDrag);
             var launches = LaunchView.Create(world.transform, controller, shells, bodies, fx);
+            LaunchPreview.Create(world.transform, controller, launches);
             var collisions = CollisionView.Create(world.transform, shells, bodies, fx);
             var beams = CleanupBeams.Create(world.transform, shells, fx, bodies, s => controller.Sim.Mods.cleanupRate[s]);
             VisualEventRouter.Create(world.transform, controller, shells, launches, collisions, beams, bodies, fx);

@@ -50,8 +50,8 @@ namespace Orbital.View
         private readonly System.Random _fxRng = new System.Random(77);
 
         public int Shell => _shell;
-        /// <summary>Velocity drag rate for derelicts in this shell, scaled from the simulated drag
-        /// (LEO wrecks spiral in over ~1-2 minutes, MEO over ~30 minutes, GEO never).</summary>
+        /// <summary>Visual velocity-drag rate at this ring, scaled from the simulated drag (feeds
+        /// PhysicsBodies.SetDragProfile: LEO wrecks spiral in over ~1-2 minutes, MEO over ~30, GEO never).</summary>
         public float DerelictDecay { get; private set; }
         public float Radius => _radius;
         public int VisibleSatellites => _visible;

@@ -43,6 +43,12 @@ namespace Orbital.Core
         public double baseLaunchCooldown = 1.5;
         [Tooltip("Auto-launcher interval at upgrade level 1, in seconds.")]
         public double autoLaunchBaseInterval = 6;
+        [Tooltip("Launch failure chance = this x the target shell's collision risk (density^2), before tracking/dodge.")]
+        public double launchFailureRiskScale = 0.6;
+        [Tooltip("Upper bound on the launch failure chance.")]
+        public double launchFailureMax = 0.5;
+        [Tooltip("Extra debris when a launch is destroyed by debris (the rocket and payload break up).")]
+        public double launchFailureDebris = 6;
 
         [Header("Satellites")]
         [Tooltip("Debris created when a satellite reaches end of life without deorbit tech.")]

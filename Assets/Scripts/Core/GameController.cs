@@ -21,6 +21,9 @@ namespace Orbital.Core
         /// <summary>Seconds of offline progress applied at startup (0 if none).</summary>
         public double OfflineSecondsApplied { get; private set; }
 
+        /// <summary>UI intent: the player is holding Launch, so views show the next launch's trajectory.</summary>
+        public bool LaunchPreviewHeld { get; set; }
+
         private double _accumulator;
         private float _autosaveTimer;
 

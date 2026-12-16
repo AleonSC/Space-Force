@@ -7,7 +7,7 @@ Launch satellites for income. Every launch adds debris, and debris collisions ca
 1. Open this folder with Unity 2022.3 LTS or newer.
 2. Press **Play** in any scene, including the default empty one. `Bootstrap` builds the camera, simulation, views and UI at runtime.
 
-Controls: click the UI, or press **Space** (Launch), **C** (Clean), **1–3** (select shell).
+Controls: click the UI, or press **Space** (Launch), **C** (Clean), **1–3** (select shell). **Hold** Launch (button or Space) to preview the next launch's trajectory and failure risk; release to launch, drag off the button (or press Esc) to cancel.
 
 ## Layout
 ```
@@ -26,7 +26,9 @@ Assets/Scripts/
 
 ## Visual physics
 The world view has its own gravity model (`OrbitalMechanics`, Earth at the origin), so ring speeds follow Kepler's third law. The simulation's events are replayed as physical action:
-- **Launches**: multi-stage rockets fly a gravity turn and reach orbital speed at the ring. The first stage separates and falls back, burning up on reentry. The fairing halves peel away. The payload is released into its satellite slot, and the spent upper stage drifts off as debris.
+- **Launches**: real orbital mechanics. The powered ascent ends in a low parking orbit at the perigee speed of a Hohmann transfer. The first stage separates there and stays in orbit on that ellipse. The rocket coasts to the target ring, jettisons the fairing halves on neighboring ellipses, then circularizes at apogee. The payload drops into its satellite slot, and the spent upper stage stays behind as debris. Everything the rocket sheds stays in orbit.
+- **Launch failures**: the simulation can fail a launch. The chance is `min(launchFailureMax, launchFailureRiskScale * risk)`, reduced by dodge x tracking upgrades. A failed launch delivers no satellite and adds `launchFailureDebris` extra debris. In the view, a debris impactor strikes the rocket mid-transfer and it breaks up into wrecks and fragments.
+- **Trajectory preview**: holding Launch draws the exact planned flight. It shows the ascent and transfer path, the stage-separation point, the orbit the first stage is left on, the fairing jettison point and the insertion point. The path is colored by failure risk.
 - **Collisions**: an impactor, a real debris body on a crossing orbit, hits the actual target. Satellites and wrecks break into fragments that carry real momentum onto new orbits. Big fragments shatter into smaller ones, and fragments below a size threshold are vaporized completely.
 - **Debris never fades**: upper stages, dead satellites, fragments and missed impactors all stay in orbit. They leave only physically: drag-driven reentry (LEO quickly, MEO slowly, GEO never), deorbit pushes from cleanup lasers, or destruction in a collision. When the simulation's debris count drops, the removed cloud pieces visibly fall and burn up, or vaporize.
 - **Other events**: dodges show an avoidance burn and a near miss. Expired satellites tumble dead in orbit. Deorbit tech fires a retro-burn and the satellite reenters. Cleaning fires laser beams at individual debris pieces.
@@ -39,7 +41,7 @@ The simulation stays the single source of truth; these visuals never change it.
 - **Delete Save File** / **Open Save Folder**.
 
 ## Tests
-Window > General > Test Runner > EditMode > Run All. Covers collision scaling, drag decay, save/load round trip, determinism after load, offline cap, number formatting, and a balance-target regression test.
+Window > General > Test Runner > EditMode > Run All. Covers collision scaling, launch failure rate and wreckage, drag decay, save/load round trip, determinism after load, offline cap, number formatting, and a balance-target regression test.
 
 ## Balance model
 - Collisions per second = `collisionRate * (debris/capacity)^2`. Risk shown in the UI = `(debris/capacity)^2`.

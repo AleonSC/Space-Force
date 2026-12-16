@@ -184,7 +184,7 @@ namespace Orbital.View
                         // The missed impactor is just another piece of debris now: it stays in orbit.
                         im.active = false;
                         if (_bodies.IsAlive(im.impactor, im.impactorSerial))
-                            _bodies.MakeFragment(im.impactor, Shard(), Rand(0.5f, 0.8f), im.shell, view.DerelictDecay);
+                            _bodies.MakeFragment(im.impactor, Shard(), Rand(0.5f, 0.8f), im.shell);
                     }
                     continue;
                 }
@@ -276,7 +276,7 @@ namespace Orbital.View
             Vector2 v = vel + OrbitalMechanics.Polar(Rand(0, Mathf.PI * 2), k) + impactorVel * 0.1f;
             _bodies.Spawn(Shard(), pos, v, Rand(0, 360), RandSign() * Rand(180f, 720f) / size,
                 size, 1f, color, BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Persistent, 4,
-                shell: shell, decay: _shells[shell].DerelictDecay, kind: DerelictKind.Fragment);
+                shell: shell, kind: DerelictKind.Fragment);
         }
 
         /// <summary>

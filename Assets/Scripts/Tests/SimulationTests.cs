@@ -23,6 +23,63 @@ namespace Orbital.Tests
             return new SimulationService(config, state);
         }
 
+        // ------------------------------------------------------------------ launch failures
+
+        private static int LaunchMany(SimulationService sim, int count)
+        {
+            sim.State.money = 1e300;
+            for (int i = 0; i < count; i++)
+            {
+                sim.State.launchCooldown = 0;
+                Assert.IsTrue(sim.Launch(0));
+            }
+            return sim.State.shells[0].launchFailures;
+        }
+
+        [Test]
+        public void LaunchFailure_NeverInCleanOrbit()
+        {
+            var sim = NewSim(TestConfigs.StationaryShell(), 0);
+            sim.Config.shells[0].launchDebris = 0;
+            Assert.AreEqual(0, sim.GetLaunchFailureChance(0));
+            Assert.AreEqual(0, LaunchMany(sim, 200));
+            Assert.AreEqual(200, sim.State.shells[0].SatelliteCount);
+        }
+
+        [Test]
+        public void LaunchFailure_ScalesWithRisk_AndAddsDebrisInsteadOfSatellite()
+        {
+            var config = TestConfigs.StationaryShell(capacity: 1000);
+            config.launchFailureRiskScale = 0.6;
+            config.launchFailureMax = 0.5;
+            config.launchFailureDebris = 6;
+            config.shells[0].launchDebris = 0;
+            var sim = NewSim(config, 707); // density 0.707 -> risk 0.5 -> failure chance 0.3
+            Assert.AreEqual(0.3, sim.GetLaunchFailureChance(0), 1e-3);
+
+            const int launches = 2000;
+            var shell = sim.State.shells[0];
+            sim.State.money = 1e300;
+            int failures = 0;
+            for (int i = 0; i < launches; i++)
+            {
+                shell.debris = 707; // hold the risk constant
+                sim.State.launchCooldown = 0;
+                Assert.IsTrue(sim.Launch(0));
+                if (shell.launchFailures > failures)
+                {
+                    failures = shell.launchFailures;
+                    Assert.AreEqual(707 + 6.0, shell.debris, 1e-9, "a failure adds its wreckage as debris");
+                }
+                else Assert.AreEqual(707, shell.debris, 1e-9);
+            }
+            Assert.AreEqual(0.3, failures / (double)launches, 0.04, "observed failure rate matches the chance");
+            Assert.AreEqual(launches - failures, shell.SatelliteCount, "failed launches deliver no satellite");
+
+            sim.State.shells[0].debris = 5000; // risk clamps to 1 -> capped
+            Assert.AreEqual(0.5, sim.GetLaunchFailureChance(0), 1e-9);
+        }
+
         // ------------------------------------------------------------------ collision probability
 
         [Test]

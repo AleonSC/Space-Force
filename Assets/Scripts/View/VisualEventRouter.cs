@@ -50,7 +50,7 @@ namespace Orbital.View
                 switch (e.type)
                 {
                     case SimEventType.Launch:
-                    case SimEventType.AutoLaunch: _launches.Fire(e.shell); break;
+                    case SimEventType.AutoLaunch: _launches.Fire(e.shell, e.value > 0, (float)e.value2); break;
                     case SimEventType.SatelliteDestroyed: _collisions.SatelliteDestroyed(e.shell); break;
                     case SimEventType.DebrisCollision: _collisions.DebrisCollision(e.shell); break;
                     case SimEventType.Dodge: _collisions.Dodge(e.shell); break;
@@ -71,7 +71,7 @@ namespace Orbital.View
             Vector2 vel = OrbitalMechanics.Prograde(a) * (omega * radius) + OrbitalMechanics.Polar((float)_rng.NextDouble() * 6.283f, 0.03f);
             _bodies.Spawn(ProceduralSprites.Satellite, pos, vel, a * Mathf.Rad2Deg, ((float)_rng.NextDouble() - 0.5f) * 80f,
                 0.8f, 1f, new Color(0.55f, 0.55f, 0.58f), BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Persistent, 3,
-                shell: shell, decay: _shells[shell].DerelictDecay);
+                shell: shell);
         }
 
         /// <summary>Clean deorbit: a retrograde burn drops the periapsis into the atmosphere; it then burns up on reentry.</summary>

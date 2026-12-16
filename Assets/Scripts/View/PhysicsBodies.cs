@@ -51,7 +51,7 @@ namespace Orbital.View
             public SpriteRenderer renderer;
             public Transform transform;
             public Vector2 pos, vel;
-            public float rot, angVel, age, life, fadeStart, heat, decay, size;
+            public float rot, angVel, age, life, fadeStart, heat, size;
             public Color color;
             public BodyFlags flags;
             public int shell;
@@ -93,7 +93,7 @@ namespace Orbital.View
         /// </summary>
         public int Spawn(Sprite sprite, Vector2 pos, Vector2 vel, float rotationDeg, float angularVelocityDeg,
             float scale, float life, Color color, BodyFlags flags, int sortingOrder = 4, bool flipX = false,
-            int shell = -1, float decay = 0f, DerelictKind kind = DerelictKind.Wreck)
+            int shell = -1, DerelictKind kind = DerelictKind.Wreck)
         {
             bool persistent = (flags & BodyFlags.Persistent) != 0;
             if (persistent && Capacity - _activeCount <= TransientReserve) return -1;
@@ -126,7 +126,6 @@ namespace Orbital.View
             b.life = life;
             b.fadeStart = life * 0.6f;
             b.heat = 0;
-            b.decay = decay;
             b.size = scale;
             b.color = color;
             b.flags = flags;
@@ -145,6 +144,31 @@ namespace Orbital.View
             b.transform.SetPositionAndRotation(pos, Quaternion.Euler(0, 0, rotationDeg));
             b.transform.gameObject.SetActive(true);
             return slot;
+        }
+
+        // ------------------------------------------------------------------ upper-atmosphere drag profile
+
+        private static float[] _dragRadii = { 1f }, _dragRates = { 0f };
+
+        /// <summary>
+        /// Sets the velocity-drag rate at each ring radius (ascending). Drag is interpolated between rings and
+        /// held at the innermost value below it and the outermost value above it, so it depends on altitude:
+        /// an orbit that dips low decays at its low point, whatever shell it came from.
+        /// </summary>
+        public static void SetDragProfile(float[] ringRadii, float[] ratesAtRings)
+        {
+            _dragRadii = ringRadii;
+            _dragRates = ratesAtRings;
+        }
+
+        public static float DragAt(float r)
+        {
+            int n = _dragRadii.Length;
+            if (r <= _dragRadii[0]) return _dragRates[0];
+            for (int i = 1; i < n; i++)
+                if (r <= _dragRadii[i])
+                    return Mathf.Lerp(_dragRates[i - 1], _dragRates[i], Mathf.InverseLerp(_dragRadii[i - 1], _dragRadii[i], r));
+            return _dragRates[n - 1];
         }
 
         // ------------------------------------------------------------------ queries / commands
@@ -176,7 +200,7 @@ namespace Orbital.View
             return pick;
         }
 
-        /// <summary>Where a body will be after <paramref name="seconds"/> (gravity + decay, outside the atmosphere).</summary>
+        /// <summary>Where a body will be after <paramref name="seconds"/> (gravity + upper-atmosphere drag).</summary>
         public Vector2 Predict(int index, float seconds)
         {
             ref var b = ref _bodies[index];
@@ -186,7 +210,7 @@ namespace Orbital.View
             for (int s = 0; s < steps; s++)
             {
                 if ((b.flags & BodyFlags.Gravity) != 0) v += OrbitalMechanics.Gravity(p) * h;
-                if (b.decay > 0) v *= 1f - b.decay * h;
+                if ((b.flags & BodyFlags.Gravity) != 0) v *= 1f - DragAt(p.magnitude) * h;
                 p += v * h;
             }
             return p;
@@ -217,7 +241,7 @@ namespace Orbital.View
         }
 
         /// <summary>Turns a body (e.g. an impactor that missed) into a persistent fragment of a shell.</summary>
-        public void MakeFragment(int index, Sprite sprite, float size, int shell, float decay)
+        public void MakeFragment(int index, Sprite sprite, float size, int shell)
         {
             if (index < 0 || !_bodies[index].active) return;
             ref var b = ref _bodies[index];
@@ -225,7 +249,6 @@ namespace Orbital.View
             b.flags = BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Persistent;
             b.shell = shell;
             b.kind = DerelictKind.Fragment;
-            b.decay = decay;
             b.size = size;
             b.color = new Color(0.75f, 0.5f, 0.45f);
             b.angVel = (_rng.NextDouble() < 0.5 ? -1f : 1f) * 300f;
@@ -268,7 +291,7 @@ namespace Orbital.View
                 for (int s = 0; s < SubSteps; s++)
                 {
                     if (gravity) b.vel += OrbitalMechanics.Gravity(b.pos) * h;
-                    if (b.decay > 0) b.vel *= 1f - b.decay * h; // thin upper-atmosphere drag: slow orbital decay
+                    if (gravity) b.vel *= 1f - DragAt(b.pos.magnitude) * h; // thin upper-atmosphere drag: slow orbital decay
                     if (burns)
                     {
                         float r = b.pos.magnitude;

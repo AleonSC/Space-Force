@@ -20,6 +20,8 @@ namespace Orbital.UI
         private const float Margin = 12f;
         private const float LogHeight = 232f;
         private const float TextRefreshInterval = 0.1f;
+        /// <summary>Hold Launch this long to see the trajectory preview (a quick tap just launches).</summary>
+        private const float PreviewHoldDelay = 0.15f;
 
         private GameController _controller;
         private SimulationService Sim => _controller.Sim;
@@ -31,6 +33,11 @@ namespace Orbital.UI
         private UpgradeRow[] _upgradeRows;
         private EventLogView _log;
         private Button _launchButton, _cleanButton;
+        private HoldButton _launchHold;
+#if ENABLE_LEGACY_INPUT_MANAGER
+        private bool _spaceHeld, _spaceCancelled;
+        private float _spaceDownTime;
+#endif
         private Image _launchCooldown, _cleanCooldown;
         private float _textTimer;
 
@@ -114,10 +121,11 @@ namespace Orbital.UI
             x += 16;
             _launchButton = UIFactory.Button("Launch", bar, new Color(0.85f, 0.45f, 0.15f), () => _controller.Launch(), out var launchBg);
             UIFactory.Place(launchBg.rectTransform, x, y, 320, h);
+            _launchHold = launchBg.gameObject.AddComponent<HoldButton>();
             _launchCooldown = UIFactory.CooldownOverlay(launchBg.transform);
             var lt = UIFactory.Text("Label", launchBg.transform, 24, Color.white, TextAlignmentOptions.Center);
             UIFactory.Stretch(lt.rectTransform, 6, 6, 6, 6);
-            _launchLabel = new BufferedText(lt);
+            _launchLabel = new BufferedText(lt, 512);
             x += 332;
 
             _cleanButton = UIFactory.Button("Clean", bar, new Color(0.15f, 0.55f, 0.45f), () => _controller.Clean(), out var cleanBg);
@@ -208,6 +216,12 @@ namespace Orbital.UI
         private void Update()
         {
             HandleKeyboard();
+#if ENABLE_LEGACY_INPUT_MANAGER
+            float spaceHeldFor = _spaceHeld && !_spaceCancelled ? Time.unscaledTime - _spaceDownTime : 0f;
+#else
+            const float spaceHeldFor = 0f;
+#endif
+            _controller.LaunchPreviewHeld = Mathf.Max(_launchHold.HeldFor, spaceHeldFor) >= PreviewHoldDelay;
 
             float dt = Time.unscaledDeltaTime;
             _textTimer += dt;
@@ -223,7 +237,19 @@ namespace Orbital.UI
         private void HandleKeyboard()
         {
 #if ENABLE_LEGACY_INPUT_MANAGER
-            if (Input.GetKeyDown(KeyCode.Space)) _controller.Launch();
+            // Space works like the Launch button: hold to preview the trajectory, release to launch, Esc to cancel.
+            if (Input.GetKeyDown(KeyCode.Space))
+            {
+                _spaceHeld = true;
+                _spaceCancelled = false;
+                _spaceDownTime = Time.unscaledTime;
+            }
+            if (_spaceHeld && Input.GetKeyDown(KeyCode.Escape)) _spaceCancelled = true;
+            if (_spaceHeld && Input.GetKeyUp(KeyCode.Space))
+            {
+                _spaceHeld = false;
+                if (!_spaceCancelled) _controller.Launch();
+            }
             if (Input.GetKeyDown(KeyCode.C)) _controller.Clean();
             for (int i = 0; i < _controller.Config.shells.Length && i < 9; i++)
                 if (Input.GetKeyDown(KeyCode.Alpha1 + i)) _controller.SelectShell(i);
@@ -290,7 +316,11 @@ namespace Orbital.UI
             var l = _launchLabel.Begin();
             l.Append("<b>LAUNCH</b> to ").Append(cfg.shells[shell].name).Append("  <size=16>[Space]</size>\n<size=20>");
             l.Append(state.money >= sim.GetLaunchCost(shell) ? "<color=#ffffff>$" : "<color=#ffb0a0>$").AppendNumber(sim.GetLaunchCost(shell));
-            l.Append("</color>  <color=#ffd0b0>+").AppendFixed1(sim.GetLaunchDebris(shell)).Append(" debris</color></size>");
+            l.Append("</color>  <color=#ffd0b0>+").AppendFixed1(sim.GetLaunchDebris(shell)).Append(" debris</color></size>\n<size=15>");
+            double fail = sim.GetLaunchFailureChance(shell);
+            l.Append(fail < 0.05 ? "<color=#5cd97a>" : fail < 0.2 ? "<color=#ffd24a>" : "<color=#ff4a3a>");
+            l.Append("Fail risk ").AppendPercent(fail).Append("</color>");
+            l.Append(_controller.LaunchPreviewHeld ? "  <color=#ffffff>release to launch</color>" : "  <color=#c8d0e0>hold to preview</color>");
             _launchLabel.Commit();
 
             var c = _cleanLabel.Begin();

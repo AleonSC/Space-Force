@@ -64,6 +64,16 @@ namespace Orbital.Simulation
 
         public double GetLaunchDebris(int shell) => Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier;
 
+        /// <summary>
+        /// Chance that a launch into this shell is struck by debris during orbit insertion: scales with the shell's
+        /// collision risk; tracked debris lets dodge-capable craft avoid some strikes.
+        /// </summary>
+        public double GetLaunchFailureChance(int shell)
+        {
+            double chance = Math.Min(Config.launchFailureMax, Config.launchFailureRiskScale * GetRisk(shell));
+            return chance * (1 - Mods.dodgeChance * Mods.trackedFraction);
+        }
+
         public double GetLaunchCooldownDuration() => Config.baseLaunchCooldown * Mods.launchCooldownMultiplier;
 
         public double GetShellIncome(int shell) =>
@@ -186,10 +196,20 @@ namespace Orbital.Simulation
         private void DoLaunch(int shell, SimEventType type)
         {
             var s = State.shells[shell];
+            double failChance = GetLaunchFailureChance(shell);
             State.money -= GetLaunchCost(shell);
-            s.satelliteExpiry.Add(State.simTime + Config.shells[shell].satelliteLifespan * Mods.lifespanMultiplier);
             s.debris += GetLaunchDebris(shell);
             s.totalLaunches++;
+            // Roll only when there is a risk, so a clean orbit consumes no randomness.
+            if (failChance > 0 && NextDouble() < failChance)
+            {
+                // Destroyed by debris on the way to orbit: no satellite, and the rocket + payload become debris.
+                s.debris += Config.launchFailureDebris;
+                s.launchFailures++;
+                Push(type, shell, 1, 0.15 + 0.75 * NextDouble()); // value = failed, value2 = where in the transfer
+                return;
+            }
+            s.satelliteExpiry.Add(State.simTime + Config.shells[shell].satelliteLifespan * Mods.lifespanMultiplier);
             Push(type, shell, 0);
         }
 

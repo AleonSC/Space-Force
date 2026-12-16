@@ -24,13 +24,13 @@ namespace Orbital.UI
         private bool _dirty;
 
         // Per-shell pending counters for coalesced events.
-        private readonly int[] _satLost, _debrisHits, _dodges, _expired, _deorbited;
+        private readonly int[] _satLost, _debrisHits, _dodges, _expired, _deorbited, _failedLaunches;
 
         public EventLogView(RectTransform parent, SimulationService sim)
         {
             _sim = sim;
             int n = sim.ShellCount;
-            _satLost = new int[n]; _debrisHits = new int[n]; _dodges = new int[n]; _expired = new int[n]; _deorbited = new int[n];
+            _satLost = new int[n]; _debrisHits = new int[n]; _dodges = new int[n]; _expired = new int[n]; _deorbited = new int[n]; _failedLaunches = new int[n];
             _cursor = sim.Events.ClampCursor(0); // include events from startup (e.g. offline progress)
 
             var title = UIFactory.Text("LogTitle", parent, 18, UIFactory.DimTextColor, TextAlignmentOptions.TopLeft, "EVENT LOG");
@@ -54,6 +54,8 @@ namespace Orbital.UI
                     case SimEventType.Dodge: _dodges[e.shell]++; break;
                     case SimEventType.SatelliteExpired: _expired[e.shell]++; break;
                     case SimEventType.SatelliteDeorbited: _deorbited[e.shell]++; break;
+                    case SimEventType.Launch:
+                    case SimEventType.AutoLaunch: if (e.value > 0) _failedLaunches[e.shell]++; break;
                     case SimEventType.RunawayStarted:
                         AddLine(Stamp(e.time) + "<color=#ff4a3a><b>" + ShellName(e.shell) + " RUNAWAY!</b> Kessler cascade underway.</color>");
                         break;
@@ -103,7 +105,10 @@ namespace Orbital.UI
                     if (_deorbited[s] > 0) line += " (" + _deorbited[s] + " deorbited cleanly)";
                     AddLine(line + "</color>");
                 }
-                _satLost[s] = _debrisHits[s] = _dodges[s] = _expired[s] = _deorbited[s] = 0;
+                if (_failedLaunches[s] > 0)
+                    AddLine(Stamp(_sim.State.simTime) + "<color=#ff4a3a>" + ShellName(s) + ": " + (_failedLaunches[s] == 1
+                        ? "launch destroyed by debris" : _failedLaunches[s] + " launches destroyed by debris") + "</color>");
+                _satLost[s] = _debrisHits[s] = _dodges[s] = _expired[s] = _deorbited[s] = _failedLaunches[s] = 0;
             }
         }
 

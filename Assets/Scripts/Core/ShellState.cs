@@ -17,6 +17,8 @@ namespace Orbital.Core
         public List<double> satelliteExpiry = new List<double>();
 
         public int totalLaunches;
+        /// <summary>Launches destroyed by debris on the way up.</summary>
+        public int launchFailures;
         public int totalCollisions;
         public int satellitesLost;
         public bool runaway;
