@@ -217,13 +217,9 @@ namespace Orbital.View
             Vector2 vel = r.vel * 0.965f - r.p3.normalized * 0.04f;
             _bodies.Spawn(ProceduralSprites.Stage2, stagePos, vel, rotDeg, RandSign() * Rand(30f, 90f),
                 RocketScale, 1f, SpentGrey, BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Persistent, 4,
-                shell: r.shell, decay: DerelictDecay(r.shell));
+                shell: r.shell, decay: _shells[r.shell].DerelictDecay);
             _fx.SmokeBurst(stagePos, r.vel * 0.9f, 3, 0.05f, ExhaustSmoke);
         }
-
-        /// <summary>Visual orbital-decay rate for derelicts, scaled from the shell's simulated drag
-        /// (LEO wrecks spiral in over ~2 minutes, MEO over many minutes, GEO never).</summary>
-        public float DerelictDecay(int shell) => (float)_controller.Config.shells[shell].dragDecayPerSecond * 0.2f;
 
         /// <summary>
         /// The scripted ascent path is not itself physical and can exceed orbital speed mid-flight; jettisoned

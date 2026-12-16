@@ -7,16 +7,19 @@ namespace Orbital.View
     /// Pool of free-flying visual objects (spent stages, fairings, fragments, dead satellites, impactors)
     /// integrated under Earth's gravity with symplectic Euler and sub-steps, so they trace real ellipses.
     /// Bodies inside the atmosphere feel drag, heat up (glow orange, shed sparks) and burn up at the surface.
-    /// Purely cosmetic: the simulation's debris counts already include whatever these represent.
     ///
-    /// Persistent bodies ("derelicts": spent upper stages, dead satellites) never time out. They stay in orbit,
-    /// optionally decaying under drag until they reenter, or until <see cref="RetireOldestDerelict"/> /
-    /// <see cref="TryDeorbitDerelict"/> remove them (keeps the visible wreck count in line with the sim).
+    /// Persistent bodies ("derelicts": wrecks and fragments) never time out or fade. They only leave the scene
+    /// physically: reentry (orbital decay, deorbit pushes) or destruction in a collision (<see cref="Destroy"/>).
+    /// If the pool is ever full, new persistent debris is simply not spawned: nothing existing is removed.
+    /// The simulation's debris counts already include what these represent; this is the visible sample.
     /// </summary>
     public sealed class PhysicsBodies : MonoBehaviour
     {
-        public const int Capacity = 500;
+        public const int Capacity = 1500;
+        /// <summary>Slots kept free for short-lived bodies (stages, fairings, impactors) so launches always show.</summary>
+        private const int TransientReserve = 150;
         private const int SubSteps = 3;
+        private const int MaxShells = 8;
 
         [Flags]
         public enum BodyFlags
@@ -26,10 +29,21 @@ namespace Orbital.View
             Gravity = 1,
             /// <summary>Drag + heating in the atmosphere; destroyed at the surface.</summary>
             BurnsUp = 2,
-            /// <summary>Fades out over the last 40% of its lifetime (merges into the debris cloud).</summary>
+            /// <summary>Fades out over the last 40% of its lifetime (only used for non-debris objects).</summary>
             Fades = 4,
-            /// <summary>Never expires: stays in orbit until it reenters or is retired/deorbited.</summary>
-            Persistent = 8
+            /// <summary>Never expires: stays in orbit until it reenters or is destroyed.</summary>
+            Persistent = 8,
+            /// <summary>Sprite points along the velocity (streaking impactors).</summary>
+            AlignToVelocity = 16
+        }
+
+        /// <summary>Category of a persistent body.</summary>
+        public enum DerelictKind
+        {
+            /// <summary>Spent upper stages and dead satellites: break apart when hit.</summary>
+            Wreck,
+            /// <summary>Collision fragments: shatter when hit, or vaporise if small enough.</summary>
+            Fragment
         }
 
         private struct Body
@@ -37,17 +51,19 @@ namespace Orbital.View
             public SpriteRenderer renderer;
             public Transform transform;
             public Vector2 pos, vel;
-            public float rot, angVel, age, life, fadeStart, heat, decay;
+            public float rot, angVel, age, life, fadeStart, heat, decay, size;
             public Color color;
             public BodyFlags flags;
             public int shell;
+            public DerelictKind kind;
             public long serial;
             public bool active;
         }
 
         private readonly Body[] _bodies = new Body[Capacity];
-        private int _next;
-        private long _serial;
+        private int _next, _activeCount;
+        private long _serial = 1;
+        private readonly int[,] _derelicts = new int[MaxShells, 2];
         private ParticleFx _fx;
         private readonly System.Random _rng = new System.Random(11);
         private static readonly Color HotColor = new Color(1f, 0.55f, 0.15f);
@@ -70,26 +86,34 @@ namespace Orbital.View
             return pool;
         }
 
-        /// <summary>Spawns a body. When the pool is full the oldest slot in rotation is recycled.</summary>
-        public void Spawn(Sprite sprite, Vector2 pos, Vector2 vel, float rotationDeg, float angularVelocityDeg,
+        /// <summary>
+        /// Spawns a body and returns its index (or -1). Persistent bodies are only created while free slots
+        /// remain beyond the transient reserve; short-lived bodies may recycle another short-lived one.
+        /// Persistent bodies are never recycled.
+        /// </summary>
+        public int Spawn(Sprite sprite, Vector2 pos, Vector2 vel, float rotationDeg, float angularVelocityDeg,
             float scale, float life, Color color, BodyFlags flags, int sortingOrder = 4, bool flipX = false,
-            int shell = -1, float decay = 0f)
+            int shell = -1, float decay = 0f, DerelictKind kind = DerelictKind.Wreck)
         {
+            bool persistent = (flags & BodyFlags.Persistent) != 0;
+            if (persistent && Capacity - _activeCount <= TransientReserve) return -1;
+
             int slot = -1;
-            for (int k = 0; k < Capacity; k++)
+            for (int k = 0; k < Capacity && slot < 0; k++)
             {
                 int i = (_next + k) % Capacity;
-                if (!_bodies[i].active) { slot = i; break; }
+                if (!_bodies[i].active) slot = i;
             }
             if (slot < 0)
             {
-                // Pool full: recycle the next non-persistent body so derelicts never pop out of existence.
+                if (persistent) return -1;
                 for (int k = 0; k < Capacity && slot < 0; k++)
                 {
                     int i = (_next + k) % Capacity;
                     if ((_bodies[i].flags & BodyFlags.Persistent) == 0) slot = i;
                 }
-                if (slot < 0) slot = _next;
+                if (slot < 0) return -1;
+                Kill(ref _bodies[slot]);
             }
             _next = (slot + 1) % Capacity;
 
@@ -103,11 +127,16 @@ namespace Orbital.View
             b.fadeStart = life * 0.6f;
             b.heat = 0;
             b.decay = decay;
-            b.shell = shell;
-            b.serial = _serial++;
+            b.size = scale;
             b.color = color;
             b.flags = flags;
+            b.shell = persistent ? shell : -1;
+            b.kind = kind;
+            b.serial = _serial++;
             b.active = true;
+            _activeCount++;
+            if (persistent && b.shell >= 0 && b.shell < MaxShells) _derelicts[b.shell, (int)kind]++;
+
             b.renderer.sprite = sprite;
             b.renderer.flipX = flipX;
             b.renderer.color = color;
@@ -115,7 +144,115 @@ namespace Orbital.View
             b.transform.localScale = Vector3.one * scale;
             b.transform.SetPositionAndRotation(pos, Quaternion.Euler(0, 0, rotationDeg));
             b.transform.gameObject.SetActive(true);
+            return slot;
         }
+
+        // ------------------------------------------------------------------ queries / commands
+
+        public long SerialOf(int index) => index >= 0 && _bodies[index].active ? _bodies[index].serial : 0;
+
+        public bool IsAlive(int index, long serial) => index >= 0 && _bodies[index].active && _bodies[index].serial == serial;
+
+        public void GetState(int index, out Vector2 pos, out Vector2 vel, out float size, out DerelictKind kind, out Color color)
+        {
+            ref var b = ref _bodies[index];
+            pos = b.pos; vel = b.vel; size = b.size; kind = b.kind; color = b.color;
+        }
+
+        public int CountDerelicts(int shell) =>
+            shell >= 0 && shell < MaxShells ? _derelicts[shell, 0] + _derelicts[shell, 1] : 0;
+
+        /// <summary>Uniformly random persistent body of a shell, or -1.</summary>
+        public int PickDerelict(int shell)
+        {
+            int pick = -1, seen = 0;
+            for (int i = 0; i < Capacity; i++)
+            {
+                ref var b = ref _bodies[i];
+                if (!b.active || b.shell != shell || (b.flags & BodyFlags.Persistent) == 0) continue;
+                seen++;
+                if (_rng.Next(seen) == 0) pick = i; // reservoir sampling
+            }
+            return pick;
+        }
+
+        /// <summary>Where a body will be after <paramref name="seconds"/> (gravity + decay, outside the atmosphere).</summary>
+        public Vector2 Predict(int index, float seconds)
+        {
+            ref var b = ref _bodies[index];
+            Vector2 p = b.pos, v = b.vel;
+            const int steps = 40;
+            float h = seconds / steps;
+            for (int s = 0; s < steps; s++)
+            {
+                if ((b.flags & BodyFlags.Gravity) != 0) v += OrbitalMechanics.Gravity(p) * h;
+                if (b.decay > 0) v *= 1f - b.decay * h;
+                p += v * h;
+            }
+            return p;
+        }
+
+        /// <summary>
+        /// Integrates backwards under gravity: the start state from which a body reaches (hit, hitVel) after
+        /// <paramref name="seconds"/>. Used to launch impactors on real crossing orbits that meet their target.
+        /// </summary>
+        public static void Backtrack(Vector2 hit, Vector2 hitVel, float seconds, out Vector2 startPos, out Vector2 startVel)
+        {
+            Vector2 p = hit, v = hitVel;
+            const int steps = 60;
+            float h = seconds / steps;
+            for (int s = 0; s < steps; s++)
+            {
+                p -= v * h;
+                v -= OrbitalMechanics.Gravity(p) * h;
+            }
+            startPos = p;
+            startVel = v;
+        }
+
+        /// <summary>Removes a body instantly (it was consumed by a collision; the caller draws the explosion).</summary>
+        public void Destroy(int index)
+        {
+            if (index >= 0 && _bodies[index].active) Kill(ref _bodies[index]);
+        }
+
+        /// <summary>Turns a body (e.g. an impactor that missed) into a persistent fragment of a shell.</summary>
+        public void MakeFragment(int index, Sprite sprite, float size, int shell, float decay)
+        {
+            if (index < 0 || !_bodies[index].active) return;
+            ref var b = ref _bodies[index];
+            if ((b.flags & BodyFlags.Persistent) == 0 && shell >= 0 && shell < MaxShells) _derelicts[shell, (int)DerelictKind.Fragment]++;
+            b.flags = BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Persistent;
+            b.shell = shell;
+            b.kind = DerelictKind.Fragment;
+            b.decay = decay;
+            b.size = size;
+            b.color = new Color(0.75f, 0.5f, 0.45f);
+            b.angVel = (_rng.NextDouble() < 0.5 ? -1f : 1f) * 300f;
+            b.renderer.sprite = sprite;
+            b.transform.localScale = Vector3.one * size;
+        }
+
+        /// <summary>
+        /// Removal tech hits a derelict: a strong retrograde push drops its periapsis into the atmosphere and it
+        /// reenters and burns up. Returns its position (for the beam), or false if the shell has none.
+        /// </summary>
+        public bool TryDeorbitDerelict(int shell, out Vector2 pos)
+        {
+            pos = default;
+            int pick = PickDerelict(shell);
+            if (pick < 0) return false;
+            ref var d = ref _bodies[pick];
+            ReleaseDerelict(ref d);
+            d.vel *= 0.5f;
+            d.flags |= BodyFlags.Gravity | BodyFlags.BurnsUp;
+            d.life = d.age + 120f;
+            d.fadeStart = d.life;
+            pos = d.pos;
+            return true;
+        }
+
+        // ------------------------------------------------------------------ integration
 
         private void Update()
         {
@@ -145,7 +282,7 @@ namespace Orbital.View
                     }
                     b.pos += b.vel * h;
                 }
-                b.rot += b.angVel * dt;
+                b.rot = (b.flags & BodyFlags.AlignToVelocity) != 0 ? OrbitalMechanics.AngleDeg(b.vel) : b.rot + b.angVel * dt;
                 b.age += dt;
 
                 if (burns && b.pos.sqrMagnitude < OrbitalMechanics.EarthRadius * OrbitalMechanics.EarthRadius)
@@ -172,62 +309,20 @@ namespace Orbital.View
             }
         }
 
-        /// <summary>Number of persistent derelicts currently orbiting in a shell.</summary>
-        public int CountDerelicts(int shell)
+        private void ReleaseDerelict(ref Body b)
         {
-            int n = 0;
-            for (int i = 0; i < Capacity; i++)
-                if (_bodies[i].active && _bodies[i].shell == shell && (_bodies[i].flags & BodyFlags.Persistent) != 0) n++;
-            return n;
+            if ((b.flags & BodyFlags.Persistent) != 0 && b.shell >= 0 && b.shell < MaxShells)
+                _derelicts[b.shell, (int)b.kind]--;
+            b.flags &= ~BodyFlags.Persistent;
+            b.shell = -1;
         }
 
-        /// <summary>Lets the oldest derelict of a shell dissolve into the debris cloud over a couple of seconds.</summary>
-        public void RetireOldestDerelict(int shell)
+        private void Kill(ref Body b)
         {
-            int oldest = -1;
-            for (int i = 0; i < Capacity; i++)
-            {
-                ref var b = ref _bodies[i];
-                if (!b.active || b.shell != shell || (b.flags & BodyFlags.Persistent) == 0) continue;
-                if (oldest < 0 || b.serial < _bodies[oldest].serial) oldest = i;
-            }
-            if (oldest < 0) return;
-            ref var o = ref _bodies[oldest];
-            o.flags = (o.flags & ~BodyFlags.Persistent) | BodyFlags.Fades;
-            o.fadeStart = o.age;
-            o.life = o.age + 2.5f;
-            o.shell = -1;
-        }
-
-        /// <summary>
-        /// Removal tech hits a derelict: a strong retrograde push drops its periapsis into the atmosphere
-        /// and it reenters. Returns its position (for the beam), or false if the shell has none.
-        /// </summary>
-        public bool TryDeorbitDerelict(int shell, out Vector2 pos)
-        {
-            pos = default;
-            int pick = -1, seen = 0;
-            for (int i = 0; i < Capacity; i++)
-            {
-                ref var b = ref _bodies[i];
-                if (!b.active || b.shell != shell || (b.flags & BodyFlags.Persistent) == 0) continue;
-                seen++;
-                if (_rng.Next(seen) == 0) pick = i; // reservoir sampling: uniform random pick
-            }
-            if (pick < 0) return false;
-            ref var d = ref _bodies[pick];
-            d.vel *= 0.5f;
-            d.flags = (d.flags & ~BodyFlags.Persistent) | BodyFlags.Gravity | BodyFlags.BurnsUp;
-            d.life = d.age + 60f;
-            d.fadeStart = d.life;
-            d.shell = -1;
-            pos = d.pos;
-            return true;
-        }
-
-        private static void Kill(ref Body b)
-        {
+            if (!b.active) return;
+            ReleaseDerelict(ref b);
             b.active = false;
+            _activeCount--;
             b.transform.gameObject.SetActive(false);
         }
     }

@@ -1,23 +1,37 @@
 using UnityEngine;
 using BodyFlags = Orbital.View.PhysicsBodies.BodyFlags;
+using DerelictKind = Orbital.View.PhysicsBodies.DerelictKind;
 
 namespace Orbital.View
 {
     /// <summary>
-    /// Plays the simulation's collisions as visible events. The sim resolves a collision instantly; the view
+    /// Plays the simulation's collisions as physical events. The sim resolves a collision instantly; the view
     /// replays it over ~half a second:
-    ///  1. The victim keeps orbiting (a <see cref="ShellView"/> ghost for satellites, a debris piece otherwise).
-    ///  2. An impactor streak arrives on a crossing trajectory, timed to meet the victim's predicted position.
-    ///  3. Impact: flash, sparks, smoke, and metal fragments launched with the victim's orbital velocity plus
-    ///     a random kick and some of the impactor's momentum. The fragments are physics bodies, so they spread
-    ///     into new ellipses around the ring (a miniature Kessler cascade) before fading into the debris cloud.
-    /// Dodges show the impactor missing while the satellite fires an avoidance burn.
+    ///  1. The target keeps moving: a satellite (held as a <see cref="ShellView"/> ghost), an existing wreck or
+    ///     fragment, or a piece of the debris cloud.
+    ///  2. An impactor (a real debris body on a crossing, eccentric orbit, back-integrated under gravity so it
+    ///     arrives on time) streaks in.
+    ///  3. Impact. What happens depends on what was hit:
+    ///     - satellite or wreck: breaks apart into a cloud of fragments;
+    ///     - a large fragment: shatters into a few smaller fragments;
+    ///     - a fragment below <see cref="VaporiseBelowSize"/>: completely destroyed (vaporised), no remnants.
+    ///     Fragments carry the target's orbital momentum plus a breakup kick and part of the impactor's momentum,
+    ///     so they spread onto new orbits and stay there as persistent debris.
+    ///  Dodges: the impactor misses by a hair while the satellite fires an avoidance burn; the impactor stays in
+    ///  orbit as a fragment.
     /// </summary>
     public sealed class CollisionView : MonoBehaviour
     {
-        private const int MaxImpacts = 32;
-        private const float ImpactDelay = 0.55f;
-        private const float ImpactorSpeed = 2.4f;
+        private const int MaxImpacts = 40;
+        private const float ImpactDelay = 0.6f;
+        /// <summary>Fragments smaller than this (sprite scale) are vaporised when hit instead of shattering.</summary>
+        public const float VaporiseBelowSize = 0.6f;
+        /// <summary>
+        /// Weight of a cloud particle vs. a wreck/fragment when choosing what a debris collision hits. Bodies are the
+        /// big, tracked objects, so they get hit preferentially; the more of them there are, the more they grind
+        /// each other down (shatter, then vaporise).
+        /// </summary>
+        private const float CloudParticleWeight = 0.25f;
 
         private enum Kind { Satellite, Debris, Dodge }
 
@@ -26,8 +40,10 @@ namespace Orbital.View
             public bool active;
             public Kind kind;
             public int shell, ghost, slot;
+            public int impactor; public long impactorSerial;
+            public int target; public long targetSerial; // -1 = a debris-cloud particle
             public float hitTime;
-            public Vector2 hitPos, impactorVel;
+            public Vector2 hitPos;
             public bool burnFired;
         }
 
@@ -40,8 +56,8 @@ namespace Orbital.View
         private static readonly Color SatFragmentA = new Color(0.95f, 0.78f, 0.35f);  // gold foil
         private static readonly Color SatFragmentB = new Color(0.45f, 0.55f, 0.9f);   // solar cells
         private static readonly Color SatFragmentC = new Color(0.85f, 0.86f, 0.9f);   // aluminium
-        private static readonly Color DebrisFragment = new Color(0.75f, 0.45f, 0.4f);
-        private static readonly Color ImpactorColor = new Color(1f, 0.55f, 0.3f);
+        private static readonly Color WreckFragment = new Color(0.78f, 0.79f, 0.82f);
+        private static readonly Color ImpactorColor = new Color(1f, 0.6f, 0.35f);
         private static readonly Color DodgeColor = new Color(0.45f, 0.9f, 1f);
 
         public static CollisionView Create(Transform parent, ShellView[] shells, PhysicsBodies bodies, ParticleFx fx)
@@ -63,9 +79,9 @@ namespace Orbital.View
             float now = ShellView.Now;
             if (!view.DetachSatellite(_rng, out float phase, out float radius, out float omega))
             {
-                // Nothing drawn to hit (all satellites still riding rockets): explode somewhere on the ring.
+                // Nothing drawn to hit (all satellites still riding rockets): break up somewhere on the ring.
                 Vector2 p = OrbitalMechanics.Polar(Rand(0, Mathf.PI * 2), view.Radius);
-                Explode(p, OrbitalMechanics.CircularVelocity(p), Vector2.zero, true);
+                BreakUp(shell, p, OrbitalMechanics.CircularVelocity(p), Vector2.zero, 10, 0.5f, 1.4f, 0.45f, SatColor);
                 return;
             }
 
@@ -75,25 +91,52 @@ namespace Orbital.View
             {
                 // Too many simultaneous impacts (deep runaway): resolve immediately where the satellite is.
                 Vector2 p = OrbitalMechanics.Polar(phase + omega * now, radius);
-                Explode(p, OrbitalMechanics.CircularVelocity(p), Vector2.zero, true);
+                BreakUp(shell, p, OrbitalMechanics.CircularVelocity(p), Vector2.zero, 10, 0.5f, 1.4f, 0.45f, SatColor);
                 return;
             }
 
             float hitTime = now + ImpactDelay;
             Vector2 hit = view.GhostPosition(ghost, hitTime);
-            Vector2 vel = LaunchImpactor(hit, view.GhostVelocity(ghost, hitTime), 0f);
-            _impacts[slot] = new Impact { active = true, kind = Kind.Satellite, shell = shell, ghost = ghost, hitTime = hitTime, hitPos = hit, impactorVel = vel };
+            int imp = LaunchImpactor(hit, view.GhostVelocity(ghost, hitTime), 0f);
+            _impacts[slot] = new Impact
+            {
+                active = true, kind = Kind.Satellite, shell = shell, ghost = ghost, hitTime = hitTime, hitPos = hit,
+                impactor = imp, impactorSerial = _bodies.SerialOf(imp), target = -1
+            };
         }
 
         public void DebrisCollision(int shell)
         {
             var view = _shells[shell];
             int slot = FreeSlot();
-            if (slot < 0 || view.VisibleDebris == 0) return; // purely cosmetic: skip when saturated
-            view.DebrisState(_rng.Next(view.VisibleDebris), out Vector2 pos, out Vector2 vel);
-            Vector2 hit = pos + vel * ImpactDelay; // short-horizon linear prediction is accurate enough here
-            Vector2 impactorVel = LaunchImpactor(hit, vel, 0f);
-            _impacts[slot] = new Impact { active = true, kind = Kind.Debris, shell = shell, hitTime = ShellView.Now + ImpactDelay, hitPos = hit, impactorVel = impactorVel };
+            if (slot < 0) return;
+
+            int target = -1;
+            Vector2 hit, targetVel;
+            int bodies = _bodies.CountDerelicts(shell);
+            if (bodies > 0 && _rng.NextDouble() < bodies / (bodies + CloudParticleWeight * view.VisibleDebris))
+                target = _bodies.PickDerelict(shell);
+            if (target >= 0)
+            {
+                hit = _bodies.Predict(target, ImpactDelay);
+                Vector2 later = _bodies.Predict(target, ImpactDelay + 0.02f);
+                targetVel = (later - hit) / 0.02f;
+            }
+            else if (view.VisibleDebris > 0)
+            {
+                view.DebrisState(_rng.Next(view.VisibleDebris), out Vector2 pos, out Vector2 vel);
+                hit = pos + vel * ImpactDelay; // short-horizon prediction is close enough for a cloud particle
+                targetVel = vel;
+            }
+            else return;
+
+            int imp = LaunchImpactor(hit, targetVel, 0f);
+            _impacts[slot] = new Impact
+            {
+                active = true, kind = Kind.Debris, shell = shell, hitTime = ShellView.Now + ImpactDelay, hitPos = hit,
+                impactor = imp, impactorSerial = _bodies.SerialOf(imp),
+                target = target, targetSerial = _bodies.SerialOf(target)
+            };
         }
 
         public void Dodge(int shell)
@@ -105,8 +148,12 @@ namespace Orbital.View
             float hitTime = ShellView.Now + ImpactDelay;
             Vector2 hit = view.SlotPosition(sat, hitTime);
             // Aim to miss by a hair: the near-miss is the point.
-            Vector2 impactorVel = LaunchImpactor(hit, view.SlotVelocity(sat, hitTime), 0.09f);
-            _impacts[slot] = new Impact { active = true, kind = Kind.Dodge, shell = shell, slot = sat, hitTime = hitTime, hitPos = hit, impactorVel = impactorVel };
+            int imp = LaunchImpactor(hit, view.SlotVelocity(sat, hitTime), 0.1f);
+            _impacts[slot] = new Impact
+            {
+                active = true, kind = Kind.Dodge, shell = shell, slot = sat, hitTime = hitTime, hitPos = hit,
+                impactor = imp, impactorSerial = _bodies.SerialOf(imp), target = -1
+            };
         }
 
         // ------------------------------------------------------------------ animation
@@ -118,10 +165,10 @@ namespace Orbital.View
             {
                 ref var im = ref _impacts[i];
                 if (!im.active) continue;
+                var view = _shells[im.shell];
 
                 if (im.kind == Kind.Dodge)
                 {
-                    var view = _shells[im.shell];
                     if (!im.burnFired && now >= im.hitTime - 0.3f && im.slot < view.VisibleSatellites)
                     {
                         // Avoidance burn: thruster puff and a cyan glint on the satellite.
@@ -132,71 +179,126 @@ namespace Orbital.View
                         _fx.Smoke(p, v * 0.9f - p.normalized * 0.12f, 0.05f, 0.8f, new Color(0.8f, 0.95f, 1f, 0.6f));
                         _fx.Smoke(p, v * 0.9f - p.normalized * 0.08f, 0.04f, 0.7f, new Color(0.8f, 0.95f, 1f, 0.5f));
                     }
-                    if (now >= im.hitTime) im.active = false;
+                    if (now >= im.hitTime + 0.15f)
+                    {
+                        // The missed impactor is just another piece of debris now: it stays in orbit.
+                        im.active = false;
+                        if (_bodies.IsAlive(im.impactor, im.impactorSerial))
+                            _bodies.MakeFragment(im.impactor, Shard(), Rand(0.5f, 0.8f), im.shell, view.DerelictDecay);
+                    }
                     continue;
                 }
 
                 if (now < im.hitTime) continue;
                 im.active = false;
+
+                Vector2 impactorVel = Vector2.zero;
+                if (_bodies.IsAlive(im.impactor, im.impactorSerial))
+                {
+                    _bodies.GetState(im.impactor, out _, out impactorVel, out _, out _, out _);
+                    _bodies.Destroy(im.impactor); // the impactor is consumed in the collision
+                }
+
                 if (im.kind == Kind.Satellite)
                 {
-                    var view = _shells[im.shell];
                     Vector2 pos = view.GhostPosition(im.ghost, now);
                     Vector2 vel = view.GhostVelocity(im.ghost, now);
                     view.RemoveGhost(im.ghost);
-                    Explode(pos, vel, im.impactorVel, true);
+                    _fx.Flash(pos, new Color(1f, 0.85f, 0.55f), 0.85f, 0.45f);
+                    _fx.Flash(pos, Color.white, 0.3f, 0.15f);
+                    _fx.SmokeBurst(pos, vel * 0.95f, 5, 0.1f, new Color(0.55f, 0.5f, 0.5f, 0.5f));
+                    BreakUp(im.shell, pos, vel, impactorVel, 10, 0.5f, 1.4f, 0.45f, SatColor);
+                }
+                else if (im.target >= 0 && _bodies.IsAlive(im.target, im.targetSerial))
+                {
+                    HitDerelict(im.shell, im.target, impactorVel);
                 }
                 else
                 {
-                    Explode(im.hitPos, OrbitalMechanics.CircularVelocity(im.hitPos), im.impactorVel, false);
+                    // Debris-cloud piece (or a target that reentered meanwhile): the resulting pieces are part of the
+                    // cloud itself (the sim adds them to its debris count, so more particles appear), so only the
+                    // impact is drawn here.
+                    Vector2 vel = OrbitalMechanics.CircularVelocity(im.hitPos);
+                    _fx.Flash(im.hitPos, new Color(1f, 0.45f, 0.3f), 0.4f, 0.3f);
+                    _fx.Sparks(im.hitPos, vel, 12, 0.7f, new Color(1f, 0.55f, 0.3f));
                 }
             }
         }
 
-        /// <summary>Spawns the incoming debris streak so it reaches hit at hitTime (offset > 0 = near miss).</summary>
-        private Vector2 LaunchImpactor(Vector2 hit, Vector2 targetVel, float missOffset)
+        /// <summary>A wreck or fragment is struck: wrecks break up, big fragments shatter, small ones vaporise.</summary>
+        private void HitDerelict(int shell, int target, Vector2 impactorVel)
         {
-            // Crossing trajectory: 50-130 degrees off the target's direction of motion (eccentric/retrograde debris).
-            float angle = RandSign() * Rand(50f, 130f) * Mathf.Deg2Rad;
-            Vector2 dir = OrbitalMechanics.Rotate(targetVel.sqrMagnitude > 1e-6f ? targetVel.normalized : Vector2.right, angle);
-            Vector2 vel = dir * ImpactorSpeed;
-            Vector2 aim = hit + new Vector2(-dir.y, dir.x) * missOffset;
-            Vector2 start = aim - vel * ImpactDelay;
-            float life = ImpactDelay + (missOffset > 0 ? 0.6f : 0.02f);
-            _bodies.Spawn(ProceduralSprites.Streak, start, vel, OrbitalMechanics.AngleDeg(dir), 0f, 1.6f, life,
-                ImpactorColor, missOffset > 0 ? BodyFlags.Fades : BodyFlags.None, 8);
-            return vel;
-        }
+            _bodies.GetState(target, out Vector2 pos, out Vector2 vel, out float size, out DerelictKind kind, out Color color);
+            _bodies.Destroy(target);
 
-        private void Explode(Vector2 pos, Vector2 vel, Vector2 impactorVel, bool satellite)
-        {
-            if (satellite)
+            if (kind == DerelictKind.Wreck)
             {
-                _fx.Flash(pos, new Color(1f, 0.85f, 0.55f), 0.85f, 0.45f);
-                _fx.Flash(pos, Color.white, 0.3f, 0.15f);
-                _fx.Sparks(pos, vel, 26, 1.1f, new Color(1f, 0.65f, 0.25f));
-                _fx.SmokeBurst(pos, vel * 0.95f, 5, 0.1f, new Color(0.55f, 0.5f, 0.5f, 0.5f));
-                SpawnFragments(pos, vel, impactorVel, 10, 0.45f, true);
+                _fx.Flash(pos, new Color(1f, 0.8f, 0.5f), 0.7f, 0.4f);
+                _fx.SmokeBurst(pos, vel * 0.95f, 4, 0.1f, new Color(0.55f, 0.5f, 0.5f, 0.5f));
+                BreakUp(shell, pos, vel, impactorVel, 7, 0.6f, 1.2f, 0.4f, WreckColor);
+            }
+            else if (size < VaporiseBelowSize)
+            {
+                // Small enough to be completely destroyed: a bright flash and a puff of glowing vapour, nothing left.
+                _fx.Flash(pos, new Color(1f, 0.95f, 0.8f), 0.35f, 0.25f);
+                _fx.Sparks(pos, vel, 14, 0.6f, new Color(1f, 0.85f, 0.5f));
             }
             else
             {
-                _fx.Flash(pos, new Color(1f, 0.45f, 0.3f), 0.4f, 0.3f);
-                _fx.Sparks(pos, vel, 10, 0.7f, new Color(1f, 0.5f, 0.3f));
-                SpawnFragments(pos, vel, impactorVel, 4, 0.3f, false);
+                // Shatter into a few smaller pieces (each roughly half the size: the next hit may vaporise them).
+                _fx.Flash(pos, new Color(1f, 0.5f, 0.3f), 0.45f, 0.3f);
+                int n = 2 + _rng.Next(2);
+                for (int k = 0; k < n; k++)
+                    SpawnFragment(shell, pos, vel, impactorVel, size * Rand(0.45f, 0.7f), 0.3f, color);
+                _fx.Sparks(pos, vel, 8, 0.6f, new Color(1f, 0.6f, 0.3f));
             }
         }
 
-        private void SpawnFragments(Vector2 pos, Vector2 vel, Vector2 impactorVel, int count, float kick, bool satellite)
+        // ------------------------------------------------------------------ helpers
+
+        private delegate Color ColorPicker(int i);
+        private static Color SatColor(int i) => i % 3 == 0 ? SatFragmentA : i % 3 == 1 ? SatFragmentB : SatFragmentC;
+        private static Color WreckColor(int i) => i % 4 == 0 ? SatFragmentA : WreckFragment;
+
+        private void BreakUp(int shell, Vector2 pos, Vector2 vel, Vector2 impactorVel, int count,
+            float minSize, float maxSize, float kick, ColorPicker colors)
+        {
+            _fx.Sparks(pos, vel, 8 + count * 2, 1.0f, new Color(1f, 0.65f, 0.25f));
+            for (int i = 0; i < count; i++)
+                SpawnFragment(shell, pos, vel, impactorVel, Rand(minSize, maxSize), kick, colors(i));
+        }
+
+        private void SpawnFragment(int shell, Vector2 pos, Vector2 vel, Vector2 impactorVel, float size, float kick, Color color)
+        {
+            // Momentum: the target's orbit + random breakup velocity (smaller pieces fly faster) + part of the
+            // impactor's momentum. Fragments persist on their new orbits; low ones reenter and burn up.
+            float k = kick * Rand(0.2f, 1f) / Mathf.Sqrt(Mathf.Max(0.3f, size));
+            Vector2 v = vel + OrbitalMechanics.Polar(Rand(0, Mathf.PI * 2), k) + impactorVel * 0.1f;
+            _bodies.Spawn(Shard(), pos, v, Rand(0, 360), RandSign() * Rand(180f, 720f) / size,
+                size, 1f, color, BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Persistent, 4,
+                shell: shell, decay: _shells[shell].DerelictDecay, kind: DerelictKind.Fragment);
+        }
+
+        /// <summary>
+        /// Launches an impactor on a real orbit: orbital speed, flight path 20-45 degrees off the target's
+        /// (an eccentric orbit crossing the ring), back-integrated under gravity so it reaches the aim point
+        /// exactly at impact time. offset > 0 makes it a near miss.
+        /// </summary>
+        private int LaunchImpactor(Vector2 hit, Vector2 targetVel, float missOffset)
+        {
+            float speed = OrbitalMechanics.CircularSpeed(hit.magnitude) * Rand(0.95f, 1.02f);
+            Vector2 baseDir = targetVel.sqrMagnitude > 1e-6f ? targetVel.normalized : OrbitalMechanics.CircularVelocity(hit).normalized;
+            Vector2 dir = OrbitalMechanics.Rotate(baseDir, RandSign() * Rand(20f, 45f) * Mathf.Deg2Rad);
+            Vector2 aim = hit + new Vector2(-dir.y, dir.x) * missOffset;
+            PhysicsBodies.Backtrack(aim, dir * speed, ImpactDelay, out Vector2 start, out Vector2 startVel);
+            return _bodies.Spawn(ProceduralSprites.Streak, start, startVel, OrbitalMechanics.AngleDeg(startVel), 0f, 1.3f,
+                ImpactDelay + 5f, ImpactorColor, BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.AlignToVelocity, 8);
+        }
+
+        private Sprite Shard()
         {
             var shards = ProceduralSprites.Fragments;
-            for (int i = 0; i < count; i++)
-            {
-                // Momentum: the victim's orbit + random breakup velocity + a share of the impactor's momentum.
-                Vector2 v = vel + OrbitalMechanics.Polar(Rand(0, Mathf.PI * 2), kick * Rand(0.2f, 1f)) + impactorVel * 0.1f;
-                Color c = satellite ? (i % 3 == 0 ? SatFragmentA : i % 3 == 1 ? SatFragmentB : SatFragmentC) : DebrisFragment;
-                _bodies.Spawn(shards[_rng.Next(shards.Length)], pos, v, Rand(0, 360), RandSign() * Rand(180f, 720f),
-                    Rand(0.7f, 1.4f), Rand(5f, 10f), c, BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Fades, 4);
-            }
+            return shards[_rng.Next(shards.Length)];
         }
 
         private int FreeSlot()

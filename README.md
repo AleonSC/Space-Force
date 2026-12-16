@@ -27,7 +27,8 @@ Assets/Scripts/
 ## Visual physics
 The world view has its own gravity model (`OrbitalMechanics`, Earth at the origin), so ring speeds follow Kepler's third law. The simulation's events are replayed as physical action:
 - **Launches**: multi-stage rockets fly a gravity turn and reach orbital speed at the ring. The first stage separates and falls back, burning up on reentry. The fairing halves peel away. The payload is released into its satellite slot, and the spent upper stage drifts off as debris.
-- **Collisions**: an impactor streaks in on a crossing path and hits the actual satellite. Fragments break off with real momentum and spread into new orbits; some reenter.
+- **Collisions**: an impactor, a real debris body on a crossing orbit, hits the actual target. Satellites and wrecks break into fragments that carry real momentum onto new orbits. Big fragments shatter into smaller ones, and fragments below a size threshold are vaporized completely.
+- **Debris never fades**: upper stages, dead satellites, fragments and missed impactors all stay in orbit. They leave only physically: drag-driven reentry (LEO quickly, MEO slowly, GEO never), deorbit pushes from cleanup lasers, or destruction in a collision. When the simulation's debris count drops, the removed cloud pieces visibly fall and burn up, or vaporize.
 - **Other events**: dodges show an avoidance burn and a near miss. Expired satellites tumble dead in orbit. Deorbit tech fires a retro-burn and the satellite reenters. Cleaning fires laser beams at individual debris pieces.
 - **Debris**: each piece follows its own ellipse.
 The simulation stays the single source of truth; these visuals never change it.

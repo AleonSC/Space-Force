@@ -37,7 +37,10 @@ namespace Orbital.Core
             var bodies = PhysicsBodies.Create(world.transform, fx);
             var shells = new ShellView[config.shells.Length];
             for (int i = 0; i < shells.Length; i++)
+            {
                 shells[i] = ShellView.Create(world.transform, controller, i);
+                shells[i].SetEffects(bodies, fx);
+            }
             var launches = LaunchView.Create(world.transform, controller, shells, bodies, fx);
             var collisions = CollisionView.Create(world.transform, shells, bodies, fx);
             var beams = CleanupBeams.Create(world.transform, shells, fx, bodies, s => controller.Sim.Mods.cleanupRate[s]);

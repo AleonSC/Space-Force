@@ -16,7 +16,7 @@ namespace Orbital.View
     /// </summary>
     public sealed class ShellView : MonoBehaviour
     {
-        public const int MaxSatelliteSprites = 150;
+        public const int MaxSatelliteSprites = 400;
         public const int MaxDebrisParticles = 500;
         public const int MaxGhosts = 24;
         private const int LinearDebrisDisplay = 300;
@@ -45,7 +45,14 @@ namespace Orbital.View
         private Vector2[] _dPos, _dVel;
         private int _debrisShown;
 
+        private PhysicsBodies _bodies;
+        private ParticleFx _fx;
+        private readonly System.Random _fxRng = new System.Random(77);
+
         public int Shell => _shell;
+        /// <summary>Velocity drag rate for derelicts in this shell, scaled from the simulated drag
+        /// (LEO wrecks spiral in over ~1-2 minutes, MEO over ~30 minutes, GEO never).</summary>
+        public float DerelictDecay { get; private set; }
         public float Radius => _radius;
         public int VisibleSatellites => _visible;
         public int VisibleDebris => _debrisShown;
@@ -73,6 +80,7 @@ namespace Orbital.View
             _controller = controller;
             _shell = shell;
             _radius = controller.Config.shells[shell].ringRadius;
+            DerelictDecay = (float)controller.Config.shells[shell].dragDecayPerSecond * 0.2f;
             var rng = new System.Random(1000 + shell);
 
             _sats = new SpriteRenderer[MaxSatelliteSprites];
@@ -157,6 +165,13 @@ namespace Orbital.View
                 _particles[i].remainingLifetime = 1000f;
             }
             _debrisSystem.Play();
+        }
+
+        /// <summary>Gives the view what it needs to show debris leaving the cloud physically.</summary>
+        public void SetEffects(PhysicsBodies bodies, ParticleFx fx)
+        {
+            _bodies = bodies;
+            _fx = fx;
         }
 
         // ------------------------------------------------------------------ queries for other views
@@ -281,6 +296,7 @@ namespace Orbital.View
 
             // Debris on Kepler ellipses: r = p / (1 + e cos(theta - w)), dtheta/dt = sqrt(mu p) / r^2.
             int count = DisplayedDebris(state.debris);
+            if (count < _debrisShown) ShowRemoved(count, _debrisShown);
             _debrisShown = count;
             int tracked = Mathf.RoundToInt(count * (float)sim.Mods.trackedFraction);
             Color32 trackedColor = ViewColors.DebrisTracked;
@@ -306,6 +322,34 @@ namespace Orbital.View
                 _particles[i].remainingLifetime = 1000f;
             }
             _debrisSystem.SetParticles(_particles, count);
+        }
+
+        /// <summary>
+        /// Debris left the cloud in the sim (drag, cleanup, consumed in collisions). Nothing just blinks out:
+        /// where there is drag the pieces visibly drop out of orbit and burn up; elsewhere they are vaporised
+        /// with a small flash (cleanup/collision). Capped per frame; the rest get the flash only.
+        /// </summary>
+        private void ShowRemoved(int from, int to)
+        {
+            if (_bodies == null) return;
+            int fallers = 0;
+            bool drag = DerelictDecay > 0;
+            for (int i = from; i < to; i++)
+            {
+                Vector2 p = _dPos[i];
+                if (drag && fallers < 4)
+                {
+                    fallers++;
+                    // Retrograde: periapsis drops into the atmosphere -> reentry streak and burn-up.
+                    _bodies.Spawn(ProceduralSprites.Fragments[i % ProceduralSprites.Fragments.Length], p, _dVel[i] * 0.6f,
+                        (float)_fxRng.NextDouble() * 360f, 400f, 0.5f, 60f, new Color(0.7f, 0.5f, 0.45f),
+                        PhysicsBodies.BodyFlags.Gravity | PhysicsBodies.BodyFlags.BurnsUp, 4);
+                }
+                else if (i - from < 12)
+                {
+                    _fx.Sparks(p, _dVel[i], 3, 0.25f, new Color(1f, 0.8f, 0.5f));
+                }
+            }
         }
 
         private static void PlaceSat(Transform t, float angle, float radius)
