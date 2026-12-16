@@ -37,6 +37,7 @@ namespace Orbital.View
                 if (_camera.IsFollowing) _camera.StopFollow();
                 _launchId = _objectId = -1;
                 _lostTimer = -1;
+                _controller.FollowedLaunchId = _controller.FollowedObjectId = -1;
                 return;
             }
 
@@ -55,6 +56,8 @@ namespace Orbital.View
                 if (!_camera.IsFollowing) _camera.Follow(pos, vel);
                 else if (switched) _camera.Retarget(pos);
                 else _camera.UpdateTarget(pos);
+                _controller.FollowedLaunchId = _launchId;
+                _controller.FollowedObjectId = _objectId; // -1 during the ascent
             }
             else if (_objectId >= 0 || _launchId >= 0) _lostTimer = 0; // the flight we watched is gone
             else _controller.LaunchCamOn = false;                      // nothing to look at

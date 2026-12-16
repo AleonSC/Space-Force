@@ -27,6 +27,10 @@ namespace Orbital.Core
         /// <summary>UI intent: close-up camera chasing the newest launch (views clear it when there is nothing to show).</summary>
         public bool LaunchCamOn { get; set; }
 
+        /// <summary>What the launch cam is watching (for the debug overlay): object id, or the launch id during ascent; -1 if none.</summary>
+        public int FollowedObjectId { get; set; } = -1;
+        public int FollowedLaunchId { get; set; } = -1;
+
         /// <summary>Pause menu open: no ticks, no autosave.</summary>
         public bool Paused { get; set; }
 

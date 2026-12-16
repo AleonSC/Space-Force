@@ -39,6 +39,39 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void KeplerPropagation_MatchesNumericalIntegration()
+        {
+            // Independent check: brute-force RK4 integration of Newtonian gravity vs the analytic Kepler solver.
+            var k = K();
+            var el = Orbit(2.2, 0.35, 63, 0.4, 1.1, 2.0, k);
+            el.StateAt(0, k, out Vec3d r, out Vec3d v);
+            const double h = 0.002;
+            double t = 0, end = 2 * el.Period;
+            while (t < end - 1e-12)
+            {
+                double s = Math.Min(h, end - t);
+                Vec3d A(Vec3d p) => p * (-k.mu / (p.Length * p.Length * p.Length));
+                Vec3d a1 = A(r), v1 = v;
+                Vec3d v2 = v + a1 * (s / 2), a2 = A(r + v1 * (s / 2));
+                Vec3d v3 = v + a2 * (s / 2), a3 = A(r + v2 * (s / 2));
+                Vec3d v4 = v + a3 * s, a4 = A(r + v3 * s);
+                r = r + (v1 + v2 * 2 + v3 * 2 + v4) * (s / 6);
+                v = v + (a1 + a2 * 2 + a3 * 2 + a4) * (s / 6);
+                t += s;
+            }
+            Assert.Less((el.PositionAt(t, k) - r).Length, 1e-6, "two orbits later the integrator and Kepler agree");
+        }
+
+        [Test]
+        public void DebugNumberFormatting()
+        {
+            var b = new Orbital.Core.CharBuffer();
+            b.AppendFixed2(1.906).Append(' ').AppendFixed3(-0.0021).Append(' ').AppendSci(-0.39473).Append(' ')
+             .AppendSci(3.2e-15).Append(' ').AppendSci(0).Append(' ').AppendSci(9.999);
+            Assert.AreEqual("1.91 -0.002 -3.95e-01 3.20e-15 0 1.00e+01", b.ToString());
+        }
+
+        [Test]
         public void Orbit_ConservesEnergy_AndClosesAfterOnePeriod()
         {
             var k = K();

@@ -58,6 +58,40 @@ namespace Orbital.Core
             return this;
         }
 
+        public CharBuffer AppendFixed2(double value) => AppendFixed(value, 2);
+        public CharBuffer AppendFixed3(double value) => AppendFixed(value, 3);
+
+        /// <summary>Fixed-point with the given number of decimals (rounded), no allocations.</summary>
+        public CharBuffer AppendFixed(double value, int decimals)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value)) return Append(double.IsNaN(value) ? "NaN" : "inf");
+            if (value < 0) { Append('-'); value = -value; }
+            long scale = 1;
+            for (int i = 0; i < decimals; i++) scale *= 10;
+            long n = (long)System.Math.Round(value * scale);
+            AppendInt(n / scale);
+            if (decimals == 0) return this;
+            Append('.');
+            long frac = n % scale;
+            for (long d = scale / 10; d > 0; d /= 10) Append((char)('0' + (frac / d) % 10));
+            return this;
+        }
+
+        /// <summary>Scientific notation with two decimals ("-3.95e-01"), "0" for zero.</summary>
+        public CharBuffer AppendSci(double value)
+        {
+            if (value == 0) return Append('0');
+            if (double.IsNaN(value) || double.IsInfinity(value)) return Append(double.IsNaN(value) ? "NaN" : "inf");
+            if (value < 0) { Append('-'); value = -value; }
+            int exp = (int)System.Math.Floor(System.Math.Log10(value));
+            double mant = value / System.Math.Pow(10, exp);
+            if (mant >= 9.995) { mant /= 10; exp++; }
+            AppendFixed(mant, 2).Append('e').Append(exp < 0 ? '-' : '+');
+            int e = System.Math.Abs(exp);
+            if (e < 10) Append('0');
+            return AppendInt(e);
+        }
+
         public override string ToString() => new string(Chars, 0, Length);
     }
 }

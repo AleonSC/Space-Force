@@ -37,6 +37,7 @@ namespace Orbital.UI
         private Image[] _modBgs, _familyBgs;
         private BufferedText[] _familyLabels;
         private PauseMenu _menu;
+        private FollowDebugPanel _followDebug;
         private Image _camBg, _autoBg;
         private Button _autoButton;
         private BufferedText _autoToggleLabel;
@@ -68,6 +69,7 @@ namespace Orbital.UI
             BuildEventLog(root);
             BuildUpgradePanel(root);
             BuildCameraButton(root);
+            _followDebug = new FollowDebugPanel(root, (LeftWidth - RightWidth) * 0.5f);
             _menu = new PauseMenu(root, controller); // last: drawn above everything
             RefreshTexts();
         }
@@ -478,6 +480,7 @@ namespace Orbital.UI
             }
 
             for (int i = 0; i < _upgradeRows.Length; i++) _upgradeRows[i].Refresh(sim);
+            _followDebug.Refresh(_controller);
         }
     }
 }
