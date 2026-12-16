@@ -20,6 +20,8 @@ namespace Orbital.Core
         public double offlineCapSeconds = 3600;
         public float autosaveIntervalSeconds = 30f;
         public double startingMoney = 25;
+        [Tooltip("In-game calendar pace: calendar days per game second. The date starts at Sputnik 1 (4 Oct 1957) and stops when a band goes into Kessler runaway.")]
+        public double calendarDaysPerSecond = 20;
 
         [Header("Shells (index 0 = LEO, 1 = MEO, 2 = GEO)")]
         public ShellConfig[] shells = CreateDefaultShells();

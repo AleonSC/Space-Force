@@ -15,6 +15,7 @@ Controls:
 - **T** (or the speed button): game speed x1, x2, x4, x8.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
+- **Date** (top centre): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
 - **Drag**: tilt and rotate the camera. **Scroll**: zoom. **R**: reset the view.
 
 ### Manual editor steps
