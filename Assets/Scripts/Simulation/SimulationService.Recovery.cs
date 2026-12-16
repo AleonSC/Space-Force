@@ -259,6 +259,7 @@ namespace Orbital.Simulation
                         double payout = GetRecoveryPayout(a);
                         State.money += payout;
                         State.totalEarned += payout;
+                        State.asteroidsRecovered++;
                         // The ship and its catch sweep the asteroid's band clean on the way home.
                         int band = BandOf(a.orbit.a);
                         double swept = RemoveUntracked(band, GetRecoverySweep(a));

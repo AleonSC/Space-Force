@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Orbital.Core;
 using Orbital.Simulation;
+using Orbital.View;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -79,6 +80,17 @@ namespace Orbital.UI
 #endif
         private float _textTimer;
 
+        // Feedback: popups, banners, goals, danger cues and the money counter's motion.
+        private FloatingText _popups;
+        private Banner _banner;
+        private MilestoneTracker _milestones;
+        private DangerOverlay _danger;
+        private RectTransform _moneyRt, _launchRt;
+        private Vector2 _launchOffsetMin, _launchOffsetMax;
+        private double _moneyShown;
+        private float _moneyPunch, _moneyGain, _moneyFlash, _launchShake;
+        private long _moneyCursor;
+
         public static UIController Create(Transform parent, GameController controller)
         {
             UIFactory.EnsureEventSystem();
@@ -93,6 +105,8 @@ namespace Orbital.UI
         private void Build(GameController controller, RectTransform root)
         {
             _controller = controller;
+            // Danger vignette first: it frames the orbit view, under every panel.
+            _danger = new DangerOverlay(root, controller, LeftWidth, TopBarHeight, RightWidth, 0);
             BuildTopBar(root);
             BuildShellPanel(root);
             BuildUpgradePanel(root);
@@ -103,6 +117,7 @@ namespace Orbital.UI
             // Recovery planner: bottom-right of the orbit view, beside the event feed, above the dock.
             _recovery = new RecoveryPanel(root, controller, RightWidth + CenterPad, DockBottom + DockHeight + 12);
             HoverInfo.Create(root, controller, () => _menu != null && _menu.IsOpen);
+            BuildFeedback(root);
             _menu = new PauseMenu(root, controller); // last: drawn above everything
             SelectTab(0);
             LayoutTabs();
@@ -138,7 +153,11 @@ namespace Orbital.UI
             UIFactory.Place(brand.rectTransform, 24, 0, 120, TopBarHeight);
 
             _money = new BufferedText(UIFactory.Text("Money", bar, 34, UIFactory.Gold, TextAlignmentOptions.MidlineLeft));
-            UIFactory.Place(_money.Target.rectTransform, 150, 0, 320, TopBarHeight);
+            _moneyRt = UIFactory.Place(_money.Target.rectTransform, 150, 0, 320, TopBarHeight);
+            _moneyRt.pivot = new Vector2(0, 0.5f); // punch scales from the left edge, centred vertically
+            _moneyRt.anchoredPosition = new Vector2(150, -TopBarHeight * 0.5f);
+            _moneyShown = _controller.State.money;
+            _moneyCursor = _controller.Sim.Events.Head;
 
             var healthLabel = UIFactory.Text("HealthLabel", bar, 13, UIFactory.DimTextColor, TextAlignmentOptions.TopLeft, "Orbital health");
             UIFactory.Place(healthLabel.rectTransform, 490, 18, 120, 18);
@@ -414,7 +433,7 @@ namespace Orbital.UI
             for (int i = 0; i < families; i++)
             {
                 int family = i;
-                UIFactory.Button("Plane " + i, dock, UIFactory.SegmentColor, () => _controller.SelectFamily(family), out var bg);
+                UIFactory.Button("Plane " + i, dock, UIFactory.SegmentColor, () => { _controller.SelectFamily(family); GameAudio.Play(Sfx.Click, 0.5f); }, out var bg);
                 UIFactory.Place(bg.rectTransform, pad, top + i * (famH + 4), planeW, famH);
                 _familyBorders[i] = UIFactory.Border(bg, Transparent);
                 var name = UIFactory.Text("Name", bg.transform, 13, UIFactory.TextColor, TextAlignmentOptions.MidlineLeft,
@@ -436,8 +455,10 @@ namespace Orbital.UI
             BuildAuto(dock, right, autoW);
             right += autoW + gap;
 
-            _launchButton = UIFactory.Button("Launch", dock, UIFactory.Amber, () => _controller.Launch(), out var launchBg);
-            PlaceDockRight(launchBg.rectTransform, right, launchW, pad);
+            _launchButton = UIFactory.Button("Launch", dock, UIFactory.Amber, () => TryLaunch(), out var launchBg);
+            _launchRt = PlaceDockRight(launchBg.rectTransform, right, launchW, pad);
+            _launchOffsetMin = _launchRt.offsetMin;
+            _launchOffsetMax = _launchRt.offsetMax;
             _launchHold = launchBg.gameObject.AddComponent<HoldButton>();
             _launchCooldown = UIFactory.CooldownOverlay(launchBg.transform);
             var lt = UIFactory.Text("Label", launchBg.transform, 22, UIFactory.Hex(0x1A0E02), TextAlignmentOptions.Center);
@@ -468,7 +489,7 @@ namespace Orbital.UI
             for (int i = 0; i < LaunchMods.Count; i++)
             {
                 var mod = LaunchMods.At(i);
-                UIFactory.Button("Mod " + mod, grid, ModOffColor, () => _controller.Sim.ToggleLaunchMod(mod), out var bg);
+                UIFactory.Button("Mod " + mod, grid, ModOffColor, () => { _controller.Sim.ToggleLaunchMod(mod); GameAudio.Play(Sfx.Click, 0.5f); }, out var bg);
                 var rt = bg.rectTransform;
                 const int Cols = 3;
                 int col = i % Cols, row = i / Cols;
@@ -588,8 +609,103 @@ namespace Orbital.UI
                 RefreshTexts();
             }
             _log.Update(dt);
+            UpdateFeedback(dt);
             if (!_menu.IsOpen) _recovery.Update(dt);
             RefreshButtons();
+        }
+
+        // ------------------------------------------------------------------ feedback
+
+        private void BuildFeedback(RectTransform root)
+        {
+            float centerX = (LeftWidth - RightWidth) * 0.5f; // the date strip's centre line
+            _popups = new FloatingText(root, _controller);
+            _popups.MoneyAnchor = () => (Vector2)_moneyRt.position + new Vector2(90f, -40f) * root.lossyScale.x; // canvas units -> pixels
+            var clean = (RectTransform)_cleanButton.transform;
+            _popups.SweepAnchor = () => (Vector2)clean.TransformPoint(new Vector3(clean.rect.center.x, clean.rect.yMax + 12f, 0f));
+            _banner = new Banner(root, centerX, TopBarHeight + 110);
+            _milestones = new MilestoneTracker(root, _controller, _banner, centerX, TopBarHeight + 66);
+            _danger.Banner = _banner;
+        }
+
+        /// <summary>Launch, or say clearly why not: a buzz, a shaking button and a red money flash when broke.</summary>
+        private void TryLaunch()
+        {
+            if (_controller.Launch()) return;
+            var sim = Sim;
+            if (sim.State.launchCooldown > 0) return; // just not ready yet: the cooldown fill already says so
+            if (sim.State.money < sim.GetLaunchCost(sim.State.selectedShell))
+            {
+                GameAudio.Play(Sfx.Denied, 0.7f);
+                _launchShake = 1f;
+                _moneyFlash = 1f;
+            }
+        }
+
+        /// <summary>Per frame: popups, banners, goals, danger, and the money counter.</summary>
+        private void UpdateFeedback(float dt)
+        {
+            _popups.Update(dt);
+            _banner.Update(dt);
+            _milestones.Update(dt);
+            _danger.Update(dt);
+            UpdateMoney(dt);
+
+            _launchShake = Mathf.Max(0f, _launchShake - dt * 3f);
+            var shake = new Vector2(Mathf.Sin(Time.unscaledTime * 55f) * 9f * _launchShake * _launchShake, 0f);
+            _launchRt.offsetMin = _launchOffsetMin + shake;
+            _launchRt.offsetMax = _launchOffsetMax + shake;
+        }
+
+        /// <summary>
+        /// The money counter rolls towards the real figure instead of jumping, punches up when a satellite starts
+        /// earning or an asteroid pays out, and flashes red on a spend (bright red when a launch is refused).
+        /// </summary>
+        private void UpdateMoney(float dt)
+        {
+            var sim = Sim;
+            var events = sim.Events;
+            _moneyCursor = events.ClampCursor(_moneyCursor);
+            for (; _moneyCursor < events.Head; _moneyCursor++)
+            {
+                ref readonly var e = ref events.Get(_moneyCursor);
+                switch (e.type)
+                {
+                    case SimEventType.OrbitInsertion:
+                        _moneyPunch = Mathf.Max(_moneyPunch, 0.7f);
+                        _moneyGain = 1f;
+                        break;
+                    case SimEventType.AsteroidRecovered:
+                    case SimEventType.OfflineProgress:
+                        _moneyPunch = 1f;
+                        _moneyGain = 1f;
+                        break;
+                    case SimEventType.Launch:
+                    case SimEventType.RecoveryLaunch:
+                    case SimEventType.UpgradeBought:
+                        _moneyFlash = Mathf.Max(_moneyFlash, 0.45f);
+                        break;
+                }
+            }
+
+            double money = sim.State.money;
+            double diff = money - _moneyShown;
+            // Roll quickly; snap when the gap is below what the display can show.
+            if (System.Math.Abs(diff) <= System.Math.Max(0.05, System.Math.Abs(money) * 1e-4)) _moneyShown = money;
+            else _moneyShown += diff * (1f - Mathf.Exp(-dt * 9f));
+
+            _money.Begin().Append("<b>$").AppendNumber(_moneyShown).Append("</b>  <size=17><color=#5BE0A0>+$")
+                .AppendNumber(sim.IncomePerSecond).Append("/s</color></size>");
+            _money.Commit();
+
+            _moneyPunch = Mathf.Max(0f, _moneyPunch - dt * 3f);
+            _moneyGain = Mathf.Max(0f, _moneyGain - dt * 2.5f);
+            _moneyFlash = Mathf.Max(0f, _moneyFlash - dt * 2.5f);
+            float punch = _moneyPunch * _moneyPunch;
+            _moneyRt.localScale = Vector3.one * (1f + 0.16f * punch);
+            Color c = Color.Lerp(UIFactory.Gold, Color.white, 0.6f * _moneyGain);
+            c = Color.Lerp(c, UIFactory.Red, _moneyFlash);
+            SetColor(_money.Target, c);
         }
 
         /// <summary>Clean is held (button or C key) to sweep the selected band.</summary>
@@ -626,9 +742,9 @@ namespace Orbital.UI
             if (_spaceHeld && Input.GetKeyUp(KeyCode.Space))
             {
                 _spaceHeld = false;
-                if (!_spaceCancelled) _controller.Launch();
+                if (!_spaceCancelled) TryLaunch();
             }
-            if (Input.GetKeyDown(KeyCode.P)) _controller.CycleFamily();
+            if (Input.GetKeyDown(KeyCode.P)) { _controller.CycleFamily(); GameAudio.Play(Sfx.Click, 0.5f); }
             if (Input.GetKeyDown(KeyCode.A)) _controller.ToggleAutoLaunch();
             if (Input.GetKeyDown(KeyCode.T)) _controller.CycleTimeScale();
             if (Input.GetKeyDown(KeyCode.O)) _controller.ShowOrbits = !_controller.ShowOrbits;
@@ -723,9 +839,6 @@ namespace Orbital.UI
             _dateBg.color = controlLost ? Color.Lerp(dateBg, new Color(0.45f, 0.08f, 0.08f, 0.95f), 0.5f + 0.5f * Mathf.Sin(time * 3f)) : dateBg;
 
             // --- top bar
-            _money.Begin().Append("<b>$").AppendNumber(state.money).Append("</b>  <size=17><color=#5BE0A0>+$")
-                .AppendNumber(sim.IncomePerSecond).Append("/s</color></size>");
-            _money.Commit();
 
             double mult = sim.SustainabilityMultiplier;
             string healthHex = mult >= 0.9 ? "#5BE0A0" : mult >= 0.6 ? "#FFD27A" : "#FF6B6B";

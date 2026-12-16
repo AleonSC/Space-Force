@@ -49,6 +49,18 @@ namespace Orbital.View
         private readonly Stack<LineRenderer> _linePool = new Stack<LineRenderer>();
         private readonly List<OrbitalElements> _targets = new List<OrbitalElements>();
 
+        // Shockwaves: camera-facing rings that grow to a fixed screen size, so big events read at every zoom.
+        private const int RingSegments = 40, MaxRings = 24;
+        private struct Wave
+        {
+            public Vector3 center;
+            public Color color;
+            public float start, life, pixels;
+            public LineRenderer line;
+        }
+        private readonly List<Wave> _rings = new List<Wave>();
+        private readonly Stack<LineRenderer> _ringPool = new Stack<LineRenderer>();
+
         // Auto-cleanup lasers: one shot per piece the cleanup tech removes, capped so fast-forward stays readable.
         private const float MaxAutoShotsPerSecond = 6f;
         private double[] _autoPending = System.Array.Empty<double>();
@@ -134,6 +146,55 @@ namespace Orbital.View
             Emit(pos, dir * 0.12f + jitter, objectSize * 2.2f, 0.9f, Smoke);
         }
 
+        /// <summary>An expanding ring at <paramref name="pos"/> that grows to <paramref name="pixels"/> across and fades.</summary>
+        public void Shockwave(Vector3 pos, Color color, float pixels, float life = 0.7f, float delay = 0f)
+        {
+            if (_rings.Count >= MaxRings) return;
+            var lr = _ringPool.Count > 0 ? _ringPool.Pop() : WorldSpace.Line("Shockwave", transform, color, 1f, true);
+            lr.positionCount = RingSegments;
+            lr.enabled = false;
+            _rings.Add(new Wave { center = pos, color = color, start = Time.unscaledTime + delay, life = life, pixels = pixels, line = lr });
+        }
+
+        private void UpdateShockwaves()
+        {
+            float now = Time.unscaledTime;
+            var camT = _camera.transform;
+            Vector3 right = camT.right, up = camT.up;
+            for (int i = _rings.Count - 1; i >= 0; i--)
+            {
+                var w = _rings[i];
+                float t = (now - w.start) / w.life;
+                if (t < 0f) continue;
+                if (t >= 1f)
+                {
+                    w.line.enabled = false;
+                    _ringPool.Push(w.line);
+                    _rings.RemoveAt(i);
+                    continue;
+                }
+                float ease = 1f - (1f - t) * (1f - t) * (1f - t); // fast out, slow settle
+                float radius = _camera.PixelsAt(w.center, w.pixels * 0.5f * ease);
+                var lr = w.line;
+                lr.enabled = true;
+                for (int k = 0; k < RingSegments; k++)
+                {
+                    float a = k * Mathf.PI * 2f / RingSegments;
+                    lr.SetPosition(k, w.center + (right * Mathf.Cos(a) + up * Mathf.Sin(a)) * radius);
+                }
+                float fade = 1f - t;
+                lr.widthMultiplier = _camera.PixelsAt(w.center, Mathf.Lerp(5f, 1.5f, t));
+                lr.startColor = lr.endColor = new Color(w.color.r, w.color.g, w.color.b, w.color.a * fade * fade);
+            }
+        }
+
+        /// <summary>Screen shake, softer for events outside the band being played.</summary>
+        private void Shake(int shell, float trauma)
+        {
+            if (shell >= 0 && shell != _controller.Sim.State.selectedShell) trauma *= 0.35f;
+            _camera.Shake(trauma);
+        }
+
         private Vector3 RandomDir()
         {
             double u = _rng.NextDouble() * 2 - 1, phi = _rng.NextDouble() * Mathf.PI * 2, s = System.Math.Sqrt(1 - u * u);
@@ -158,6 +219,8 @@ namespace Orbital.View
                     case SimEventType.AutoLaunch:
                         Burst(p * 1.01f, outward * 0.05f, 18, 0.08f, Smoke, 0.5f, 1.6f);
                         Flash(p * 1.01f, Hot, 1.2f, 0.4f);
+                        Shockwave(p * 1.01f, new Color(Hot.r, Hot.g, Hot.b, 0.6f), 70f, 0.6f);
+                        if (e.type == SimEventType.Launch) Shake(-1, 0.25f);
                         break;
                     case SimEventType.StageSeparation:
                         Flash(p, Hot, 0.8f);
@@ -169,6 +232,8 @@ namespace Orbital.View
                     case SimEventType.OrbitInsertion:
                         Flash(p, Cyan, 1.4f, 0.6f);
                         Burst(p, Vector3.zero, 8, 0.05f, Cyan, 0.2f, 0.7f);
+                        Shockwave(p, Cyan, 60f, 0.6f);
+                        Shockwave(p, Green, 34f, 0.5f, 0.12f);
                         break;
                     case SimEventType.SatelliteDestroyed:
                     case SimEventType.LaunchLost:
@@ -176,6 +241,10 @@ namespace Orbital.View
                         Flash(p, Hot, 3f, 0.5f);
                         Flash(p, Fire, 2f, 0.9f);
                         Burst(p, Vector3.zero, 14 + Mathf.Min(40, (int)e.value), 0.22f, Fire, 0.3f, 1.5f);
+                        bool lost = e.type != SimEventType.Breakup;
+                        Shockwave(p, Hot, lost ? 150f : 90f, lost ? 0.9f : 0.7f);
+                        if (lost) Shockwave(p, Fire, 90f, 0.8f, 0.1f);
+                        Shake(e.shell, lost ? 0.45f : Mathf.Min(0.35f, 0.12f + 0.01f * (float)e.value));
                         break;
                     case SimEventType.DebrisCollision:
                         Flash(p, Fire, 1f, 0.4f);
@@ -194,6 +263,7 @@ namespace Orbital.View
                     case SimEventType.ShieldHit:
                         Flash(p, Cyan, 1.8f, 0.4f);
                         Burst(p, Vector3.zero, 8, 0.1f, Cyan, 0.18f, 0.6f);
+                        Shockwave(p, Cyan, 50f, 0.4f);
                         break;
                     case SimEventType.SatelliteExpired:
                         Burst(p, Vector3.zero, 4, 0.02f, Smoke, 0.25f, 1f);
@@ -221,6 +291,12 @@ namespace Orbital.View
                         Flash(p, Green, 3f, 0.7f);
                         Flash(p, Gold, 2f, 1f);
                         Burst(p, Vector3.zero, 24, 0.08f, Gold, 0.3f, 1.4f);
+                        Shockwave(p, Gold, 200f, 1.1f);
+                        Shockwave(p, Green, 120f, 0.9f, 0.15f);
+                        Shake(-1, 0.3f);
+                        break;
+                    case SimEventType.RunawayStarted:
+                        Shake(-1, 0.9f);
                         break;
                     case SimEventType.ManualClean:
                         CleanSweep(e.shell, e.value);
@@ -229,6 +305,7 @@ namespace Orbital.View
             }
             AutoCleanupLasers();
             UpdateLasers();
+            UpdateShockwaves();
         }
 
         /// <summary>

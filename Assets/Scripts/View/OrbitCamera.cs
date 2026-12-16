@@ -48,6 +48,11 @@ namespace Orbital.View
         private float _followYaw, _followPitch, _followDistance = FollowDistance, _followTargetDistance = FollowDistance;
         private Vector3 _switchOffset; // decays to zero after a Retarget
 
+        // Screen shake: "trauma" (0..1) added by big events, decays over time; the shake is trauma squared, so
+        // small bumps stay subtle and big ones kick. Applied as a small rotation, so it reads the same at any zoom.
+        private const float MaxShakeDegrees = 1.6f, TraumaDecay = 1.4f;
+        private float _trauma;
+
         public Camera Camera => _camera;
         public bool IsFollowing => _following;
 
@@ -135,6 +140,9 @@ namespace Orbital.View
             _target = target;
         }
 
+        /// <summary>Adds screen shake (0..1; 0.1 = a nudge, 0.5 = a hit, 1 = a catastrophe).</summary>
+        public void Shake(float trauma) => _trauma = Mathf.Clamp01(_trauma + trauma);
+
         public void StopFollow()
         {
             if (!_following) return;
@@ -154,6 +162,7 @@ namespace Orbital.View
             _followDistance = Mathf.Lerp(_followDistance, _followTargetDistance, k);
             _switchOffset *= Mathf.Exp(-dt * 3f);
             _blend = Mathf.MoveTowards(_blend, _following ? 1f : 0f, dt / TransitionTime);
+            _trauma = Mathf.Max(0f, _trauma - dt * TraumaDecay);
             Apply(false);
         }
 
@@ -224,6 +233,14 @@ namespace Orbital.View
             Vector3 up = Vector3.Slerp(overRot * Vector3.up, followRot * Vector3.up, b);
             Vector3 look = pivot - pos;
             if (look.sqrMagnitude > 1e-10f) transform.rotation = Quaternion.LookRotation(look, up);
+            if (_trauma > 0f)
+            {
+                float shake = _trauma * _trauma * MaxShakeDegrees, t = Time.unscaledTime * 22f;
+                transform.rotation *= Quaternion.Euler(
+                    shake * (Mathf.PerlinNoise(t, 0.1f) * 2f - 1f),
+                    shake * (Mathf.PerlinNoise(0.3f, t) * 2f - 1f),
+                    shake * 0.6f * (Mathf.PerlinNoise(t, 5.7f) * 2f - 1f));
+            }
 
             if (snap || !Mathf.Approximately(_camera.aspect, _lastAspect))
             {

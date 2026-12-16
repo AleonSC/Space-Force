@@ -2,7 +2,7 @@ namespace Orbital.Core
 {
     public enum SimEventType
     {
-        /// <summary>Lift-off. id = launch id, flags = mods, value = family.</summary>
+        /// <summary>Lift-off. id = launch id, flags = mods, value = family, value2 = cost paid.</summary>
         Launch,
         AutoLaunch,
         /// <summary>Main-engine cut-off: the first stage separates (id = launch, id2 = booster object or 0 if it flies home).</summary>

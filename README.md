@@ -22,7 +22,16 @@ Controls:
   - **N** (FIND WINDOW): sets the launch time to the best one in the next Earth turn, for your other settings.
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
 - **Date** (top centre): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
+- **V**: mute or unmute sound (remembered).
 - **Drag**: orbit the camera freely around the planet (any direction, over the poles). **Scroll**: zoom. **R**: reset the view.
+
+### Feedback
+- **Sound**: every sound is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
+- **Popups**: `+$x/s` where a satellite starts earning, `-$x/s` where one is lost, `+$x` for an asteroid, `-N debris` while sweeping, and `-$cost` under the money counter for each spend.
+- **Money counter**: rolls towards the real figure, punches on income, flashes red on spends. A launch you can't afford shakes the button.
+- **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, asteroid catches and runaway.
+- **Danger**: as a band nears runaway, its ring throbs, a red vignette pulses around the view and a heartbeat speeds up. Banners warn when a band becomes crowded and again when it nears a cascade.
+- **Milestones**: a "next goal" strip under the date (satellite counts, new bands, money earned, asteroids, clean busy bands). Reaching one plays a fanfare banner. They are cosmetic, with no rewards, so balance is unchanged.
 
 ### Manual editor steps
 - If you made `Assets/Resources/GameConfig.asset` with an earlier version, delete or recreate it (**Tools > Orbital > Create GameConfig Asset**). An old asset keeps the old compressed distances and gravity, which overrides the real-scale defaults.
@@ -36,12 +45,13 @@ Assets/Scripts/
                BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
   Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, GameState, ShellState,
                SimEvent(Buffer), UpgradeDefinition, SaveSystem, GameController, Bootstrap, ...
-  Simulation/  SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Recovery: asteroids,
+  Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Recovery: asteroids,
                recovery planning, miss prediction, capture), Modifiers,
                BalanceSimulator, BalanceTargets
-  View/        OrbitCamera, LaunchCam, EarthView (+ EarthSurface, Noise3D, SphereMesh), OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX),
+  View/        OrbitCamera, LaunchCam, EarthView (+ EarthSurface, Noise3D, SphereMesh), OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
                LaunchPreview, RecoveryPreview, AsteroidView, Trajectory, WorldSpace, ViewColors
-  UI/          UIFactory, UIController, RecoveryPanel, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton
+  UI/          UIFactory, UIController, RecoveryPanel, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
+               FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (vignette + warnings)
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter
   Tests/       PhysicsTests, SimulationTests, SaveSystemTests (EditMode)
 ```
