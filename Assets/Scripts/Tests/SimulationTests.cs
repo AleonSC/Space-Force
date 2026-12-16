@@ -214,6 +214,34 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void NothingEverFliesInsideTheEarth()
+        {
+            // A busy game (launches to every band and plane, drag, breakups), sampled between ticks like the
+            // renderer does: no tracked object may ever be inside the reentry radius, let alone the planet.
+            var sim = NewSim(TestConfigs.Default());
+            var k = sim.Physics;
+            double lowest = double.MaxValue, lowestSat = double.MaxValue;
+            for (int tick = 0; tick < 1500; tick++)
+            {
+                if (tick % 15 == 0)
+                {
+                    sim.SelectFamily(tick / 15 % 3);
+                    sim.Launch(tick % 45 == 0 ? 1 : tick % 150 == 0 ? 2 : 0);
+                }
+                sim.Tick();
+                for (int sub = 0; sub < 4; sub++)
+                    foreach (var o in sim.State.objects)
+                    {
+                        double r = o.orbit.PositionAt(sim.State.simTime + sub * 0.025, k).Length;
+                        lowest = Math.Min(lowest, r);
+                        if (o.kind == ObjectKind.Satellite) lowestSat = Math.Min(lowestSat, r);
+                    }
+            }
+            Assert.GreaterOrEqual(lowest, _config.reentryRadius - 1e-3, "objects burn up at the reentry radius, never below");
+            Assert.Greater(lowestSat, _config.shells[0].innerRadius, "satellites stay in their band");
+        }
+
+        [Test]
         public void Version2Save_MovesOrbitsToRealScale()
         {
             var sim = NewSim(TestConfigs.Default(), s =>

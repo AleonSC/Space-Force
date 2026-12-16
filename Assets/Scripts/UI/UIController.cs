@@ -37,7 +37,7 @@ namespace Orbital.UI
         private Image[] _modBgs, _familyBgs;
         private BufferedText[] _familyLabels;
         private PauseMenu _menu;
-        private Image _speedBg;
+        private Image _speedBg, _orbitsBg;
         private BufferedText _speedLabel;
         private FollowDebugPanel _followDebug;
         private Image _camBg, _autoBg;
@@ -215,6 +215,15 @@ namespace Orbital.UI
             UIFactory.Stretch(stx.rectTransform, 4, 2, 4, 2);
             _speedLabel = new BufferedText(stx);
 
+            UIFactory.Button("Orbits", root, UIFactory.RowColor, () => _controller.ShowOrbits = !_controller.ShowOrbits, out _orbitsBg);
+            var ort = _orbitsBg.rectTransform;
+            ort.anchorMin = ort.anchorMax = new Vector2(0.5f, 1);
+            ort.pivot = new Vector2(0, 1);
+            ort.anchoredPosition = new Vector2((LeftWidth - RightWidth) * 0.5f + 306, -Margin);
+            ort.sizeDelta = new Vector2(140, 44);
+            var otx = UIFactory.Text("Label", ort, 18, UIFactory.TextColor, TextAlignmentOptions.Center, "<b>ORBITS</b> <size=14>[O]</size>");
+            UIFactory.Stretch(otx.rectTransform, 4, 2, 4, 2);
+
             UIFactory.Button("Menu", root, UIFactory.RowColor, () => _menu.Open(), out var menuBg);
             var mrt = menuBg.rectTransform;
             mrt.anchorMin = mrt.anchorMax = new Vector2(0.5f, 1);
@@ -348,6 +357,7 @@ namespace Orbital.UI
             if (Input.GetKeyDown(KeyCode.P)) _controller.CycleFamily();
             if (Input.GetKeyDown(KeyCode.A)) _controller.ToggleAutoLaunch();
             if (Input.GetKeyDown(KeyCode.T)) _controller.CycleTimeScale();
+            if (Input.GetKeyDown(KeyCode.O)) _controller.ShowOrbits = !_controller.ShowOrbits;
             if (Input.GetKeyDown(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
             for (int i = 0; i < _controller.Config.shells.Length && i < 9; i++)
                 if (Input.GetKeyDown(KeyCode.Alpha1 + i)) _controller.SelectShell(i);
@@ -382,6 +392,9 @@ namespace Orbital.UI
 
             Color speedTarget = _controller.TimeScale > 1 ? new Color(0.62f, 0.45f, 0.12f, 1f) : UIFactory.RowColor;
             if (_speedBg.color != speedTarget) _speedBg.color = speedTarget;
+
+            Color orbitsTarget = _controller.ShowOrbits ? new Color(0.2f, 0.42f, 0.7f, 1f) : UIFactory.RowColor;
+            if (_orbitsBg.color != orbitsTarget) _orbitsBg.color = orbitsTarget;
 
             Color camTarget = _controller.LaunchCamOn ? new Color(0.2f, 0.42f, 0.7f, 1f) : UIFactory.RowColor;
             if (_camBg.color != camTarget) _camBg.color = camTarget;

@@ -43,6 +43,9 @@ namespace Orbital.Core
             TimeScale = TimeScales[(i + 1) % TimeScales.Length];
         }
 
+        /// <summary>UI intent: draw the orbit path of every satellite in the selected band.</summary>
+        public bool ShowOrbits { get; set; }
+
         /// <summary>Pause menu open: no ticks, no autosave.</summary>
         public bool Paused { get; set; }
 
