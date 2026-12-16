@@ -156,7 +156,11 @@ namespace Orbital.Simulation
 
         public bool CanLaunch(int shell) => State.launchCooldown <= 0 && State.money >= GetLaunchCost(shell);
 
-        public bool CanClean(int shell) => State.cleanCooldown <= 0 && GetDebris(shell) >= 1;
+        public bool CanClean(int shell) =>
+            ValidShell(shell) && State.cleanCooldown <= 0 && GetDebris(shell) >= 1 && State.money >= GetCleanCost(shell);
+
+        /// <summary>Money spent per manual Clean of <paramref name="shell"/>.</summary>
+        public double GetCleanCost(int shell) => Config.shells[shell].cleanCost;
 
         public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier;
 
@@ -184,12 +188,13 @@ namespace Orbital.Simulation
         }
 
         /// <summary>
-        /// Manual clean: sweeps a burst of small debris from a shell and pushes one tracked debris object into a
+        /// Manual clean: costs <see cref="GetCleanCost"/>, sweeps a burst of small debris from a shell and pushes one tracked debris object into a
         /// decaying orbit, then goes on cooldown.
         /// </summary>
         public bool Clean(int shell)
         {
             if (!ValidShell(shell) || !CanClean(shell)) return false;
+            State.money -= GetCleanCost(shell);
             double removed = RemoveUntracked(shell, GetManualCleanAmount());
             if (DeorbitTrackedDebris(shell)) removed += 1;
             State.cleanCooldown = Config.manualCleanCooldown;

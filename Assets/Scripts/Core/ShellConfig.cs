@@ -17,6 +17,8 @@ namespace Orbital.Core
         /// <summary>Launch cost multiplier per satellite in (or on the way to) the shell ("slot pricing").</summary>
         public double launchCostGrowth = 1.05;
         public double incomePerSatellite = 1;
+        /// <summary>Money spent per manual Clean of this shell (cleanup missions are not free).</summary>
+        public double cleanCost = 15;
         /// <summary>Base satellite lifespan in seconds.</summary>
         public double satelliteLifespan = 180;
 
