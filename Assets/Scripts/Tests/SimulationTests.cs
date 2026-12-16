@@ -177,6 +177,26 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void LifespanUpgrades_RaiseRisk_ButNotTheIncomePenalty()
+        {
+            var cfg = TestConfigs.Default();
+            var sim = NewSim(cfg, s => { s.shells[0].untracked[0] = 300; s.shells[0].untracked[2] = 300; });
+            sim.Tick();
+            double risk = sim.GetRisk(0), health = sim.GetHealth(0), mult = sim.SustainabilityMultiplier;
+            Assert.Less(mult, 1, "debris costs income");
+
+            int buses = cfg.FindUpgradeIndex("sat_lifespan"), arrays = cfg.FindUpgradeIndex("solar_arrays");
+            sim.State.upgrades[buses].level = cfg.upgrades[buses].maxLevel;
+            sim.State.upgrades[arrays].level = cfg.upgrades[arrays].maxLevel;
+            sim.Mods.Recompute(cfg, sim.State);
+
+            Assert.Greater(sim.GetRisk(0), risk, "a longer life means more exposure before end of life");
+            Assert.AreEqual(health, sim.GetHealth(0), 1e-12, "health measures the orbit, not the bus lifespan");
+            sim.Tick();
+            Assert.AreEqual(mult, sim.SustainabilityMultiplier, 0.02, "lifespan upgrades do not cut income");
+        }
+
+        [Test]
         public void DeadSatellite_HoldsOrbit_UnlessDeorbitThrusters_AndCleanupCollectsIt()
         {
             var cfg = TestConfigs.Default();

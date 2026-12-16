@@ -73,7 +73,12 @@ namespace Orbital.Simulation
             return 1 - Math.Exp(-GetSatelliteHitRate(shell) * life);
         }
 
-        public double GetHealth(int shell) => 1 - GetRisk(shell);
+        /// <summary>
+        /// Orbital health of a shell for the economy: the chance a satellite survives the shell's base lifespan.
+        /// Unlike <see cref="GetRisk"/> it ignores lifespan upgrades, so a longer-lived bus does not count as a
+        /// dirtier orbit (only the debris, the dodges and the bus cross-section move it).
+        /// </summary>
+        public double GetHealth(int shell) => Math.Exp(-GetSatelliteHitRate(shell) * Config.shells[shell].satelliteLifespan);
 
         /// <summary>Collisions per second between untracked pieces in the shell.</summary>
         public double GetCollisionRate(int shell) => DebrisCollisionRate(shell);
@@ -303,6 +308,8 @@ namespace Orbital.Simulation
 
         private void RefreshDerived()
         {
+            // Plain average over every shell, on purpose: a ruined shell keeps costing income even after the
+            // player moves on to cleaner ones. (Weighting by income share let a dirty strategy abandon LEO for free.)
             double healthSum = 0, income = 0;
             for (int i = 0; i < State.shells.Length; i++)
             {
