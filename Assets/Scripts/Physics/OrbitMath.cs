@@ -12,7 +12,26 @@ namespace Orbital.Physics
 
         public static double Period(double a, in PhysicsConstants k) => 2 * Math.PI * Math.Sqrt(a * a * a / k.mu);
 
-        /// <summary>Relative atmospheric density; zero above 7 scale heights (exosphere: GEO never decays).</summary>
+        /// <summary>Top of the modelled atmosphere (7 scale heights): no drag above it.</summary>
+        public static double AtmosphereTop(in PhysicsConstants k) => k.earthRadius + 7 * k.scaleHeight;
+
+        /// <summary>
+        /// Retrograde burn at the object's current position: afterwards that point is the apoapsis and the
+        /// periapsis is <paramref name="targetPeriapsis"/>. The object does not move, only its velocity changes.
+        /// </summary>
+        public static OrbitalElements RetroBurn(in OrbitalElements el, double t, double targetPeriapsis, in PhysicsConstants k)
+        {
+            el.StateAt(t, k, out Vec3d p, out Vec3d v);
+            double r = p.Length;
+            Vec3d radial = p / r;
+            Vec3d horizontal = (v - radial * Vec3d.Dot(v, radial)).Normalized;
+            if (horizontal.SqrLength < 0.5) horizontal = Vec3d.Cross(el.Normal(t), radial).Normalized;
+            double rp = Math.Min(targetPeriapsis, r * 0.999);
+            double speed = Math.Sqrt(k.mu * 2 * rp / (r * (r + rp)));
+            return OrbitalElements.FromState(p, horizontal * speed, t, k);
+        }
+
+        /// <summary>Relative atmospheric density; zero above 7 scale heights (exosphere: MEO and GEO never decay).</summary>
         public static double Density(double r, in PhysicsConstants k)
         {
             double h = (r - k.earthRadius) / k.scaleHeight;

@@ -19,7 +19,9 @@ namespace Orbital.View
 
         private const float DefaultPitch = 72f, DefaultYaw = -90f;
         private const float MinPitch = 5f, MaxPitch = 89.5f;
-        private const float MinDistance = 2.2f;
+        private const float MinDistance = 1.25f;
+        /// <summary>Extra room around the framed band.</summary>
+        private const float FrameMargin = 1.15f;
         private const float FollowDistance = 0.32f, FollowMin = 0.08f, FollowMax = 2.5f;
         /// <summary>Seconds to fly between overview and close-up.</summary>
         private const float TransitionTime = 1.1f;
@@ -46,11 +48,26 @@ namespace Orbital.View
         /// <summary>Distance from the camera to the Earth's centre (line widths scale with it).</summary>
         public float Distance => _camera != null ? _camera.transform.position.magnitude : _distance;
 
+        /// <summary>World size of one screen pixel at distance 1 (multiply by the distance to an object).</summary>
+        public float PixelAngle => 2f * Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height);
+
+        /// <summary>World size that is <paramref name="pixels"/> pixels tall at point <paramref name="p"/>.</summary>
+        public float PixelsAt(Vector3 p, float pixels) => (transform.position - p).magnitude * PixelAngle * pixels;
+
         /// <summary>
-        /// Zoom-equivalent scale for object and particle sizes: the overview distance normally, and in close-up
-        /// a value that keeps the followed rocket a good size on screen.
+        /// Size of the object the launch cam is chasing: shown as a model a few percent of the view tall, while
+        /// everything else stays at its pixel size (so the real spacing between objects stays visible).
         /// </summary>
-        public float ObjectScale => Mathf.Lerp(_distance, _followDistance * 20f, Smooth(_blend));
+        public float HeroSize => 0.048f * _followDistance * Smooth(_blend);
+
+        /// <summary>Zooms the overview so a sphere of this radius fills the usable area.</summary>
+        public void FrameRadius(float radius)
+        {
+            float usableHalfHeight = Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * (1f - BottomBarFraction);
+            _targetDistance = Mathf.Clamp(radius * FrameMargin / usableHalfHeight, MinDistance, _maxDistance);
+            _defaultDistance = _targetDistance;
+        }
+
 
         public static OrbitCamera Create(GameConfig config)
         {
@@ -71,12 +88,12 @@ namespace Orbital.View
             if (rig == null) rig = cam.gameObject.AddComponent<OrbitCamera>();
             rig._camera = cam;
             float outer = 0;
-            foreach (var s in config.shells) outer = Mathf.Max(outer, (float)s.ringRadius);
-            // Fit the outer ring (plus margin) vertically in the usable area.
+            foreach (var s in config.shells) outer = Mathf.Max(outer, (float)s.outerRadius);
+            // Allow zooming out to well past the outermost band; start framed on LEO (EarthView reframes on band change).
             float usableHalfHeight = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * (1f - BottomBarFraction);
-            rig._defaultDistance = (outer + 0.5f) / usableHalfHeight;
-            rig._maxDistance = rig._defaultDistance * 2.5f;
-            rig._distance = rig._targetDistance = rig._defaultDistance;
+            rig._maxDistance = outer * FrameMargin / usableHalfHeight * 1.6f;
+            rig.FrameRadius((float)config.shells[0].outerRadius);
+            rig._distance = rig._targetDistance;
             rig.Apply(true);
             return rig;
         }

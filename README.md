@@ -17,7 +17,7 @@ Controls:
 - **Drag**: tilt and rotate the camera. **Scroll**: zoom. **R**: reset the view.
 
 ### Manual editor steps
-- If you made `Assets/Resources/GameConfig.asset` with an earlier version, delete it or recreate it (**Tools > Orbital > Create GameConfig Asset**). An old asset overrides the new physics fields with zeros.
+- If you made `Assets/Resources/GameConfig.asset` with an earlier version, delete or recreate it (**Tools > Orbital > Create GameConfig Asset**). An old asset keeps the old compressed distances and gravity, which overrides the real-scale defaults.
 - For player builds only: add **Standard** and **Sprites/Default** to *Project Settings > Graphics > Always Included Shaders*. The views create their materials at runtime; the editor finds the shaders either way.
 - Camera controls use the legacy Input Manager (Unity's default). With the Input System package only, the camera stays at its default view.
 
@@ -39,10 +39,13 @@ Assets/Scripts/
 The simulation is authoritative and deterministic. Views only read `State.objects`, `State.launches` and events, and propagate orbits to a smooth render time. Commands go through `GameController`.
 
 ## Physical model
-Units: Earth radii and game seconds (time is compressed, so orbits take seconds).
+Units: Earth radii and game seconds. Distances are real proportions; time is compressed (LEO orbit ~10 s, GEO = one 138 s Earth day, so GEO really is geostationary).
+- **Bands** (real altitudes): LEO 130–2,200 km, traffic near 760 km; MEO up to 25,000 km, ring at the GPS altitude of 20,200 km; GEO at 35,786 km. The camera frames whichever band is selected.
+- **Scale on screen**: objects are drawn a few pixels wide wherever they are, like a tracking map, so the real gaps between them show at every zoom. Only the launch cam's target is drawn as a big model.
+- **Collision cross-sections** are still enlarged (about 20 km for a satellite). With true sizes of a few metres, collisions would take decades of real time. This is the one deliberate fudge, and it lives in `GameConfig` (Objects section).
 - **Orbits**: two-body Kepler propagation plus secular J2 (planes precess, apsides rotate).
-- **Drag**: exponential atmosphere. The apoapsis drops first, then the whole orbit sinks, and the object reenters below the reentry radius. LEO debris decays in minutes, MEO slowly, GEO never.
-- **Bands**: LEO, MEO and GEO are altitude ranges, not slots. There are three inclination families: 28°, 53° and polar 98°.
+- **Drag**: exponential atmosphere up to the top of LEO. The apoapsis drops first, then the whole orbit sinks, and the object reenters. LEO debris decays in minutes. MEO and GEO debris stays forever, as in real life. Spent first stages reenter within seconds; real ones don't reach orbit.
+- **Planes**: three inclination families: 28°, 53° and polar 98°.
 - **Tracked objects**: satellites, dead satellites, boosters, upper stages, fairings, fragments and rockets in flight, up to 2500.
 - **Conjunctions**: a 3D grid hash finds tracked-tracked approaches. Contact happens at the closest approach within each tick.
 - **Untracked debris**: small debris is a count per band and family. It hits things through a kinetic-gas flux, `n · σ · v_rel`. Relative speed depends on the angle between planes, so polar debris hits a 28° satellite harder than debris in its own plane.
@@ -61,7 +64,7 @@ Units: Earth radii and game seconds (time is compressed, so orbits take seconds)
 - **Risk**: `1 - exp(-hit rate × lifespan)`, the chance that a satellite is lost before it expires.
 - **Runaway**: Kessler criterion. A band is in runaway when debris-debris collisions alone would double its debris faster than drag and cleanup remove it.
 - **Offline progress**: coarse 1 s steps without tracked conjunctions.
-- **Saves**: version 2. Version 1 saves migrate: their satellites and debris are placed on orbits.
+- **Saves**: version 3. Version 2 saves (compressed space) have their orbits moved to the same relative place in the real-scale bands; flights in progress are dropped. Version 1 saves migrate too.
 
 ## Tools menu
 - **Tools > Orbital > Run Balance Sim**: runs both scripted strategies headlessly and logs money, debris, risk and runaway timing at 2/5/15/30 minutes, plus PASS/FAIL for each balance target.

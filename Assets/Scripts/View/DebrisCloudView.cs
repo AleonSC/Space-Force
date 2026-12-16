@@ -58,8 +58,9 @@ namespace Orbital.View
             var k = sim.Physics;
             double t = _controller.RenderTime;
             int families = cfg.FamilyCount;
-            float size = 0.0011f * _camera.ObjectScale;
-            var scale = Vector3.one * size;
+            // ~1.6 px per piece wherever it is, so the real gaps between pieces show at every zoom.
+            float pixel = _camera.PixelAngle * 1.6f;
+            Vector3 camPos = _camera.transform.position;
             int total = 0;
 
             for (int s = 0; s < sim.State.shells.Length; s++)
@@ -73,7 +74,10 @@ namespace Orbital.View
                     var slots = _slots[bin];
                     if (_matrices.Length < total + show) System.Array.Resize(ref _matrices, Mathf.NextPowerOfTwo(total + show));
                     for (int i = 0; i < show; i++)
-                        _matrices[total++] = Matrix4x4.TRS(WorldSpace.ToUnity(slots[i].PositionAt(t, k)), _spins[i & 63], scale);
+                    {
+                        Vector3 p = WorldSpace.ToUnity(slots[i].PositionAt(t, k));
+                        _matrices[total++] = Matrix4x4.TRS(p, _spins[i & 63], Vector3.one * ((p - camPos).magnitude * pixel));
+                    }
                 }
             }
 
@@ -89,7 +93,7 @@ namespace Orbital.View
         {
             var rng = _rngs[bin];
             var sc = _controller.Config.shells[shell];
-            double lo = System.Math.Max(sc.innerRadius, _controller.Config.reentryRadius + 0.15);
+            double lo = System.Math.Max(sc.innerRadius, _controller.Config.reentryRadius + 0.03);
             double hi = System.Math.Min(sc.outerRadius, sc.ringRadius + (sc.ringRadius - sc.innerRadius));
             // Bias toward the ring (where the traffic that made the debris lives).
             double u = rng.NextDouble() - rng.NextDouble();

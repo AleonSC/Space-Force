@@ -119,15 +119,13 @@ namespace Orbital.Tests
         }
 
         [Test]
-        public void Drag_ClearsLeoDebris_MeoSlowly_GeoNever()
+        public void Drag_ClearsLeoDebris_HigherBandsNever()
         {
             var sim = NewSim(TestConfigs.Default(), s => { for (int i = 0; i < 3; i++) s.shells[i].untracked[0] = 10; });
-            sim.Advance(120);
-            double leo = sim.GetUntrackedDebris(0), meo = sim.GetUntrackedDebris(1), geo = sim.GetUntrackedDebris(2);
-            Assert.Less(leo, 6);
-            Assert.Greater(meo, leo);
-            Assert.Less(meo, 10);
-            Assert.AreEqual(10, geo, 0.05);
+            sim.Advance(240);
+            Assert.Less(sim.GetUntrackedDebris(0), 6, "LEO is inside the atmosphere");
+            Assert.AreEqual(10, sim.GetUntrackedDebris(1), 1e-9, "MEO is above it: debris stays (as in real life)");
+            Assert.AreEqual(10, sim.GetUntrackedDebris(2), 1e-9, "so does GEO");
         }
 
         // ------------------------------------------------------------------ tracked objects
@@ -159,7 +157,7 @@ namespace Orbital.Tests
                 s.shells[0].untracked[2] = 4000;
                 for (int i = 0; i < 100; i++)
                 {
-                    var el = new OrbitalElements { a = 1.9, e = 0, i = 0.5, raan = i * 0.3, argp = 0, m0 = i, epoch = 0 };
+                    var el = new OrbitalElements { a = 1.12, e = 0, i = 0.5, raan = i * 0.3, argp = 0, m0 = i, epoch = 0 };
                     s.objects.Add(new SpaceObject { id = i + 1, kind = ObjectKind.Satellite, orbit = el, shell = 0, mass = 500,
                         radius = 0.008, expiry = 1e9, born = -10, mods = mods });
                 }
@@ -185,12 +183,12 @@ namespace Orbital.Tests
             {
                 for (int i = 0; i < 2; i++)
                     s.objects.Add(new SpaceObject { id = i + 1, kind = ObjectKind.Satellite, shell = 0, mass = 500, radius = 0.008,
-                        orbit = new OrbitalElements { a = 1.9, i = 0.5, m0 = i * 3 }, expiry = 1, born = -10,
+                        orbit = new OrbitalElements { a = 1.12, i = 0.5, m0 = i * 3 }, expiry = 1, born = -10,
                         mods = i == 0 ? (int)LaunchMod.DeorbitKit : 0 });
                 s.nextId = 10;
             }
             var sim = NewSim(TestConfigs.Default(), Setup);
-            sim.Advance(1.5);
+            sim.Advance(1.2);
             Assert.IsTrue(sim.TryGetObject(2, out var dead));
             Assert.AreEqual(ObjectKind.DeadSatellite, dead.kind);
             Assert.AreEqual(_config.expiredSatelliteDebris, sim.GetUntrackedDebris(0), 0.02, "only the dead bus without a kit sheds debris");
@@ -216,6 +214,26 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void Version2Save_MovesOrbitsToRealScale()
+        {
+            var sim = NewSim(TestConfigs.Default(), s =>
+            {
+                s.version = 2;
+                s.objects.Add(new SpaceObject { id = 1, kind = ObjectKind.Satellite, shell = 0, radius = 0.008,
+                    orbit = new OrbitalElements { a = 1.9, i = 0.5 }, expiry = 1e9 });
+                s.objects.Add(new SpaceObject { id = 2, kind = ObjectKind.Fragment, shell = 2, radius = 0.004,
+                    orbit = new OrbitalElements { a = 3.5, e = 0.1, i = 1 } });
+                s.nextId = 3;
+            });
+            Assert.AreEqual(GameState.CurrentVersion, sim.State.version);
+            Assert.IsTrue(sim.TryGetObject(1, out var sat));
+            Assert.AreEqual(_config.shells[0].ringRadius, sat.orbit.a, 1e-9, "old LEO ring -> new LEO ring");
+            Assert.IsTrue(sim.TryGetObject(2, out var frag));
+            Assert.AreEqual(_config.shells[2].ringRadius, frag.orbit.a, 1e-9, "old GEO ring -> real GEO");
+            Assert.AreEqual(2, frag.shell);
+        }
+
+        [Test]
         public void Version1Save_IsMigrated()
         {
             var sim = NewSim(TestConfigs.Default(), s =>
@@ -224,7 +242,7 @@ namespace Orbital.Tests
                 s.shells[0].debris = 30;
                 for (int i = 0; i < 5; i++) s.shells[0].satelliteExpiry.Add(100 + i);
             });
-            Assert.AreEqual(2, sim.State.version);
+            Assert.AreEqual(GameState.CurrentVersion, sim.State.version);
             Assert.AreEqual(5, sim.GetSatelliteCount(0));
             Assert.AreEqual(30, sim.GetUntrackedDebris(0), 1e-9);
         }

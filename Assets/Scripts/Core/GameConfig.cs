@@ -25,17 +25,19 @@ namespace Orbital.Core
         public ShellConfig[] shells = CreateDefaultShells();
 
         [Header("Physics (Earth radii, game seconds)")]
-        public double mu = 1.5;
+        [Tooltip("Gravitational parameter. With GEO at 6.61 Earth radii its period equals the Earth's rotation (geostationary).")]
+        public double mu = 0.6;
         public double earthRadius = 1.0;
         [Tooltip("Objects whose periapsis falls below this burn up.")]
-        public double reentryRadius = 1.12;
+        public double reentryRadius = 1.02;
         [Tooltip("Oblateness (real Earth 1.08e-3; compressed so orbital planes visibly precess).")]
-        public double j2 = 0.02;
-        public double atmosphereScaleHeight = 0.29;
-        public double dragStrength = 0.0806;
-        public double earthRotationPeriod = 120;
+        public double j2 = 0.003;
+        [Tooltip("Atmosphere scale height; no drag above 7 of them (top of LEO).")]
+        public double atmosphereScaleHeight = 0.05;
+        public double dragStrength = 0.012;
+        public double earthRotationPeriod = 138;
         [Tooltip("Game velocity unit in km/s (LEO speed ~7.7 km/s), for breakup energies.")]
-        public double kmPerSecondPerUnit = 8.7;
+        public double kmPerSecondPerUnit = 10.2;
 
         [Header("Launch geometry")]
         [Tooltip("Launch site latitude (degrees). Inclinations below it cannot be reached.")]
@@ -44,7 +46,7 @@ namespace Orbital.Core
         public double[] inclinationFamilies = { 28.5, 53, 97.5 };
         public string[] inclinationNames = { "Low 28\u00b0", "Mid 53\u00b0", "Polar 98\u00b0" };
         [Tooltip("Parking orbit radius where the first stage separates.")]
-        public double parkingRadius = 1.6;
+        public double parkingRadius = 1.06;
         public double ascentTime = 1.3;
         [Tooltip("Ascent losses (gravity + drag), velocity units.")]
         public double ascentLosses = 0.15;
@@ -56,12 +58,12 @@ namespace Orbital.Core
         [Header("Objects (masses kg, radii in Earth radii)")]
         public double satelliteMass = 500, boosterMass = 1500, upperStageMass = 800, fairingMass = 300;
         [Tooltip("Collision radius of satellites (game-scaled: real objects would essentially never meet).")]
-        public double satelliteRadius = 0.008;
-        public double stageRadius = 0.009;
-        public double fairingRadius = 0.006;
-        public double fragmentRadius = 0.004;
+        public double satelliteRadius = 0.0031;
+        public double stageRadius = 0.0035;
+        public double fairingRadius = 0.0023;
+        public double fragmentRadius = 0.0016;
         [Tooltip("Radius of an untracked debris piece (for flux cross-sections).")]
-        public double smallDebrisRadius = 0.0072;
+        public double smallDebrisRadius = 0.0022;
         public double smallDebrisMass = 1;
         [Tooltip("Hard cap on tracked objects; beyond it new fragments are counted as untracked debris.")]
         public int maxTrackedObjects = 2500;
@@ -177,24 +179,24 @@ namespace Orbital.Core
 
         public static ShellConfig[] CreateDefaultShells()
         {
-            // Bands partition space around the Earth (Earth radii). Drag (from the atmosphere model) clears LEO in
-            // minutes, MEO in tens of minutes and never touches GEO.
+            // Real proportions (Earth radii): LEO 130-2200 km with traffic near 760 km, MEO up to 25,000 km with
+            // the GPS-like ring at 20,200 km, GEO at 35,786 km. Only LEO has drag; MEO and GEO debris stays forever.
             return new[]
             {
                 new ShellConfig
                 {
                     name = "LEO", launchCost = 10, launchCostGrowth = 1.085, incomePerSatellite = 1,
-                    satelliteLifespan = 240, launchDebris = 1, ringRadius = 1.9, innerRadius = 1.12, outerRadius = 2.2
+                    satelliteLifespan = 240, launchDebris = 1, ringRadius = 1.12, innerRadius = 1.02, outerRadius = 1.35
                 },
                 new ShellConfig
                 {
                     name = "MEO", launchCost = 500, launchCostGrowth = 1.09, incomePerSatellite = 12,
-                    satelliteLifespan = 480, launchDebris = 1, ringRadius = 2.5, innerRadius = 2.2, outerRadius = 3.0
+                    satelliteLifespan = 480, launchDebris = 1, ringRadius = 4.17, innerRadius = 1.35, outerRadius = 5.0
                 },
                 new ShellConfig
                 {
                     name = "GEO", launchCost = 25000, launchCostGrowth = 1.12, incomePerSatellite = 150,
-                    satelliteLifespan = 900, launchDebris = 1, ringRadius = 3.5, innerRadius = 3.0, outerRadius = 6.0
+                    satelliteLifespan = 900, launchDebris = 1, ringRadius = 6.61, innerRadius = 5.0, outerRadius = 8.0
                 },
             };
         }

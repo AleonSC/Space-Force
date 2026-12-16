@@ -15,6 +15,7 @@ namespace Orbital.View
         private Transform _earth, _site;
         private LineRenderer[] _rings, _bandEdges;
         private const int RingSegments = 160;
+        private int _framedShell = -1;
 
         public static EarthView Create(Transform parent, GameController controller, OrbitCamera camera)
         {
@@ -86,10 +87,17 @@ namespace Orbital.View
             double t = _controller.RenderTime;
             float angle = (float)(sim.Physics.EarthRotationRate * t * Mathf.Rad2Deg);
             _earth.localRotation = Quaternion.AngleAxis(-angle, Vector3.up); // ccw about north, seen from above
-            _site.localPosition = WorldSpace.ToUnity(sim.SitePosition(t)) * 1.01f;
+            _site.localPosition = WorldSpace.ToUnity(sim.SitePosition(t)) * 1.003f;
+            _site.localScale = Vector3.one * _camera.PixelsAt(_site.position, 9f);
 
             float width = 0.0022f * _camera.Distance;
             int selected = sim.State.selectedShell;
+            if (selected != _framedShell)
+            {
+                // Real proportions span 1 to 8 Earth radii: frame the band being played.
+                _framedShell = selected;
+                _camera.FrameRadius((float)_controller.Config.shells[selected].outerRadius);
+            }
             for (int s = 0; s < _rings.Length; s++)
             {
                 bool sel = s == selected;

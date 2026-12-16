@@ -69,7 +69,8 @@ namespace Orbital.View
 
         // ------------------------------------------------------------------ primitives
 
-        private float Scale => _camera.ObjectScale * 0.01f;
+        /// <summary>Effect size unit at a point: ~18 px on screen, so blasts read at any zoom.</summary>
+        private float Scale(Vector3 at) => _camera.PixelsAt(at, 18f);
 
         public void Emit(Vector3 pos, Vector3 vel, float size, float life, Color color)
         {
@@ -81,11 +82,12 @@ namespace Orbital.View
             _ps.Emit(p, 1);
         }
 
-        public void Flash(Vector3 pos, Color color, float size, float life = 0.35f) => Emit(pos, Vector3.zero, size * Scale, life, color);
+        public void Flash(Vector3 pos, Color color, float size, float life = 0.35f) => Emit(pos, Vector3.zero, size * Scale(pos), life, color);
 
         public void Burst(Vector3 pos, Vector3 baseVel, int count, float speed, Color color, float size = 0.35f, float life = 1.2f)
         {
-            float s = Scale;
+            float s = Scale(pos);
+            speed *= s / 0.15f; // speeds were tuned for a unit of ~0.15 world units
             for (int i = 0; i < count; i++)
             {
                 Vector3 d = RandomDir() * (speed * (0.3f + 0.7f * (float)_rng.NextDouble()));
@@ -179,10 +181,11 @@ namespace Orbital.View
             var sc = _controller.Config.shells[shell];
             for (int i = 0; i < 40; i++)
             {
-                float r = (float)(sc.ringRadius + (_rng.NextDouble() - 0.5) * 0.3);
+                float r = (float)(sc.ringRadius + (_rng.NextDouble() - 0.5) * sc.Thickness * 0.5);
                 Vector3 d = RandomDir();
                 d.y *= 0.35f;
-                Emit(d.normalized * r, Vector3.zero, 0.5f * Scale, 0.6f + (float)_rng.NextDouble() * 0.6f, Green);
+                Vector3 at = d.normalized * r;
+                Emit(at, Vector3.zero, 0.5f * Scale(at), 0.6f + (float)_rng.NextDouble() * 0.6f, Green);
             }
         }
     }

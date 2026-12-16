@@ -9,7 +9,10 @@ namespace Orbital.Simulation
     public sealed partial class SimulationService
     {
         /// <summary>Separation-spring push on the first stage (velocity units).</summary>
-        public const double StagePush = 0.04;
+        public const double StagePush = 0.01;
+
+        /// <summary>Target periapsis of deorbit burns: inside the reentry radius, above the ground.</summary>
+        private double DeorbitPeriapsis => 0.5 * (Config.earthRadius + Config.reentryRadius);
         /// <summary>Downrange angle covered by the powered ascent (radians).</summary>
         public const double AscentDownrange = 0.55;
         private const double GridCell = 0.15;
@@ -61,6 +64,7 @@ namespace Orbital.Simulation
             for (int s = 0; s < n; s++) _shellSpeed[s] = OrbitMath.CircularSpeed(Config.shells[s].ringRadius, _k);
 
             if (State.version < 2) MigrateFromVersion1();
+            else if (State.version < 3) MigrateFromVersion2();
 
             int maxId = 0;
             foreach (var o in State.objects) maxId = Math.Max(maxId, o.id);
@@ -74,6 +78,40 @@ namespace Orbital.Simulation
                 _pos[i] = _prev[i] = State.objects[i].orbit.PositionAt(State.simTime, _k);
             }
             UpdateFlux();
+        }
+
+        // Version-2 saves used compressed distances: Earth 1, reentry 1.12, rings 1.9 / 2.5 / 3.5, band edges 2.2 / 3.0 / 6.0.
+        private static readonly double[] V2Radii = { 1.0, 1.12, 1.9, 2.2, 2.5, 3.0, 3.5, 6.0 };
+
+        /// <summary>
+        /// Version-2 saves (compressed space): every orbit is moved to the same relative place in the real-scale
+        /// bands (piecewise-linear in radius), keeping its shape, plane and phase. Flights in progress are dropped.
+        /// </summary>
+        private void MigrateFromVersion2()
+        {
+            var c = Config.shells;
+            double[] now = { Config.earthRadius, Config.reentryRadius, c[0].ringRadius, c[0].outerRadius,
+                             c[1].ringRadius, c[1].outerRadius, c[2].ringRadius, c[2].outerRadius };
+            for (int i = State.objects.Count - 1; i >= 0; i--)
+            {
+                var o = State.objects[i];
+                if (o.kind == ObjectKind.Rocket) { State.objects.RemoveAt(i); continue; }
+                o.orbit.a = MapRadius(o.orbit.a, V2Radii, now);
+                o.radius *= Config.satelliteRadius / 0.008; // collision radii shrank with the bigger space
+                o.shell = BandOf(o.orbit.a);
+            }
+            State.launches.Clear();
+            State.version = GameState.CurrentVersion;
+        }
+
+        private static double MapRadius(double r, double[] from, double[] to)
+        {
+            int last = from.Length - 1;
+            if (r >= from[last]) return to[last] + (r - from[last]) * (to[last] - to[last - 1]) / (from[last] - from[last - 1]);
+            for (int j = 1; j <= last; j++)
+                if (r < from[j])
+                    return to[j - 1] + (r - from[j - 1]) / (from[j] - from[j - 1]) * (to[j] - to[j - 1]);
+            return r;
         }
 
         /// <summary>Version-1 saves (2D model): satellites become objects on spread orbits, debris becomes untracked.</summary>
@@ -320,7 +358,7 @@ namespace Orbital.Simulation
                     continue; // operational satellites station-keep against drag
                 }
                 if (o.kind == ObjectKind.Rocket) continue;
-                if (o.orbit.Periapsis < 3.2)
+                if (o.orbit.Periapsis < OrbitMath.AtmosphereTop(_k))
                 {
                     // A periapsis inside the reentry radius means it burns up on its way down to that periapsis,
                     // not instantly, so the descent stays visible.
@@ -342,8 +380,7 @@ namespace Orbital.Simulation
                 Push(SimEventType.SatelliteDeorbited, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
                 // Retro-burn: the periapsis drops into the atmosphere and it reenters (visibly) instead of lingering.
                 o.kind = ObjectKind.DeadSatellite;
-                o.orbit.Reset(State.simTime, 0.5 * (o.orbit.a + Config.reentryRadius * 0.9),
-                    (o.orbit.a - Config.reentryRadius * 0.9) / (o.orbit.a + Config.reentryRadius * 0.9), _k);
+                o.orbit = OrbitMath.RetroBurn(o.orbit, State.simTime, DeorbitPeriapsis, _k);
                 o.ballistic = 3;
                 return;
             }
@@ -727,8 +764,7 @@ namespace Orbital.Simulation
                 var o = list[i];
                 if (i < _dead.Length && _dead[i]) continue;
                 if (!o.IsDebris || o.shell != shell) continue;
-                double rp = Config.reentryRadius * 0.95, ra = o.orbit.Apoapsis;
-                o.orbit.Reset(State.simTime, 0.5 * (ra + rp), (ra - rp) / (ra + rp), _k);
+                o.orbit = OrbitMath.RetroBurn(o.orbit, State.simTime, DeorbitPeriapsis, _k);
                 o.ballistic = Math.Max(o.ballistic, 2);
                 Push(SimEventType.CleanupDeorbit, shell, 0, 0, 0, o.id, 0, i < _pos.Length ? _pos[i] : o.orbit.PositionAt(State.simTime, _k));
                 return true;

@@ -18,7 +18,7 @@ namespace Orbital.Core
     [Serializable]
     public class GameState
     {
-        public const int CurrentVersion = 2;
+        public const int CurrentVersion = 3;
 
         public int version = CurrentVersion;
         public double money;

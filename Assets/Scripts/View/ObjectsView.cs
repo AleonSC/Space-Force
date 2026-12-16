@@ -14,6 +14,8 @@ namespace Orbital.View
     public sealed class ObjectsView : MonoBehaviour
     {
         private const int Batch = 1023;
+        /// <summary>Pixels per unit of mesh scale: a satellite (panels ~2 units wide) is ~6 px across.</summary>
+        private const float PixelsPerUnitScale = 3f;
 
         private sealed class Kind
         {
@@ -87,9 +89,9 @@ namespace Orbital.View
                 material = WorldSpace.Lit(new Color(0.78f, 0.74f, 0.7f), 0.3f, 0.1f) };
             _kinds[(int)ObjectKind.UpperStage] = new Kind { mesh = stage, scale = 0.9f,
                 material = WorldSpace.Lit(new Color(0.66f, 0.66f, 0.68f), 0.4f, 0.4f) };
-            _kinds[(int)ObjectKind.Fairing] = new Kind { mesh = fairing, scale = 0.8f,
+            _kinds[(int)ObjectKind.Fairing] = new Kind { mesh = fairing, scale = 1.2f,
                 material = WorldSpace.Lit(new Color(0.9f, 0.88f, 0.84f), 0.3f, 0f) };
-            _kinds[(int)ObjectKind.Fragment] = new Kind { mesh = fragment, scale = 0.45f,
+            _kinds[(int)ObjectKind.Fragment] = new Kind { mesh = fragment, scale = 1.3f,
                 material = WorldSpace.Lit(new Color(0.78f, 0.5f, 0.36f), 0.3f, 0.5f, new Color(0.12f, 0.04f, 0.02f)) };
             var rocketMat = WorldSpace.Lit(Color.white, 0.5f, 0.2f, new Color(0.25f, 0.1f, 0.02f));
             _kinds[(int)ObjectKind.Rocket] = new Kind { mesh = rocket, scale = 1.2f, material = rocketMat };
@@ -104,7 +106,13 @@ namespace Orbital.View
             var state = sim.State;
             var k = sim.Physics;
             double t = _controller.RenderTime;
-            float size = 0.0024f * _camera.ObjectScale;
+            // Objects are drawn a few pixels across wherever they are (like a tracking map), so the true
+            // spacing between them shows; only the launch cam's target is drawn as a large model.
+            float pixel = _camera.PixelAngle * PixelsPerUnitScale;
+            Vector3 camPos = _camera.transform.position;
+            float hero = _camera.HeroSize;
+            int heroId = _controller.FollowedObjectId;
+            int heroLaunch = _controller.FollowedObjectId < 0 ? _controller.FollowedLaunchId : -1;
             foreach (var kind in _kinds) if (kind != null) kind.count = 0;
             _ascent.count = _returning.count = _shield.count = 0;
 
@@ -120,6 +128,8 @@ namespace Orbital.View
                 if (kind == null) continue;
                 o.orbit.StateAt(t, k, out Vec3d pd, out Vec3d vd);
                 Vector3 p = WorldSpace.ToUnity(pd), v = WorldSpace.ToUnity(vd);
+                float size = (p - camPos).magnitude * pixel;
+                if (o.id == heroId) size = Mathf.Max(size, hero);
                 Quaternion rot;
                 switch (o.kind)
                 {
@@ -148,6 +158,8 @@ namespace Orbital.View
                 if (l.phase == 0 && t >= l.t0)
                 {
                     Vector3 p = Trajectory.Ascent(sim, l, t, out Vector3 dir);
+                    float size = (p - camPos).magnitude * pixel;
+                    if (l.id == heroLaunch) size = Mathf.Max(size, hero);
                     _ascent.Add(Matrix4x4.TRS(p, Quaternion.FromToRotation(Vector3.up, dir), Vector3.one * (size * _ascent.scale)));
                     if (emit) _fx.Exhaust(p - dir * size * 1.2f, -dir, size * 1.6f);
                     if (LaunchMods.Has(l.mods, LaunchMod.Shield))
@@ -156,6 +168,7 @@ namespace Orbital.View
                 if (l.phase > 0 && LaunchMods.Has(l.mods, LaunchMod.ReusableBooster) && t - l.ascentEnd < Trajectory.BoosterReturnTime)
                 {
                     Vector3 p = Trajectory.BoosterReturn(sim, l, t, out Vector3 dir, out float progress);
+                    float size = (p - camPos).magnitude * pixel;
                     // Engines first: it flies tail-forward on its way back.
                     _returning.Add(Matrix4x4.TRS(p, Quaternion.FromToRotation(Vector3.down, dir), Vector3.one * (size * _returning.scale)));
                     if (emit && (progress < 0.15f || progress > 0.75f)) _fx.Exhaust(p + dir * size * 0.9f, dir, size);

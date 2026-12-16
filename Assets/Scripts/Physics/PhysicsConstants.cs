@@ -4,7 +4,7 @@ namespace Orbital.Physics
 {
     /// <summary>
     /// Physical constants of the game's compressed solar system: real laws, game-scaled numbers.
-    /// Distances in Earth radii, time in game seconds (a LEO orbit takes ~15 s).
+    /// Distances in Earth radii, time in game seconds (a LEO orbit takes ~10 s, GEO one Earth day of 138 s).
     /// </summary>
     [Serializable]
     public struct PhysicsConstants
