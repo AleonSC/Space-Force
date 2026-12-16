@@ -1,4 +1,5 @@
 using Orbital.Core;
+using System.Collections.Generic;
 using Orbital.Physics;
 using UnityEngine;
 
@@ -22,6 +23,29 @@ namespace Orbital.View
         private static readonly Color Cyan = new Color(0.45f, 0.9f, 1f);
         private static readonly Color Green = new Color(0.4f, 1f, 0.7f);
         private static readonly Color Smoke = new Color(0.75f, 0.75f, 0.78f, 0.5f);
+        private static readonly Color Laser = new Color(1f, 0.28f, 0.38f);
+        private static readonly Color LaserCore = new Color(1f, 0.85f, 0.9f);
+
+        /// <summary>Set by the bootstrap: lets cleanup lasers aim at the debris pieces actually removed.</summary>
+        public DebrisCloudView Debris { get; set; }
+
+        // Ground-based cleanup lasers: each shot climbs from a site on the surface, burns its target, then fades.
+        private const float LaserTravel = 0.12f, LaserHold = 0.16f, LaserFade = 0.22f, LaserStagger = 0.07f;
+        private const int MaxLasers = 48;
+
+        private struct Zap
+        {
+            public OrbitalElements orbit;  // moving target (untracked piece)
+            public bool fixedTarget;       // tracked object: aim at the event position
+            public Vector3 target, site;
+            public float start;
+            public bool hit;
+            public LineRenderer line;
+        }
+
+        private readonly List<Zap> _zaps = new List<Zap>();
+        private readonly Stack<LineRenderer> _linePool = new Stack<LineRenderer>();
+        private readonly List<OrbitalElements> _targets = new List<OrbitalElements>();
 
         public static EffectsView Create(Transform parent, GameController controller, OrbitCamera camera)
         {
@@ -159,8 +183,12 @@ namespace Orbital.View
                     case SimEventType.SatelliteExpired:
                         Burst(p, Vector3.zero, 4, 0.02f, Smoke, 0.25f, 1f);
                         break;
-                    case SimEventType.SatelliteDeorbited:
                     case SimEventType.CleanupDeorbit:
+                        FireLaser(default, true, p, LaserStagger * 2);
+                        Flash(p, Green, 1.2f, 0.5f);
+                        Burst(p, Vector3.zero, 6, 0.05f, Cyan, 0.2f, 0.8f);
+                        break;
+                    case SimEventType.SatelliteDeorbited:
                         Flash(p, e.type == SimEventType.CleanupDeorbit ? Green : Cyan, 1.2f, 0.5f);
                         Burst(p, Vector3.zero, 6, 0.05f, Cyan, 0.2f, 0.8f);
                         break;
@@ -169,23 +197,107 @@ namespace Orbital.View
                         Burst(p, -outward * 0.05f, 10, 0.06f, Fire, 0.3f, 1.2f);
                         break;
                     case SimEventType.ManualClean:
-                        CleanSweep(e.shell);
+                        CleanSweep(e.shell, e.value);
                         break;
                 }
             }
+            UpdateLasers();
         }
 
-        /// <summary>Manual clean: sparkles scattered over the band.</summary>
-        private void CleanSweep(int shell)
+        // ------------------------------------------------------------------ cleanup lasers
+
+        /// <summary>
+        /// Manual clean: ground lasers fire at the debris pieces the clean removed (the ones that just vanished from
+        /// the cloud), topped up with random visible pieces when rounding hid fewer than were removed.
+        /// </summary>
+        private void CleanSweep(int shell, double removed)
         {
-            var sc = _controller.Config.shells[shell];
-            for (int i = 0; i < 40; i++)
+            int want = Mathf.Clamp(Mathf.RoundToInt((float)removed), 1, 24);
+            _targets.Clear();
+            if (Debris != null)
             {
-                float r = (float)(sc.ringRadius + (_rng.NextDouble() - 0.5) * sc.Thickness * 0.5);
-                Vector3 d = RandomDir();
-                d.y *= 0.35f;
-                Vector3 at = d.normalized * r;
-                Emit(at, Vector3.zero, 0.5f * Scale(at), 0.6f + (float)_rng.NextDouble() * 0.6f, Green);
+                Debris.CaptureVanished(shell, _targets, want);
+                while (_targets.Count < want && Debris.PickVisible(shell, _rng, out var el)) _targets.Add(el);
+            }
+            for (int i = 0; i < _targets.Count; i++) FireLaser(_targets[i], false, Vector3.zero, i * LaserStagger);
+        }
+
+        private void FireLaser(in OrbitalElements orbit, bool fixedTarget, Vector3 target, float delay)
+        {
+            if (_zaps.Count >= MaxLasers) return;
+            var zap = new Zap { orbit = orbit, fixedTarget = fixedTarget, target = target, start = Time.unscaledTime + delay };
+            Vector3 aim = fixedTarget ? target : TargetOf(zap);
+            float r = aim.magnitude;
+            if (r < 1.001f) return;
+            // Site on the surface near the sub-target point, well inside the target's horizon so the beam clears Earth.
+            Vector3 up = aim / r;
+            float maxAngle = Mathf.Min(0.35f, 0.6f * Mathf.Acos(Mathf.Clamp(1f / r, -1f, 1f)));
+            Vector3 axis = Vector3.Cross(up, RandomDir());
+            if (axis.sqrMagnitude < 1e-6f) axis = Vector3.Cross(up, Vector3.right);
+            float angle = maxAngle * (0.3f + 0.7f * (float)_rng.NextDouble()) * Mathf.Rad2Deg;
+            zap.site = Quaternion.AngleAxis(angle, axis.normalized) * up * 1.003f;
+            zap.line = _linePool.Count > 0 ? _linePool.Pop() : WorldSpace.Line("CleanupLaser", transform, Laser, 1f, false);
+            zap.line.positionCount = 2;
+            zap.line.enabled = false;
+            _zaps.Add(zap);
+        }
+
+        private Vector3 TargetOf(in Zap z) =>
+            z.fixedTarget ? z.target : WorldSpace.ToUnity(z.orbit.PositionAt(_controller.RenderTime, _controller.Sim.Physics));
+
+        private void UpdateLasers()
+        {
+            float now = Time.unscaledTime;
+            for (int i = _zaps.Count - 1; i >= 0; i--)
+            {
+                var z = _zaps[i];
+                float t = now - z.start;
+                if (t < 0) continue;
+                if (t > LaserTravel + LaserHold + LaserFade)
+                {
+                    z.line.enabled = false;
+                    _linePool.Push(z.line);
+                    _zaps.RemoveAt(i);
+                    continue;
+                }
+
+                Vector3 target = TargetOf(z);
+                float reach = Mathf.Clamp01(t / LaserTravel);
+                Vector3 tip = Vector3.Lerp(z.site, target, reach);
+                float fade = 1f - Mathf.Clamp01((t - LaserTravel - LaserHold) / LaserFade);
+
+                var lr = z.line;
+                lr.enabled = true;
+                lr.SetPosition(0, z.site);
+                lr.SetPosition(1, tip);
+                lr.startWidth = _camera.PixelsAt(z.site, 3.5f) * fade;
+                lr.endWidth = _camera.PixelsAt(tip, 2.5f) * fade;
+                Color c = Color.Lerp(Laser, LaserCore, 0.35f * fade);
+                lr.startColor = new Color(c.r, c.g, c.b, 0.9f * fade);
+                lr.endColor = new Color(c.r, c.g, c.b, fade);
+
+                // Muzzle glow at the ground site while the beam is on.
+                if (fade > 0.2f) Emit(z.site, Vector3.zero, Scale(z.site) * 0.45f * fade, 0.06f, Laser);
+
+                if (!z.hit)
+                {
+                    // Lock-on glint on the doomed piece until the beam arrives.
+                    Emit(target, Vector3.zero, Scale(target) * 0.3f, 0.05f, LaserCore);
+                    if (reach >= 1f)
+                    {
+                        z.hit = true;
+                        Flash(target, LaserCore, 1.3f, 0.25f);
+                        Flash(target, Laser, 0.9f, 0.5f);
+                        Burst(target, Vector3.zero, 10, 0.1f, Fire, 0.18f, 0.7f);
+                        Burst(target, Vector3.zero, 5, 0.05f, Smoke, 0.25f, 0.9f);
+                    }
+                }
+                else if (fade > 0.5f)
+                {
+                    // Sizzle while the beam keeps burning.
+                    Emit(target, RandomDir() * Scale(target) * 0.6f, Scale(target) * 0.15f, 0.3f, Hot);
+                }
+                _zaps[i] = z;
             }
         }
     }

@@ -19,6 +19,7 @@ namespace Orbital.View
         private OrbitCamera _camera;
         private OrbitalElements[][] _slots; // [shell * families + family]
         private int[] _generated;
+        private int[] _shown; // pieces drawn last frame per bin (to find the ones a clean just removed)
         private System.Random[] _rngs;
         private Mesh _mesh;
         private Material _material;
@@ -36,6 +37,7 @@ namespace Orbital.View
             int bins = controller.Config.shells.Length * controller.Config.FamilyCount;
             v._slots = new OrbitalElements[bins][];
             v._generated = new int[bins];
+            v._shown = new int[bins];
             v._rngs = new System.Random[bins];
             for (int b = 0; b < bins; b++)
             {
@@ -71,6 +73,7 @@ namespace Orbital.View
                     int bin = s * families + f;
                     int show = Mathf.Min(MaxPerBin, Mathf.RoundToInt((float)untracked[f]));
                     while (_generated[bin] < show) Generate(bin, s, f, k);
+                    _shown[bin] = show;
                     var slots = _slots[bin];
                     if (_matrices.Length < total + show) System.Array.Resize(ref _matrices, Mathf.NextPowerOfTwo(total + show));
                     for (int i = 0; i < show; i++)
@@ -87,6 +90,41 @@ namespace Orbital.View
                 System.Array.Copy(_matrices, start, _batch, 0, n);
                 Graphics.DrawMeshInstanced(_mesh, 0, _material, _batch, n, null, ShadowCastingMode.Off, false);
             }
+        }
+
+        private int ShowCount(int shell, int family) =>
+            Mathf.Min(MaxPerBin, Mathf.RoundToInt((float)_controller.Sim.State.shells[shell].untracked[family]));
+
+        /// <summary>
+        /// Orbits of the pieces of <paramref name="shell"/> that were drawn last frame but are gone now (call before
+        /// this view's LateUpdate, right after the simulation removed debris). Returns how many were added.
+        /// </summary>
+        public int CaptureVanished(int shell, System.Collections.Generic.List<OrbitalElements> into, int max)
+        {
+            int families = _controller.Config.FamilyCount, added = 0;
+            for (int f = 0; f < families && added < max; f++)
+            {
+                int bin = shell * families + f;
+                for (int i = ShowCount(shell, f); i < _shown[bin] && added < max; i++, added++) into.Add(_slots[bin][i]);
+            }
+            return added;
+        }
+
+        /// <summary>Orbit of a random piece of <paramref name="shell"/> that is currently drawn. False if none.</summary>
+        public bool PickVisible(int shell, System.Random rng, out OrbitalElements el)
+        {
+            int families = _controller.Config.FamilyCount, total = 0;
+            for (int f = 0; f < families; f++) total += _shown[shell * families + f];
+            el = default;
+            if (total == 0) return false;
+            int n = rng.Next(total);
+            for (int f = 0; f < families; f++)
+            {
+                int bin = shell * families + f;
+                if (n < _shown[bin]) { el = _slots[bin][n]; return true; }
+                n -= _shown[bin];
+            }
+            return false;
         }
 
         private void Generate(int bin, int shell, int family, in PhysicsConstants k)
