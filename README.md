@@ -22,7 +22,7 @@ Controls:
   - **N** (FIND WINDOW): sets the launch time to the best one in the next Earth turn, for your other settings.
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
 - **Date** (top centre): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
-- **Drag**: tilt and rotate the camera. **Scroll**: zoom. **R**: reset the view.
+- **Drag**: orbit the camera freely around the planet (any direction, over the poles). **Scroll**: zoom. **R**: reset the view.
 
 ### Manual editor steps
 - If you made `Assets/Resources/GameConfig.asset` with an earlier version, delete or recreate it (**Tools > Orbital > Create GameConfig Asset**). An old asset keeps the old compressed distances and gravity, which overrides the real-scale defaults.

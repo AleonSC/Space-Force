@@ -6,7 +6,7 @@ namespace Orbital.View
 {
     /// <summary>
     /// Perspective camera orbiting a pivot. Overview: the pivot is the Earth's centre, nearly top-down over the
-    /// north pole. Close-up: the pivot is a moving target (see <see cref="LaunchCam"/>) and the camera chases
+    /// north pole, and dragging orbits it freely in any direction (no pole limit, can roll over the top). Close-up: the pivot is a moving target (see <see cref="LaunchCam"/>) and the camera chases
     /// it from close range. Drag (left or right mouse, outside the UI) to rotate, scroll to zoom, R to reset.
     /// The projection is shifted so the pivot sits in the middle of the area between the UI panels.
     /// </summary>
@@ -20,7 +20,7 @@ namespace Orbital.View
         private const float UsableHeightFraction = 1f - TopBarFraction - BottomBarFraction;
 
         private const float DefaultPitch = 72f, DefaultYaw = -90f;
-        private const float MinPitch = 5f, MaxPitch = 89.5f;
+        private const float MaxPitch = 89.5f; // close-up only; the overview orbit is unlimited
         private const float MinDistance = 1.25f;
         /// <summary>Extra room around the framed band.</summary>
         private const float FrameMargin = 1.15f;
@@ -29,7 +29,10 @@ namespace Orbital.View
         private const float TransitionTime = 1.1f;
 
         private Camera _camera;
-        private float _yaw = DefaultYaw, _pitch = DefaultPitch, _distance, _targetDistance, _defaultDistance, _maxDistance;
+        private static readonly Quaternion DefaultRotation = Quaternion.Euler(DefaultPitch, DefaultYaw, 0);
+        // Overview orientation as a quaternion so the orbit has no gimbal lock or pitch limit.
+        private Quaternion _rotation = DefaultRotation;
+        private float _distance, _targetDistance, _defaultDistance, _maxDistance;
         private float _lastAspect = -1;
 #if ENABLE_LEGACY_INPUT_MANAGER
         private bool _dragging;
@@ -40,7 +43,8 @@ namespace Orbital.View
         private bool _following;
         private Vector3 _target;
         private float _blend; // 0 = overview, 1 = close-up
-        private float _overviewYaw, _overviewPitch, _overviewDistance;
+        private Quaternion _overviewRotation = DefaultRotation;
+        private float _overviewDistance;
         private float _followYaw, _followPitch, _followDistance = FollowDistance, _followTargetDistance = FollowDistance;
         private Vector3 _switchOffset; // decays to zero after a Retarget
 
@@ -111,8 +115,7 @@ namespace Orbital.View
             _target = target;
             if (_following) return;
             _following = true;
-            _overviewYaw = _yaw;
-            _overviewPitch = _pitch;
+            _overviewRotation = _rotation;
             _overviewDistance = _targetDistance;
             Vector3 outward = target.sqrMagnitude > 1e-6f ? target.normalized : Vector3.up;
             Vector3 back = velocity.sqrMagnitude > 1e-8f ? -velocity.normalized : Vector3.Cross(outward, Vector3.up).normalized;
@@ -136,8 +139,7 @@ namespace Orbital.View
         {
             if (!_following) return;
             _following = false;
-            _yaw = _overviewYaw;
-            _pitch = _overviewPitch;
+            _rotation = _overviewRotation;
             _targetDistance = _overviewDistance;
         }
 
@@ -180,8 +182,10 @@ namespace Orbital.View
                     }
                     else
                     {
-                        _yaw -= d.x * k;
-                        _pitch = Mathf.Clamp(_pitch - d.y * k, MinPitch, MaxPitch);
+                        // Rotate about the camera's own up and right axes: a free trackball orbit.
+                        _rotation = (_rotation
+                            * Quaternion.AngleAxis(-d.x * k, Vector3.up)
+                            * Quaternion.AngleAxis(-d.y * k, Vector3.right)).normalized;
                     }
                 }
             }
@@ -194,8 +198,7 @@ namespace Orbital.View
             }
             if (Input.GetKeyDown(KeyCode.R) && !_following)
             {
-                _yaw = DefaultYaw;
-                _pitch = DefaultPitch;
+                _rotation = DefaultRotation;
                 _targetDistance = _defaultDistance;
             }
 #endif
@@ -204,7 +207,7 @@ namespace Orbital.View
         private void Apply(bool snap)
         {
             // Overview pose around the Earth's centre, close-up pose around the target; blend between them.
-            var overRot = Quaternion.Euler(_pitch, _yaw, 0);
+            var overRot = _rotation;
             Vector3 overPos = overRot * new Vector3(0, 0, -_distance);
             var followRot = Quaternion.Euler(_followPitch, _followYaw, 0);
             Vector3 target = _target + _switchOffset;
