@@ -156,7 +156,27 @@ namespace Orbital.Simulation
 
         public bool CanLaunch(int shell) => State.launchCooldown <= 0 && State.money >= GetLaunchCost(shell);
 
-        public bool CanClean(int shell) => State.cleanCooldown <= 0 && GetDebris(shell) >= 1;
+        public bool CanClean(int shell) =>
+            ValidShell(shell) && State.cleanCooldown <= 0 && GetDebris(shell) >= 1 && State.money >= GetCleanCost(shell);
+
+        /// <summary>Money spent per manual Clean of <paramref name="shell"/>.</summary>
+        public double GetCleanCost(int shell) => Config.shells[shell].cleanCost;
+
+        /// <summary>Money per small debris piece removed by cleanup tech in <paramref name="shell"/>.</summary>
+        public double GetAutoCleanCostPerPiece(int shell) => Config.shells[shell].autoCleanCostPerPiece;
+
+        /// <summary>
+        /// Debris per second cleanup tech actually removes in <paramref name="shell"/>: zero once there is no money
+        /// to pay for it (or nothing to remove).
+        /// </summary>
+        public double GetEffectiveCleanupRate(int shell)
+        {
+            double rate = Math.Min(Mods.cleanupRate[shell], GetUntrackedDebris(shell));
+            return rate > 0 && State.money >= GetAutoCleanCostPerPiece(shell) ? rate : 0;
+        }
+
+        /// <summary>Money per second cleanup tech is costing in <paramref name="shell"/> right now.</summary>
+        public double GetAutoCleanSpendRate(int shell) => GetEffectiveCleanupRate(shell) * GetAutoCleanCostPerPiece(shell);
 
         public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier;
 
@@ -184,12 +204,13 @@ namespace Orbital.Simulation
         }
 
         /// <summary>
-        /// Manual clean: sweeps a burst of small debris from a shell and pushes one tracked debris object into a
+        /// Manual clean: costs <see cref="GetCleanCost"/>, sweeps a burst of small debris from a shell and pushes one tracked debris object into a
         /// decaying orbit, then goes on cooldown.
         /// </summary>
         public bool Clean(int shell)
         {
             if (!ValidShell(shell) || !CanClean(shell)) return false;
+            State.money -= GetCleanCost(shell);
             double removed = RemoveUntracked(shell, GetManualCleanAmount());
             if (DeorbitTrackedDebris(shell)) removed += 1;
             State.cleanCooldown = Config.manualCleanCooldown;

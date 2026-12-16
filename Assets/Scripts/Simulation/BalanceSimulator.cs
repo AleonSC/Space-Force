@@ -90,7 +90,7 @@ namespace Orbital.Simulation
             var cfg = sim.Config;
             bool clean = strategy == BalanceStrategy.CleanupEarly;
 
-            // 1. Clean strategy clicks Clean on the riskiest shell once risk is noticeable.
+            // 1. Clean strategy clicks Clean on the riskiest shell once risk is noticeable (and it can afford it).
             if (clean)
             {
                 int worst = -1;
@@ -100,7 +100,8 @@ namespace Orbital.Simulation
                     double r = sim.GetRisk(i);
                     if (r > worstRisk) { worstRisk = r; worst = i; }
                 }
-                if (worst >= 0 && sim.Clean(worst)) result.cleans++;
+                // Cleaning costs money now: only spend when it leaves a healthy buffer for launches.
+                if (worst >= 0 && sim.State.money >= sim.GetCleanCost(worst) * 5 && sim.Clean(worst)) result.cleans++;
             }
 
             // 2. Target shell: best income per launch cost (clean strategy discounts risky shells).

@@ -523,7 +523,9 @@ namespace Orbital.UI
 
             var c = _cleanLabel.Begin();
             c.Append("<b>CLEAN</b> ").Append(cfg.shells[shell].name).Append("  <size=16>[C]</size>\n<size=18>-")
-             .AppendNumber(sim.GetManualCleanAmount()).Append(" debris</size>");
+             .AppendNumber(sim.GetManualCleanAmount()).Append(" debris  ")
+             .Append(state.money >= sim.GetCleanCost(shell) ? "<color=#ffffff>$" : "<color=#ffb0a0>$")
+             .AppendNumber(sim.GetCleanCost(shell)).Append("</color></size>");
             _cleanLabel.Commit();
 
             var a = _autoLaunch.Begin();
