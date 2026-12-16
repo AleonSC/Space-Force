@@ -57,6 +57,10 @@ namespace Orbital.Core
         [NonSerialized] public bool sweeping;
         /// <summary>Sweep time towards the next tracked object pushed down, in units of manualCleanCooldown.</summary>
         public double sweepProgress;
+        /// <summary>Milestones already celebrated (bit i = Milestones.All[i]). Cosmetic only.</summary>
+        public int milestones;
+        /// <summary>Asteroids recovered so far (for milestones).</summary>
+        public int asteroidsRecovered;
 
         /// <summary>Xorshift RNG state; stored so a loaded game continues deterministically.</summary>
         public uint rngState = 2463534242u;

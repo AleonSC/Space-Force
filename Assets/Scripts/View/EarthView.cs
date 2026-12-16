@@ -148,11 +148,16 @@ namespace Orbital.View
             {
                 bool sel = s == selected;
                 Color c = ViewColors.Risk(sim.GetRisk(s));
+                // Danger cue: past half danger the ring throbs, brighter, wider and faster as runaway nears.
+                float danger = ViewColors.DangerLevel(sim, s);
+                float throb = Mathf.InverseLerp(0.4f, 1f, danger);
+                float beat = throb > 0f ? 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * Mathf.Lerp(3f, 9f, throb)) : 0f;
                 if (sim.State.shells[s].runaway) c = Color.Lerp(c, Color.white, 0.3f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 6f)));
-                c.a = sel ? 0.55f : 0.22f;
+                else c = Color.Lerp(c, ViewColors.Danger, throb * 0.6f);
+                c.a = (sel ? 0.55f : 0.22f) + throb * (sel ? 0.35f : 0.3f) * beat;
                 _rings[s].startColor = _rings[s].endColor = c;
-                _rings[s].widthMultiplier = width * (sel ? 1.6f : 1f);
-                c.a = sel ? 0.18f : 0.06f;
+                _rings[s].widthMultiplier = width * (sel ? 1.6f : 1f) * (1f + 1.2f * throb * beat);
+                c.a = (sel ? 0.18f : 0.06f) + throb * 0.15f * beat;
                 _bandEdges[s].startColor = _bandEdges[s].endColor = c;
                 _bandEdges[s].widthMultiplier = width * 0.6f;
             }

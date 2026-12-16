@@ -57,6 +57,7 @@ namespace Orbital.Core
             LaunchPreview.Create(world.transform, controller, camera);
             LaunchCam.Create(world.transform, controller, camera);
             OrbitTracks.Create(world.transform, controller, camera);
+            GameAudio.Create(world.transform, controller, camera.Camera);
 
             UIController.Create(root.transform, controller);
         }

@@ -245,7 +245,8 @@ namespace Orbital.Simulation
         private void DoLaunch(int shell, SimEventType type)
         {
             var s = State.shells[shell];
-            State.money -= GetLaunchCost(shell);
+            double cost = GetLaunchCost(shell);
+            State.money -= cost;
             var l = PlanLaunch(shell, State.selectedFamily, State.simTime);
             l.id = State.nextId++;
             State.launches.Add(l);
@@ -253,7 +254,7 @@ namespace Orbital.Simulation
             s.totalLaunches++;
             // Separation hardware: small untracked pieces in the low shell the ascent passes through.
             AddUntracked(BandOf(Config.parkingRadius), l.family, Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier);
-            Push(type, shell, l.family, 0, l.mods, l.id, 0, SitePosition(l.t0));
+            Push(type, shell, l.family, cost, l.mods, l.id, 0, SitePosition(l.t0));
         }
 
         private void AdvanceLaunches(double now, double dt)
@@ -746,6 +747,20 @@ namespace Orbital.Simulation
             double growth = DebrisCollisionRate(s) * (Config.fragmentsPerDebrisHit - 2);
             double removal = DragRemovalRate(s) * n + GetEffectiveCleanupRate(s);
             return growth - removal;
+        }
+
+        /// <summary>
+        /// How close a shell is to the Kessler criterion, for warnings: 0 = debris shrinking or too sparse to
+        /// matter, 1 = at the runaway threshold. Ramps in with the debris count so a few pieces never alarm.
+        /// </summary>
+        public double GetRunawayPressure(int s)
+        {
+            double n = GetDebris(s);
+            if (n < 1) return 0;
+            const double Ln2 = 0.6931471805599453;
+            double threshold = n * Ln2 / Config.runawayDoublingTime;
+            double ratio = Math.Max(0, GetDebrisGrowthRate(s) / threshold);
+            return ratio * Math.Min(1, n / Config.runawayMinimumDebris);
         }
 
         private void CheckRunaway(int s)
