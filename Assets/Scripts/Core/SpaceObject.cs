@@ -7,7 +7,7 @@ namespace Orbital.Core
     {
         /// <summary>Operational satellite: station-keeps (no drag), earns income.</summary>
         Satellite,
-        /// <summary>Satellite at end of life: uncontrolled debris.</summary>
+        /// <summary>Satellite at end of life: uncontrolled debris. No drag unless it died with deorbit thrusters.</summary>
         DeadSatellite,
         /// <summary>Spent first stage.</summary>
         Booster,
