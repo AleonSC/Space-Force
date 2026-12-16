@@ -98,19 +98,19 @@ namespace Orbital.Core
                 {
                     name = "LEO", launchCost = 10, launchCostGrowth = 1.085, incomePerSatellite = 1,
                     satelliteLifespan = 240, launchDebris = 4, capacity = 700, collisionRate = 1.9,
-                    dragDecayPerSecond = 0.0058, ringRadius = 1.95f, visualOrbitPeriod = 9f
+                    dragDecayPerSecond = 0.0058, ringRadius = 1.95f
                 },
                 new ShellConfig
                 {
                     name = "MEO", launchCost = 500, launchCostGrowth = 1.09, incomePerSatellite = 12,
                     satelliteLifespan = 480, launchDebris = 4, capacity = 2000, collisionRate = 0.75,
-                    dragDecayPerSecond = 0.0008, ringRadius = 3.0f, visualOrbitPeriod = 20f
+                    dragDecayPerSecond = 0.0008, ringRadius = 3.0f
                 },
                 new ShellConfig
                 {
                     name = "GEO", launchCost = 25000, launchCostGrowth = 1.12, incomePerSatellite = 150,
                     satelliteLifespan = 900, launchDebris = 5, capacity = 2500, collisionRate = 0.5,
-                    dragDecayPerSecond = 0, ringRadius = 4.2f, visualOrbitPeriod = 40f
+                    dragDecayPerSecond = 0, ringRadius = 4.2f
                 },
             };
         }

@@ -4,30 +4,52 @@ using UnityEngine;
 namespace Orbital.View
 {
     /// <summary>
-    /// Visualises one shell: pooled satellite sprites and a debris cloud drawn through a ParticleSystem
-    /// via SetParticles (no emission, no per-frame allocation). Display counts are capped
-    /// (<see cref="MaxSatelliteSprites"/>, <see cref="MaxDebrisParticles"/>) and scaled from the real counts.
-    /// Untracked debris is drawn dim grey, tracked debris red.
+    /// Visualises one shell. Satellites are pooled sprites on circular Kepler orbits; debris is a
+    /// ParticleSystem driven by SetParticles where every piece follows its own ellipse (angular speed
+    /// varies with radius per Kepler's second law). Display counts are capped and scaled from the real counts.
+    ///
+    /// Continuity with the simulation (which changes counts instantly):
+    ///  - Launch: a satellite slot is held hidden ("pending") until the rocket delivers it; the revealed slot is
+    ///    re-phased to appear exactly where the payload was released.
+    ///  - Loss (collision / expiry / deorbit): the top visible slot vanishes and its orbit is handed to a
+    ///    "ghost" (still drawn, waiting for the impactor) or to a free-flying physics body.
     /// </summary>
     public sealed class ShellView : MonoBehaviour
     {
-        public const int MaxSatelliteSprites = 80;
+        public const int MaxSatelliteSprites = 150;
         public const int MaxDebrisParticles = 500;
-        /// <summary>Real debris up to this count is drawn 1:1; above it the display compresses towards the cap.</summary>
+        public const int MaxGhosts = 24;
         private const int LinearDebrisDisplay = 300;
+        private const float SatelliteScale = 0.8f;
 
         private GameController _controller;
         private int _shell;
         private float _radius;
-        private float _angularSpeed;
 
-        private SpriteRenderer[] _satSprites;
-        private float[] _satAngle0, _satRadius;
-        private int _activeSats;
+        // Satellite slots: angle(t) = phase + omega * t
+        private SpriteRenderer[] _sats;
+        private float[] _satPhase, _satRadius, _satOmega;
+        private int _visible;   // slots drawn last frame
+        private int _cursor;    // top slot not yet detached this frame
+        private int _pending;   // launched in the sim but still riding a rocket
 
+        // Ghosts: satellites already destroyed in the sim, still drawn until the impactor arrives.
+        private SpriteRenderer[] _ghosts;
+        private float[] _ghostPhase, _ghostRadius, _ghostOmega;
+        private bool[] _ghostActive;
+
+        // Debris: each piece on its own ellipse (semi-latus rectum p, eccentricity e, periapsis argument w).
         private ParticleSystem _debrisSystem;
         private ParticleSystem.Particle[] _particles;
-        private float[] _debrisAngle0, _debrisRadius, _debrisSpeed;
+        private float[] _dTheta, _dP, _dE, _dW;
+        private Vector2[] _dPos, _dVel;
+        private int _debrisShown;
+
+        public int Shell => _shell;
+        public float Radius => _radius;
+        public int VisibleSatellites => _visible;
+        public int VisibleDebris => _debrisShown;
+        public static float Now => Time.unscaledTime;
 
         public static ShellView Create(Transform parent, GameController controller, int shell)
         {
@@ -50,39 +72,57 @@ namespace Orbital.View
         {
             _controller = controller;
             _shell = shell;
-            var cfg = controller.Config.shells[shell];
-            _radius = cfg.ringRadius;
-            _angularSpeed = Mathf.PI * 2f / Mathf.Max(1f, cfg.visualOrbitPeriod);
-            // Deterministic per-shell randomness so layouts are stable between sessions.
+            _radius = controller.Config.shells[shell].ringRadius;
             var rng = new System.Random(1000 + shell);
 
-            // Satellites
-            _satSprites = new SpriteRenderer[MaxSatelliteSprites];
-            _satAngle0 = new float[MaxSatelliteSprites];
+            _sats = new SpriteRenderer[MaxSatelliteSprites];
+            _satPhase = new float[MaxSatelliteSprites];
             _satRadius = new float[MaxSatelliteSprites];
+            _satOmega = new float[MaxSatelliteSprites];
             const float golden = 2.39996323f;
             for (int i = 0; i < MaxSatelliteSprites; i++)
             {
-                var sgo = new GameObject("Sat");
-                sgo.transform.SetParent(transform, false);
-                sgo.transform.localScale = Vector3.one * 0.1f;
-                var sr = sgo.AddComponent<SpriteRenderer>();
-                sr.sprite = ProceduralSprites.Circle;
-                sr.color = ViewColors.Satellite;
-                sr.sortingOrder = 3;
-                sgo.SetActive(false);
-                _satSprites[i] = sr;
-                _satAngle0[i] = i * golden;
-                _satRadius[i] = _radius + (float)(rng.NextDouble() - 0.5) * 0.12f;
+                _sats[i] = NewSatSprite("Sat");
+                _satPhase[i] = i * golden;
+                SetSlotRadius(i, _radius + (float)(rng.NextDouble() - 0.5) * 0.1f);
             }
 
-            // Debris particle system (driven entirely by SetParticles).
+            _ghosts = new SpriteRenderer[MaxGhosts];
+            _ghostPhase = new float[MaxGhosts];
+            _ghostRadius = new float[MaxGhosts];
+            _ghostOmega = new float[MaxGhosts];
+            _ghostActive = new bool[MaxGhosts];
+            for (int i = 0; i < MaxGhosts; i++) _ghosts[i] = NewSatSprite("Ghost");
+
+            BuildDebris(rng);
+        }
+
+        private SpriteRenderer NewSatSprite(string name)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            go.transform.localScale = Vector3.one * SatelliteScale;
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralSprites.Satellite;
+            sr.sortingOrder = 3;
+            go.SetActive(false);
+            return sr;
+        }
+
+        private void SetSlotRadius(int i, float r)
+        {
+            _satRadius[i] = r;
+            _satOmega[i] = OrbitalMechanics.AngularSpeed(r);
+        }
+
+        private void BuildDebris(System.Random rng)
+        {
             var dgo = new GameObject("Debris");
             dgo.transform.SetParent(transform, false);
             _debrisSystem = dgo.AddComponent<ParticleSystem>();
             _debrisSystem.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = _debrisSystem.main;
-            main.loop = true; // keep the system 'playing' forever; emission is off so it never spawns
+            main.loop = true; // stays "playing" forever; emission is off so it never spawns on its own
             main.playOnAwake = false;
             main.maxParticles = MaxDebrisParticles;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
@@ -95,61 +135,184 @@ namespace Orbital.View
             var psr = dgo.GetComponent<ParticleSystemRenderer>();
             psr.sharedMaterial = ProceduralSprites.MaterialWithTexture(ProceduralSprites.Circle.texture, "Debris");
             psr.sortingOrder = 2;
-            psr.renderMode = ParticleSystemRenderMode.Billboard;
 
             _particles = new ParticleSystem.Particle[MaxDebrisParticles];
-            _debrisAngle0 = new float[MaxDebrisParticles];
-            _debrisRadius = new float[MaxDebrisParticles];
-            _debrisSpeed = new float[MaxDebrisParticles];
+            _dTheta = new float[MaxDebrisParticles];
+            _dP = new float[MaxDebrisParticles];
+            _dE = new float[MaxDebrisParticles];
+            _dW = new float[MaxDebrisParticles];
+            _dPos = new Vector2[MaxDebrisParticles];
+            _dVel = new Vector2[MaxDebrisParticles];
             for (int i = 0; i < MaxDebrisParticles; i++)
             {
-                _debrisAngle0[i] = (float)(rng.NextDouble() * Mathf.PI * 2);
-                // Debris spreads wider than the satellite band; inclined/eccentric pieces drift at different rates.
-                _debrisRadius[i] = _radius + (float)((rng.NextDouble() + rng.NextDouble() - 1.0) * 0.28);
-                _debrisSpeed[i] = _angularSpeed * (float)(0.6 + rng.NextDouble() * 0.8);
-                _particles[i].startSize = 0.03f + (float)rng.NextDouble() * 0.04f;
+                // Semi-major axis spread around the ring, small eccentricities: a realistic debris torus.
+                float a = _radius + (float)((rng.NextDouble() + rng.NextDouble() - 1.0) * 0.3);
+                float e = (float)(rng.NextDouble() * rng.NextDouble()) * 0.12f;
+                _dE[i] = e;
+                _dP[i] = a * (1 - e * e);
+                _dW[i] = (float)(rng.NextDouble() * Mathf.PI * 2);
+                _dTheta[i] = (float)(rng.NextDouble() * Mathf.PI * 2);
+                _particles[i].startSize = 0.025f + (float)rng.NextDouble() * 0.04f;
                 _particles[i].startLifetime = 1000f;
                 _particles[i].remainingLifetime = 1000f;
             }
             _debrisSystem.Play();
         }
 
+        // ------------------------------------------------------------------ queries for other views
+
+        public Vector2 SlotPosition(int slot, float time)
+        {
+            float a = _satPhase[slot] + _satOmega[slot] * time;
+            return OrbitalMechanics.Polar(a, _satRadius[slot]);
+        }
+
+        public Vector2 SlotVelocity(int slot, float time)
+        {
+            float a = _satPhase[slot] + _satOmega[slot] * time;
+            return OrbitalMechanics.Prograde(a) * (_satOmega[slot] * _satRadius[slot]);
+        }
+
+        public Vector2 GhostPosition(int ghost, float time) =>
+            OrbitalMechanics.Polar(_ghostPhase[ghost] + _ghostOmega[ghost] * time, _ghostRadius[ghost]);
+
+        public Vector2 GhostVelocity(int ghost, float time) =>
+            OrbitalMechanics.Prograde(_ghostPhase[ghost] + _ghostOmega[ghost] * time) * (_ghostOmega[ghost] * _ghostRadius[ghost]);
+
+        /// <summary>Current position/velocity of a displayed debris particle (last frame).</summary>
+        public void DebrisState(int index, out Vector2 pos, out Vector2 vel)
+        {
+            pos = _dPos[index];
+            vel = _dVel[index];
+        }
+
+        // ------------------------------------------------------------------ continuity hooks
+
+        /// <summary>Called on a launch event (the sim already counts the new satellite). Returns false if the
+        /// satellite would not be drawn anyway (display cap), in which case nothing is held back.</summary>
+        public bool TryReserveArrival()
+        {
+            int count = _controller.State.shells[_shell].SatelliteCount;
+            if (count > MaxSatelliteSprites) return false;
+            _pending++;
+            return true;
+        }
+
+        /// <summary>The rocket released its payload at pos: reveal the held slot exactly there.</summary>
+        public void CompleteArrival(Vector2 pos)
+        {
+            if (_pending <= 0) return;
+            int count = Mathf.Min(_controller.State.shells[_shell].SatelliteCount, MaxSatelliteSprites);
+            int idx = count - _pending; // first hidden slot
+            _pending--;
+            if (idx < 0 || idx >= MaxSatelliteSprites) return;
+            SetSlotRadius(idx, pos.magnitude);
+            _satPhase[idx] = Mathf.Atan2(pos.y, pos.x) - _satOmega[idx] * Now;
+        }
+
+        /// <summary>
+        /// A satellite left this shell in the sim this frame. Returns the orbit of the slot that stops being drawn
+        /// (the top one), so a ghost or physics body can take over seamlessly. Above the display cap no slot
+        /// disappears, so a random slot's orbit is copied instead.
+        /// </summary>
+        public bool DetachSatellite(System.Random rng, out float phase, out float radius, out float omega)
+        {
+            phase = radius = omega = 0;
+            if (_cursor <= 0) return false;
+            int count = _controller.State.shells[_shell].SatelliteCount;
+            int stillVisible = Mathf.Clamp(Mathf.Min(count, MaxSatelliteSprites) - _pending, 0, MaxSatelliteSprites);
+            int idx;
+            if (stillVisible >= _cursor) idx = rng.Next(_cursor);
+            else idx = --_cursor;
+            phase = _satPhase[idx];
+            radius = _satRadius[idx];
+            omega = _satOmega[idx];
+            return true;
+        }
+
+        public int AddGhost(float phase, float radius, float omega)
+        {
+            for (int i = 0; i < MaxGhosts; i++)
+            {
+                if (_ghostActive[i]) continue;
+                _ghostActive[i] = true;
+                _ghostPhase[i] = phase;
+                _ghostRadius[i] = radius;
+                _ghostOmega[i] = omega;
+                _ghosts[i].color = Color.white;
+                _ghosts[i].gameObject.SetActive(true);
+                return i;
+            }
+            return -1;
+        }
+
+        public void RemoveGhost(int ghost)
+        {
+            if (ghost < 0 || !_ghostActive[ghost]) return;
+            _ghostActive[ghost] = false;
+            _ghosts[ghost].gameObject.SetActive(false);
+        }
+
+        /// <summary>Picks a random drawn satellite slot (for dodge animations).</summary>
+        public int RandomVisibleSlot(System.Random rng) => _visible > 0 ? rng.Next(_visible) : -1;
+
+        // ------------------------------------------------------------------ rendering
+
         private void LateUpdate()
         {
             var sim = _controller.Sim;
             var state = sim.State.shells[_shell];
-            float time = Time.unscaledTime;
+            float time = Now;
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
 
-            // ---- Satellites (pooled sprites; SetActive only when the visible count changes)
-            int wantSats = Mathf.Min(state.SatelliteCount, MaxSatelliteSprites);
-            if (wantSats != _activeSats)
+            // Satellites
+            int want = Mathf.Clamp(Mathf.Min(state.SatelliteCount, MaxSatelliteSprites) - _pending, 0, MaxSatelliteSprites);
+            if (want != _visible)
             {
-                for (int i = Mathf.Min(wantSats, _activeSats); i < Mathf.Max(wantSats, _activeSats); i++)
-                    _satSprites[i].gameObject.SetActive(i < wantSats);
-                _activeSats = wantSats;
+                for (int i = Mathf.Min(want, _visible); i < Mathf.Max(want, _visible); i++)
+                    _sats[i].gameObject.SetActive(i < want);
+                _visible = want;
             }
-            float baseAngle = time * _angularSpeed;
-            for (int i = 0; i < _activeSats; i++)
-            {
-                float a = _satAngle0[i] + baseAngle;
-                _satSprites[i].transform.localPosition = new Vector3(Mathf.Cos(a) * _satRadius[i], Mathf.Sin(a) * _satRadius[i], 0);
-            }
+            _cursor = _visible;
+            for (int i = 0; i < _visible; i++)
+                PlaceSat(_sats[i].transform, _satPhase[i] + _satOmega[i] * time, _satRadius[i]);
+            for (int i = 0; i < MaxGhosts; i++)
+                if (_ghostActive[i]) PlaceSat(_ghosts[i].transform, _ghostPhase[i] + _ghostOmega[i] * time, _ghostRadius[i]);
 
-            // ---- Debris
+            // Debris on Kepler ellipses: r = p / (1 + e cos(theta - w)), dtheta/dt = sqrt(mu p) / r^2.
             int count = DisplayedDebris(state.debris);
+            _debrisShown = count;
             int tracked = Mathf.RoundToInt(count * (float)sim.Mods.trackedFraction);
             Color32 trackedColor = ViewColors.DebrisTracked;
             Color32 untrackedColor = ViewColors.DebrisUntracked;
-            Vector3 origin = transform.position;
             for (int i = 0; i < count; i++)
             {
-                float a = _debrisAngle0[i] + time * _debrisSpeed[i];
-                float r = _debrisRadius[i];
-                _particles[i].position = origin + new Vector3(Mathf.Cos(a) * r, Mathf.Sin(a) * r, 0);
+                float p = _dP[i], e = _dE[i];
+                float cos = Mathf.Cos(_dTheta[i] - _dW[i]);
+                float r = p / (1f + e * cos);
+                float h = Mathf.Sqrt(OrbitalMechanics.Mu * p);
+                float thetaDot = h / (r * r);
+                _dTheta[i] += thetaDot * dt;
+                float th = _dTheta[i];
+                float c = Mathf.Cos(th), s = Mathf.Sin(th);
+                var pos = new Vector2(c * r, s * r);
+                // Velocity: radial component mu/h * e sin(nu), tangential h / r.
+                float vr = OrbitalMechanics.Mu / h * e * Mathf.Sin(th - _dW[i]);
+                float vt = h / r;
+                _dPos[i] = pos;
+                _dVel[i] = new Vector2(c * vr - s * vt, s * vr + c * vt);
+                _particles[i].position = pos;
                 _particles[i].startColor = i < tracked ? trackedColor : untrackedColor;
                 _particles[i].remainingLifetime = 1000f;
             }
             _debrisSystem.SetParticles(_particles, count);
+        }
+
+        private static void PlaceSat(Transform t, float angle, float radius)
+        {
+            t.SetPositionAndRotation(
+                new Vector3(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius, 0),
+                Quaternion.Euler(0, 0, angle * Mathf.Rad2Deg)); // panels along the radius (gravity-gradient attitude)
         }
     }
 }

@@ -8,6 +8,7 @@ namespace Orbital.Core
     /// tick rate from real time, applies offline progress on start, autosaves, and is the single entry point
     /// for player commands (the UI never touches GameState directly).
     /// </summary>
+    [DefaultExecutionOrder(-100)] // tick the sim before views consume its events
     public sealed class GameController : MonoBehaviour
     {
         /// <summary>Max ticks per frame, so a long hitch cannot cause a spiral of death.</summary>

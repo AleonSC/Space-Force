@@ -29,10 +29,8 @@ namespace Orbital.Core
         public double dragDecayPerSecond = 0.003;
 
         // ---- View only ----
-        /// <summary>Ring radius in world units.</summary>
+        /// <summary>Ring radius in world units. Visual orbital speed follows from Kepler's law (see View.OrbitalMechanics).</summary>
         public float ringRadius = 2f;
-        /// <summary>Seconds for a satellite to complete one visual orbit.</summary>
-        public float visualOrbitPeriod = 12f;
 
         public ShellConfig Clone() => (ShellConfig)MemberwiseClone();
     }

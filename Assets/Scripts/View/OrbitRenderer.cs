@@ -10,7 +10,7 @@ namespace Orbital.View
     public sealed class OrbitRenderer : MonoBehaviour
     {
         private const int RingSegments = 128;
-        public const float EarthRadius = 1.2f;
+        public const float EarthRadius = OrbitalMechanics.EarthRadius;
 
         private GameController _controller;
         private LineRenderer[] _rings;

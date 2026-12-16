@@ -16,12 +16,21 @@ Assets/Scripts/
                GameState, ShellState, SimEvent, SimEventBuffer, NumberFormatter, CharBuffer,
                SaveSystem, GameController, Bootstrap
   Simulation/  SimulationService (pure, 10 ticks/s), Modifiers, BalanceSimulator, BalanceTargets
-  View/        ProceduralSprites, CameraRig, OrbitRenderer, ShellView, EffectsPool, LaunchView, ViewColors
+  View/        OrbitalMechanics, PhysicsBodies, ParticleFx, VisualEventRouter, ShellView, LaunchView,
+               CollisionView, CleanupBeams, OrbitRenderer, CameraRig, ProceduralSprites, PixelCanvas, ViewColors
   UI/          UIFactory, UIController, BufferedText, ShellStatsRow, UpgradeRow, EventLogView
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter
   Tests/       SimulationTests, SaveSystemTests (EditMode)
 ```
 `Core` and `Simulation` use no Unity APIs at runtime, except `GameConfig` being a ScriptableObject, and the Unity-only `SaveSystem`, `GameController` and `Bootstrap`. Views and UI only read state; commands go through `GameController`.
+
+## Visual physics
+The world view has its own gravity model (`OrbitalMechanics`, Earth at the origin), so ring speeds follow Kepler's third law. The simulation's events are replayed as physical action:
+- **Launches**: multi-stage rockets fly a gravity turn and reach orbital speed at the ring. The first stage separates and falls back, burning up on reentry. The fairing halves peel away. The payload is released into its satellite slot, and the spent upper stage drifts off as debris.
+- **Collisions**: an impactor streaks in on a crossing path and hits the actual satellite. Fragments break off with real momentum and spread into new orbits; some reenter.
+- **Other events**: dodges show an avoidance burn and a near miss. Expired satellites tumble dead in orbit. Deorbit tech fires a retro-burn and the satellite reenters. Cleaning fires laser beams at individual debris pieces.
+- **Debris**: each piece follows its own ellipse.
+The simulation stays the single source of truth; these visuals never change it.
 
 ## Tools menu
 - **Tools > Orbital > Run Balance Sim**: runs both scripted strategies headlessly and logs money, debris, risk and runaway timing at 2/5/15/30 minutes, plus PASS/FAIL for each balance target.

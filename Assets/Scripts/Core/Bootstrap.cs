@@ -33,10 +33,15 @@ namespace Orbital.Core
             var world = new GameObject("World");
             world.transform.SetParent(root.transform, false);
             OrbitRenderer.Create(world.transform, controller);
-            for (int i = 0; i < config.shells.Length; i++)
-                ShellView.Create(world.transform, controller, i);
-            EffectsPool.Create(world.transform, controller);
-            LaunchView.Create(world.transform, controller);
+            var fx = ParticleFx.Create(world.transform);
+            var bodies = PhysicsBodies.Create(world.transform, fx);
+            var shells = new ShellView[config.shells.Length];
+            for (int i = 0; i < shells.Length; i++)
+                shells[i] = ShellView.Create(world.transform, controller, i);
+            var launches = LaunchView.Create(world.transform, controller, shells, bodies, fx);
+            var collisions = CollisionView.Create(world.transform, shells, bodies, fx);
+            var beams = CleanupBeams.Create(world.transform, shells, fx, s => controller.Sim.Mods.cleanupRate[s]);
+            VisualEventRouter.Create(world.transform, controller, shells, launches, collisions, beams, bodies, fx);
 
             UIController.Create(root.transform, controller);
         }
