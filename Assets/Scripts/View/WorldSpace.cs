@@ -45,6 +45,38 @@ namespace Orbital.View
             return m;
         }
 
+        /// <summary>Switches a Standard material to its "Fade" mode (lit and alpha-blended, e.g. clouds).</summary>
+        public static Material MakeFade(Material m)
+        {
+            if (!m.HasProperty("_Mode")) return m;
+            m.SetFloat("_Mode", 2);
+            m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            m.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            m.SetInt("_ZWrite", 0);
+            m.DisableKeyword("_ALPHATEST_ON");
+            m.EnableKeyword("_ALPHABLEND_ON");
+            m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            return m;
+        }
+
+        /// <summary>Radial texture: alpha follows <paramref name="profile"/>(r) for r = 0 (centre) .. 1 (edge).</summary>
+        public static Texture2D Radial(string name, int size, System.Func<float, float> profile)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, name = name };
+            var px = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float dx = (x + 0.5f) / size * 2 - 1, dy = (y + 0.5f) / size * 2 - 1;
+                float a = Mathf.Clamp01(profile(Mathf.Sqrt(dx * dx + dy * dy)));
+                px[y * size + x] = new Color32(255, 255, 255, (byte)(a * 255));
+            }
+            tex.SetPixels32(px);
+            tex.Apply(true);
+            return tex;
+        }
+
         /// <summary>Unlit alpha-blended material (lines, glows, particles).</summary>
         public static Material Unlit(Color color, Texture texture = null)
         {
