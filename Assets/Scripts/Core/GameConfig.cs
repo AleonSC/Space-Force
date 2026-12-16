@@ -122,6 +122,26 @@ namespace Orbital.Core
         public double sustainabilityExponent = 2;
         public double sustainabilityMinimum = 0.1;
 
+        [Header("Asteroids and recovery missions")]
+        [Tooltip("Seconds between asteroid arrivals (random in this range).")]
+        public double asteroidIntervalMin = 40, asteroidIntervalMax = 80;
+        public int maxAsteroids = 4;
+        [Tooltip("Seconds an asteroid falls in before it is captured (it cannot be met before).")]
+        public double asteroidFallTime = 20;
+        [Tooltip("Seconds a captured asteroid stays in orbit before it leaves again.")]
+        public double asteroidStayMin = 180, asteroidStayMax = 360;
+        [Tooltip("Chance an asteroid is captured in each shell (LEO, MEO, GEO).")]
+        public double[] asteroidShellWeights = { 0.45, 0.4, 0.15 };
+        [Tooltip("Highest inclination of a captured asteroid (degrees); some arrive retrograde.")]
+        public double asteroidMaxInclination = 70;
+        public double asteroidRetrogradeChance = 0.15;
+        [Tooltip("Mission cost as a multiple of the base launch cost of the shell the ship flies to.")]
+        public double recoveryCostFactor = 2;
+        [Tooltip("Reward as a multiple of the base launch cost of the asteroid's shell (random in this range).")]
+        public double asteroidRewardMin = 6, asteroidRewardMax = 12;
+        [Tooltip("A recovery ship grabs its asteroid within this fraction of the asteroid's orbit radius.")]
+        public double recoveryCaptureFraction = 0.035;
+
         [Header("Upgrades")]
         public UpgradeDefinition[] upgrades = CreateDefaultUpgrades();
 

@@ -69,6 +69,7 @@ namespace Orbital.Simulation
             int maxId = 0;
             foreach (var o in State.objects) maxId = Math.Max(maxId, o.id);
             foreach (var l in State.launches) maxId = Math.Max(maxId, Math.Max(l.id, l.rocketId));
+            foreach (var a in State.asteroids) maxId = Math.Max(maxId, a.id);
             State.nextId = Math.Max(State.nextId, maxId + 1);
 
             EnsureCapacity(State.objects.Count);
@@ -192,7 +193,7 @@ namespace Orbital.Simulation
         /// <summary>The transfer orbit of a planned or active launch (perigee at main-engine cut-off).</summary>
         public OrbitalElements TransferOrbit(LaunchRecord l)
         {
-            double rp = Config.parkingRadius, ra = Config.shells[l.shell].ringRadius;
+            double rp = Config.parkingRadius, ra = l.IsRecovery ? l.apogeeRadius : Config.shells[l.shell].ringRadius;
             var el = new OrbitalElements
             {
                 a = 0.5 * (rp + ra), e = (ra - rp) / (ra + rp), i = l.inclination, raan = l.raan,
@@ -227,7 +228,8 @@ namespace Orbital.Simulation
             }
             _deadCount = 0;
 
-            AdvanceLaunches(now);
+            StepAsteroids(now, dt);
+            AdvanceLaunches(now, dt);
             DragAndLifetimes(now, dt);
             UpdateFlux();
             if (conjunctions) Conjunctions(now, dt);
@@ -254,7 +256,7 @@ namespace Orbital.Simulation
             Push(type, shell, l.family, 0, l.mods, l.id, 0, SitePosition(l.t0));
         }
 
-        private void AdvanceLaunches(double now)
+        private void AdvanceLaunches(double now, double dt)
         {
             var launches = State.launches;
             for (int k = 0; k < launches.Count; k++)
@@ -302,6 +304,11 @@ namespace Orbital.Simulation
                     r.mass -= 2 * Config.fairingMass;
                     l.phase = 2;
                     Push(SimEventType.FairingJettison, l.shell, 0, 0, l.mods, l.id, 0, p);
+                }
+                if (l.IsRecovery)
+                {
+                    if (l.phase >= 1 && StepRecovery(l, ri, now, dt)) launches.RemoveAt(k--);
+                    continue;
                 }
                 if (l.phase >= 1 && now >= l.arrivalTime)
                 {
@@ -874,7 +881,8 @@ namespace Orbital.Simulation
                 if (o.kind == ObjectKind.Satellite) _satellites[o.shell]++;
                 else if (o.kind != ObjectKind.Rocket) _trackedDebris[o.shell]++;
             }
-            foreach (var l in State.launches) _inFlight[l.shell]++;
+            foreach (var l in State.launches)
+                if (!l.IsRecovery) _inFlight[l.shell]++;
         }
     }
 }

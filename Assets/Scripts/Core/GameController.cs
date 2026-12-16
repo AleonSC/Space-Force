@@ -46,6 +46,92 @@ namespace Orbital.Core
         /// <summary>UI intent: draw the orbit path of every satellite in the selected band.</summary>
         public bool ShowOrbits { get; set; }
 
+        // ---------------------------------------------------------------- recovery mission planner (UI intents)
+
+        /// <summary>The recovery planner is open: views draw the planned flight to the target asteroid.</summary>
+        public bool RecoveryMode { get; set; }
+        /// <summary>Target asteroid id, or -1.</summary>
+        public int RecoveryTarget { get; private set; } = -1;
+        /// <summary>Planned launch time (sim time). Kept no earlier than now: a past time means "launch now".</summary>
+        public double RecoveryLaunchAt { get; set; }
+        /// <summary>Planned inclination (radians), parking coast (seconds) and transfer apoapsis (Earth radii).</summary>
+        public double RecoveryInclination { get; set; }
+        public double RecoveryCoast { get; set; }
+        public double RecoveryApogee { get; set; }
+        /// <summary>Latest window search: its miss distance (infinity if none ran since the last target change).</summary>
+        public double RecoveryWindowMiss { get; private set; } = double.PositiveInfinity;
+
+        /// <summary>Furthest ahead the planner schedules launches (one Earth turn: every plane comes round once).</summary>
+        public double RecoveryHorizon => Config.earthRotationPeriod;
+
+        public bool TryGetRecoveryTarget(out Asteroid asteroid)
+        {
+            asteroid = null;
+            return RecoveryTarget >= 0 && Sim.TryGetAsteroid(RecoveryTarget, out asteroid);
+        }
+
+        /// <summary>The flight the current settings would fly (what the preview draws and the launch uses).</summary>
+        public LaunchRecord PlanRecovery() =>
+            Sim.PlanRecovery(RecoveryTarget, System.Math.Max(State.simTime, RecoveryLaunchAt), RecoveryInclination, RecoveryApogee, RecoveryCoast);
+
+        /// <summary>Targets an asteroid and resets the plan: launch now, its inclination (as near as the site allows), no coast, its altitude.</summary>
+        public void SelectRecoveryTarget(int asteroidId)
+        {
+            if (!Sim.TryGetAsteroid(asteroidId, out var a)) { RecoveryTarget = -1; return; }
+            RecoveryTarget = asteroidId;
+            RecoveryLaunchAt = State.simTime;
+            RecoveryInclination = System.Math.Max(Sim.MinRecoveryInclination, System.Math.Min(Sim.MaxRecoveryInclination, a.orbit.i));
+            RecoveryCoast = 0;
+            RecoveryApogee = a.orbit.a;
+            RecoveryWindowMiss = double.PositiveInfinity;
+        }
+
+        /// <summary>Next (+1) or previous (-1) asteroid in the sky, in list order.</summary>
+        public void CycleRecoveryTarget(int dir)
+        {
+            var list = State.asteroids;
+            if (list.Count == 0) { RecoveryTarget = -1; return; }
+            int at = -1;
+            for (int i = 0; i < list.Count; i++)
+                if (list[i].id == RecoveryTarget) { at = i; break; }
+            int next = at < 0 ? 0 : ((at + dir) % list.Count + list.Count) % list.Count;
+            SelectRecoveryTarget(list[next].id);
+        }
+
+        public void NudgeRecoveryLaunch(double seconds) =>
+            RecoveryLaunchAt = System.Math.Max(State.simTime, System.Math.Min(State.simTime + RecoveryHorizon, System.Math.Max(State.simTime, RecoveryLaunchAt) + seconds));
+
+        public void NudgeRecoveryInclination(double radians) =>
+            RecoveryInclination = System.Math.Max(Sim.MinRecoveryInclination, System.Math.Min(Sim.MaxRecoveryInclination, RecoveryInclination + radians));
+
+        /// <summary>Coast wraps round the parking orbit (a full turn is the same as none).</summary>
+        public void NudgeRecoveryCoast(double seconds)
+        {
+            double p = Sim.ParkingPeriod;
+            RecoveryCoast = ((RecoveryCoast + seconds) % p + p) % p;
+        }
+
+        public void NudgeRecoveryApogee(double factor) =>
+            RecoveryApogee = System.Math.Max(Sim.MinRecoveryApogee, System.Math.Min(Sim.MaxRecoveryApogee, RecoveryApogee * factor));
+
+        /// <summary>
+        /// Window search: sets the launch time to the one in the next Earth turn whose flight passes closest to the
+        /// target, keeping the player's inclination, coast and apoapsis.
+        /// </summary>
+        public void FindRecoveryWindow()
+        {
+            if (!TryGetRecoveryTarget(out var a)) return;
+            double now = State.simTime + 0.5; // a moment ahead, so the window has not slipped by the time it is used
+            RecoveryLaunchAt = Sim.FindBestLaunchTime(a, RecoveryInclination, RecoveryApogee, RecoveryCoast, now, now + RecoveryHorizon, 0.5, out double miss);
+            RecoveryWindowMiss = miss;
+        }
+
+        public bool LaunchRecovery()
+        {
+            if (!TryGetRecoveryTarget(out _)) return false;
+            return Sim.LaunchRecovery(RecoveryTarget, System.Math.Max(State.simTime, RecoveryLaunchAt), RecoveryInclination, RecoveryApogee, RecoveryCoast);
+        }
+
         /// <summary>Pause menu open: no ticks, no autosave.</summary>
         public bool Paused { get; set; }
 
@@ -76,6 +162,8 @@ namespace Orbital.Core
         private void Update()
         {
             if (Sim == null) return;
+            if (RecoveryTarget >= 0 && !Sim.TryGetAsteroid(RecoveryTarget, out _)) RecoveryTarget = -1; // recovered or gone
+            if (RecoveryMode && RecoveryTarget < 0 && State.asteroids.Count > 0) CycleRecoveryTarget(1);
 
             // Fixed-timestep accumulator, independent of frame rate and Time.timeScale.
             if (Paused) { _accumulator = 0; return; } // pause menu open: the world stands still

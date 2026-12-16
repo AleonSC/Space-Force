@@ -1,54 +1,50 @@
+using System.Collections.Generic;
 using Orbital.Core;
+using Orbital.Physics;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 namespace Orbital.View
 {
     /// <summary>
-    /// Random 3D asteroids that drift in from just beyond the edge of the current view, fall towards Earth and
-    /// get captured into orbit. Entry speed sets how deep they go: each rock is aimed so its periapsis is lower
-    /// the faster it arrives (slow ones settle out near the view's edge, fast ones dive close to Earth). At
-    /// periapsis a short capture phase bleeds off the excess speed, shedding dust, and leaves it on a
-    /// near-circular orbit at that depth. Runs on game time (follows pause and game speed).
-    /// Purely cosmetic: does not touch the simulation.
+    /// Draws the simulation's asteroids (<see cref="GameState.asteroids"/>). Before its capture time an asteroid
+    /// falls in on a hyperbolic path that ends exactly at the start of its orbit (integrated backwards from that
+    /// point, so it always arrives where the simulation says), then a short capture phase blends it onto its orbit,
+    /// shedding dust. It shrinks away before it leaves. Runs on render time (follows pause and game speed).
     /// </summary>
     public sealed class AsteroidView : MonoBehaviour
     {
-        private const int MaxAsteroids = 32;
+        private const int MaxDrawn = 64;
         private const int Variants = 4;
-        /// <summary>Entry speed as a multiple of circular speed at the spawn radius.</summary>
-        private const float MinSpeedFactor = 1.0f, MaxSpeedFactor = 1.9f;
-        /// <summary>Capture radius for the slowest arrival, as a fraction of the spawn radius.</summary>
-        private const float HighestOrbitFraction = 0.75f;
-        /// <summary>Lowest capture radius (just above the reentry altitude).</summary>
-        private const float LowestOrbit = 1.08f;
-        private const float MinSpawnInterval = 1.2f, MaxSpawnInterval = 3.5f;
         private const float CaptureDuration = 1.6f;
-        private const float GrowTime = 1f, FadeTime = 1.5f;
+        private const float GrowTime = 1f, FadeTime = 3f;
+        private const int MaxSubsteps = 4096;
 
-        private enum Phase { Inactive, Incoming, Capturing, Orbiting, Leaving }
-
-        private struct Rock
+        /// <summary>The fall-in path of one asteroid: a leapfrog integration, stepped to the render time.</summary>
+        private sealed class Rock
         {
             public Vector3 pos, vel, spinAxis;
-            public float spin, spinRate, sizePx, age, phaseTime, prevRadialSpeed;
+            public double time;
+            public float spinRate, sizePx;
             public int variant;
-            public Phase phase;
         }
 
         private GameController _controller;
         private OrbitCamera _camera;
         private EffectsView _fx;
-        private readonly Rock[] _rocks = new Rock[MaxAsteroids];
-        private readonly System.Random _rng = new System.Random();
+        private readonly Dictionary<int, Rock> _rocks = new Dictionary<int, Rock>();
+        private readonly List<int> _stale = new List<int>();
+        private readonly Dictionary<int, Vector3> _drawn = new Dictionary<int, Vector3>();
         private Mesh[] _meshes;
         private Material _material;
         private readonly Matrix4x4[][] _matrices = new Matrix4x4[Variants][];
         private readonly int[] _counts = new int[Variants];
-        private float _nextSpawn = 1f;
         private float _mu;
 
         private static readonly Color DustColor = new Color(0.62f, 0.56f, 0.5f, 0.55f);
+
+        /// <summary>Unity-space position of asteroid <paramref name="id"/> as drawn this frame (for markers).</summary>
+        public bool TryGetDrawnPosition(int id, out Vector3 pos) => _drawn.TryGetValue(id, out pos);
 
         public static AsteroidView Create(Transform parent, GameController controller, OrbitCamera camera, EffectsView fx)
         {
@@ -63,7 +59,7 @@ namespace Orbital.View
             for (int i = 0; i < Variants; i++)
             {
                 v._meshes[i] = MakeRockMesh(i);
-                v._matrices[i] = new Matrix4x4[MaxAsteroids];
+                v._matrices[i] = new Matrix4x4[MaxDrawn];
             }
             v._material = WorldSpace.Lit(new Color(0.52f, 0.47f, 0.43f), 0.12f, 0.05f);
             return v;
@@ -103,161 +99,109 @@ namespace Orbital.View
             return mesh;
         }
 
-        private float Rand(float a, float b) => a + (float)_rng.NextDouble() * (b - a);
-
-        private Vector3 RandomDir()
+        private static float Hash(int id, int salt)
         {
-            float u = Rand(-1f, 1f), phi = Rand(0f, Mathf.PI * 2f), s = Mathf.Sqrt(1 - u * u);
-            return new Vector3(s * Mathf.Cos(phi), u, s * Mathf.Sin(phi));
+            uint x = (uint)(id * 73856093) ^ (uint)(salt * 19349663);
+            x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+            return (x & 0xffffff) / (float)0x1000000;
         }
 
-        /// <summary>Half-width of the view at Earth's distance: asteroids start just past it.</summary>
-        private float ViewRadius()
+        /// <summary>A new rock starts at its capture point with its inbound (hyperbolic) velocity, at the capture time.</summary>
+        private Rock NewRock(Asteroid a)
         {
-            var cam = _camera.Camera;
-            float half = _camera.Distance * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
-            return half * Mathf.Max(1f, cam.aspect);
-        }
-
-        private void Spawn()
-        {
-            int slot = -1;
-            for (int i = 0; i < MaxAsteroids; i++)
-                if (_rocks[i].phase == Phase.Inactive) { slot = i; break; }
-            if (slot < 0)
+            var k = _controller.Sim.Physics;
+            a.orbit.StateAt(a.arrival, k, out Vec3d p, out Vec3d v);
+            var spin = new Vector3(Hash(a.id, 1) * 2 - 1, Hash(a.id, 2) * 2 - 1, Hash(a.id, 3) * 2 - 1);
+            return new Rock
             {
-                // Full: retire the oldest orbiting rock; the next spawn takes its slot.
-                int oldest = -1;
-                for (int i = 0; i < MaxAsteroids; i++)
-                    if (_rocks[i].phase == Phase.Orbiting && (oldest < 0 || _rocks[i].age > _rocks[oldest].age)) oldest = i;
-                if (oldest >= 0) { _rocks[oldest].phase = Phase.Leaving; _rocks[oldest].phaseTime = 0; }
-                return;
-            }
-
-            float r0 = Mathf.Max(1.6f, ViewRadius() * 1.15f);
-            float vc = Mathf.Sqrt(_mu / r0);
-            float t = (float)_rng.NextDouble();
-            float speed = vc * Mathf.Lerp(MinSpeedFactor, MaxSpeedFactor, t);
-            // Faster arrival = deeper capture.
-            float rp = Mathf.Lerp(r0 * HighestOrbitFraction, LowestOrbit, t) * Rand(0.96f, 1.04f);
-            rp = Mathf.Max(rp, LowestOrbit);
-
-            // Aim: tangential speed whose angular momentum gives periapsis rp.
-            // Energy: vp^2 = v0^2 + 2 mu (1/rp - 1/r0); momentum: r0 * vt = rp * vp.
-            float vp = Mathf.Sqrt(speed * speed + 2f * _mu * (1f / rp - 1f / r0));
-            float vt = Mathf.Min(rp * vp / r0, speed);
-            float vr = Mathf.Sqrt(Mathf.Max(0f, speed * speed - vt * vt));
-
-            // Arrival direction: anywhere, but favouring low latitudes so most orbits sit near the bands' plane.
-            Vector3 radial = RandomDir();
-            radial.y *= 0.5f;
-            radial.Normalize();
-            // Orbit normal near the equatorial one; most go with the traffic (prograde = normal -up), some against it.
-            Vector3 normal = (Vector3.down + RandomDir() * 0.45f).normalized;
-            if (_rng.NextDouble() < 0.2) normal = -normal;
-            Vector3 tangential = Vector3.Cross(normal, radial);
-            if (tangential.sqrMagnitude < 1e-4f) tangential = Vector3.Cross(Vector3.down, radial);
-            tangential.Normalize();
-
-            ref var r = ref _rocks[slot];
-            r.pos = radial * r0;
-            r.vel = -radial * vr + tangential * vt;
-            r.prevRadialSpeed = -vr;
-            r.spinAxis = RandomDir();
-            r.spin = Rand(0f, 360f);
-            r.spinRate = Rand(-120f, 120f);
-            r.sizePx = Rand(5f, 16f);
-            r.variant = _rng.Next(Variants);
-            r.age = 0;
-            r.phaseTime = 0;
-            r.phase = Phase.Incoming;
+                pos = WorldSpace.ToUnity(p),
+                vel = WorldSpace.ToUnity(v * a.entryFactor),
+                time = a.arrival,
+                spinAxis = spin.sqrMagnitude > 1e-4f ? spin.normalized : Vector3.up,
+                spinRate = (Hash(a.id, 4) * 2 - 1) * 120f,
+                sizePx = 6f + Hash(a.id, 5) * 9f,
+                variant = (int)(Hash(a.id, 6) * Variants) % Variants
+            };
         }
 
         private void LateUpdate()
         {
-            float dt = _controller.Paused ? 0f : Mathf.Min(Time.unscaledDeltaTime, 0.05f) * _controller.TimeScale;
-
-            _nextSpawn -= dt;
-            if (_nextSpawn <= 0)
-            {
-                Spawn();
-                _nextSpawn = Rand(MinSpawnInterval, MaxSpawnInterval);
-            }
-
+            var sim = _controller.Sim;
+            var k = sim.Physics;
+            double t = _controller.RenderTime;
             for (int v = 0; v < Variants; v++) _counts[v] = 0;
             Vector3 camPos = _camera.transform.position;
             float pixel = _camera.PixelAngle;
+            float game = (float)t;
 
-            for (int i = 0; i < MaxAsteroids; i++)
+            foreach (var key in _rocks.Keys) _stale.Add(key);
+            var list = sim.State.asteroids;
+            for (int i = 0; i < list.Count; i++)
             {
-                ref var r = ref _rocks[i];
-                if (r.phase == Phase.Inactive) continue;
+                var a = list[i];
+                _stale.Remove(a.id);
+                if (!_rocks.TryGetValue(a.id, out var r)) _rocks[a.id] = r = NewRock(a);
+                double fallStart = a.arrival - sim.Config.asteroidFallTime;
+                if (t < fallStart) continue;
 
-                if (dt > 0) Step(ref r, dt);
-
-                float scale = 1f;
-                if (r.phase == Phase.Incoming) scale = Mathf.Clamp01(r.age / GrowTime);
-                else if (r.phase == Phase.Leaving)
+                Vector3 pos;
+                if (t >= a.arrival + CaptureDuration) pos = WorldSpace.ToUnity(a.orbit.PositionAt(t, k));
+                else
                 {
-                    scale = 1f - r.phaseTime / FadeTime;
-                    if (scale <= 0) { r.phase = Phase.Inactive; continue; }
+                    Integrate(r, t);
+                    pos = r.pos;
+                    if (t >= a.arrival)
+                    {
+                        // Capture: blend the free path onto the orbit, shedding dust.
+                        float w = Mathf.SmoothStep(0f, 1f, (float)((t - a.arrival) / CaptureDuration));
+                        pos = Vector3.Lerp(r.pos, WorldSpace.ToUnity(a.orbit.PositionAt(t, k)), w);
+                        if (!_controller.Paused && Random.value < 0.4f)
+                            _fx.Burst(pos, r.vel * 0.3f, 1, 0.01f, DustColor, 0.25f, 0.9f);
+                    }
                 }
-                float size = (r.pos - camPos).magnitude * pixel * r.sizePx * scale;
-                var rot = Quaternion.AngleAxis(r.spin, r.spinAxis);
-                _matrices[r.variant][_counts[r.variant]++] = Matrix4x4.TRS(r.pos, rot, Vector3.one * size);
+                _drawn[a.id] = pos;
+
+                float scale = Mathf.Clamp01((float)((t - fallStart) / GrowTime)) * Mathf.Clamp01((float)((a.departure - t) / FadeTime));
+                if (scale <= 0) continue;
+                int vi = r.variant;
+                if (_counts[vi] >= MaxDrawn) continue;
+                float size = (pos - camPos).magnitude * pixel * r.sizePx * scale;
+                var rot = Quaternion.AngleAxis(r.spinRate * game, r.spinAxis);
+                _matrices[vi][_counts[vi]++] = Matrix4x4.TRS(pos, rot, Vector3.one * size);
             }
+            foreach (int id in _stale) { _rocks.Remove(id); _drawn.Remove(id); }
+            _stale.Clear();
 
             for (int v = 0; v < Variants; v++)
                 if (_counts[v] > 0)
                     Graphics.DrawMeshInstanced(_meshes[v], 0, _material, _matrices[v], _counts[v], null, ShadowCastingMode.Off, true);
         }
 
-        private void Step(ref Rock r, float dt)
+        /// <summary>
+        /// Leapfrog (time-reversible) two-body steps from the rock's time to <paramref name="t"/>, forwards or
+        /// backwards. The first call runs backwards from the capture point to the start of the fall.
+        /// </summary>
+        private void Integrate(Rock r, double t)
         {
-            // Sub-step so low orbits stay accurate at high game speed (~600 steps per orbit).
+            double span = t - r.time;
+            if (System.Math.Abs(span) < 1e-6) return;
             float rad = Mathf.Max(r.pos.magnitude, 1f);
-            float maxH = 0.012f * rad * Mathf.Sqrt(rad / _mu);
-            int n = Mathf.Clamp(Mathf.CeilToInt(dt / maxH), 1, 64);
-            float h = dt / n;
+            float maxH = 0.01f * rad * Mathf.Sqrt(rad / _mu);
+            int n = Mathf.Clamp(Mathf.CeilToInt((float)System.Math.Abs(span) / maxH), 1, MaxSubsteps);
+            float h = (float)(span / n);
             for (int s = 0; s < n; s++)
             {
-                float r2 = Mathf.Max(r.pos.sqrMagnitude, 0.01f);
-                r.vel += r.pos * (-_mu / (r2 * Mathf.Sqrt(r2))) * h;
-                if (r.phase == Phase.Capturing)
-                {
-                    // Bleed velocity towards a circular orbit at the current radius, in the same orbital plane.
-                    float pr = r.pos.magnitude;
-                    Vector3 normal = Vector3.Cross(r.pos, r.vel);
-                    Vector3 dir = Vector3.Cross(normal, r.pos).normalized;
-                    Vector3 circ = dir * Mathf.Sqrt(_mu / pr);
-                    r.vel = Vector3.Lerp(r.vel, circ, 1f - Mathf.Exp(-3f * h));
-                }
+                r.vel += Accel(r.pos) * (0.5f * h);
                 r.pos += r.vel * h;
+                r.vel += Accel(r.pos) * (0.5f * h);
             }
-            r.age += dt;
-            r.phaseTime += dt;
-            r.spin += r.spinRate * dt;
+            r.time = t;
+        }
 
-            float radialSpeed = Vector3.Dot(r.vel, r.pos.normalized);
-            switch (r.phase)
-            {
-                case Phase.Incoming:
-                    // Periapsis reached (radial speed turns outward): start the capture.
-                    if (r.prevRadialSpeed < 0 && radialSpeed >= 0)
-                    {
-                        r.phase = Phase.Capturing;
-                        r.phaseTime = 0;
-                        _fx.Flash(r.pos, DustColor, 0.8f, 0.4f);
-                    }
-                    else if (r.age > 300f) { r.phase = Phase.Leaving; r.phaseTime = 0; }
-                    break;
-                case Phase.Capturing:
-                    if (_rng.NextDouble() < 0.4)
-                        _fx.Burst(r.pos, r.vel * 0.3f, 1, 0.01f, DustColor, 0.25f, 0.9f);
-                    if (r.phaseTime >= CaptureDuration) { r.phase = Phase.Orbiting; r.phaseTime = 0; }
-                    break;
-            }
-            r.prevRadialSpeed = radialSpeed;
+        private Vector3 Accel(Vector3 p)
+        {
+            float r2 = Mathf.Max(p.sqrMagnitude, 0.01f);
+            return p * (-_mu / (r2 * Mathf.Sqrt(r2)));
         }
     }
 }

@@ -66,6 +66,23 @@ namespace Orbital.UI
                     case SimEventType.UpgradeBought:
                         AddLine(Stamp(e.time) + "<color=#7fd4ff>Bought " + _sim.Config.upgrades[(int)e.value].displayName + " Lv " + (int)e.value2 + "</color>");
                         break;
+                    case SimEventType.AsteroidCaptured:
+                        AddLine(Stamp(e.time) + "<color=#d9c7a8>Asteroid " + e.id + " captured in " + ShellName(e.shell) +
+                                ", worth $" + NumberFormatter.Format(e.value) + ". [M] to plan a recovery</color>");
+                        break;
+                    case SimEventType.AsteroidDeparted:
+                        AddLine(Stamp(e.time) + "<color=#a0a0a0>Asteroid " + e.id + " left Earth orbit</color>");
+                        break;
+                    case SimEventType.RecoveryLaunch:
+                        AddLine(Stamp(e.time) + "<color=#ffd24a>Recovery ship launched for asteroid " + e.id2 + "</color>");
+                        break;
+                    case SimEventType.AsteroidRecovered:
+                        AddLine(Stamp(e.time) + "<color=#5cd97a><b>Asteroid " + e.id + " recovered!</b> +$" + NumberFormatter.Format(e.value) +
+                                " (passed " + (int)(e.value2 * 6371) + " km away)</color>");
+                        break;
+                    case SimEventType.RecoveryMissed:
+                        AddLine(Stamp(e.time) + "<color=#ff8a5a>Recovery ship missed asteroid " + e.id + " and deorbited</color>");
+                        break;
                     case SimEventType.OfflineProgress:
                         AddLine("<color=#ffd24a>Offline for " + FormatDuration(e.value) + ": earned $" + NumberFormatter.Format(e.value2) + "</color>");
                         break;

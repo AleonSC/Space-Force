@@ -161,7 +161,7 @@ namespace Orbital.View
                     float size = (p - camPos).magnitude * pixel;
                     if (l.id == heroLaunch) size = Mathf.Max(size, hero);
                     _ascent.Add(Matrix4x4.TRS(p, Quaternion.FromToRotation(Vector3.up, dir), Vector3.one * (size * _ascent.scale)));
-                    if (emit) _fx.Exhaust(p - dir * size * 1.2f, -dir, size * 1.6f);
+                    if (emit && t < l.ascentEnd - l.coast) _fx.Exhaust(p - dir * size * 1.2f, -dir, size * 1.6f); // engines off while coasting
                     if (LaunchMods.Has(l.mods, LaunchMod.Shield))
                         _shield.Add(Matrix4x4.TRS(p, Quaternion.identity, Vector3.one * (size * _shield.scale * 0.45f)));
                 }

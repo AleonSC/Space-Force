@@ -51,7 +51,11 @@ namespace Orbital.Core
         public bool IsDebris => kind != ObjectKind.Satellite && kind != ObjectKind.Rocket;
     }
 
-    /// <summary>A launch in progress: ascent, then a Hohmann transfer coast, then circularisation.</summary>
+    /// <summary>
+    /// A launch in progress: ascent, then a Hohmann transfer coast, then circularisation. A recovery mission
+    /// (<see cref="targetAsteroid"/>) coasts on its transfer orbit instead, looking for its asteroid for one full
+    /// orbit, then deorbits if it missed. <see cref="t0"/> can lie in the future (a scheduled launch waits on the pad).
+    /// </summary>
     [Serializable]
     public class LaunchRecord
     {
@@ -60,8 +64,11 @@ namespace Orbital.Core
         public int family;
         public int mods;
         public double t0;
-        /// <summary>Main-engine cut-off: the rocket enters its transfer orbit, the first stage separates.</summary>
+        /// <summary>Transfer burn: the rocket enters its transfer orbit, the first stage separates.</summary>
         public double ascentEnd;
+        /// <summary>Seconds spent coasting in the parking orbit between the powered ascent and the transfer burn
+        /// (moves the burn, and so the apoapsis, further round the orbit). 0 for satellite launches.</summary>
+        public double coast;
         public double fairingTime;
         public double arrivalTime;
         /// <summary>Orbit plane and the argument of latitude of the transfer perigee.</summary>
@@ -69,5 +76,11 @@ namespace Orbital.Core
         /// <summary>0 = ascent, 1 = coasting with fairing, 2 = coasting, fairing gone.</summary>
         public int phase;
         public int rocketId;
+        /// <summary>Recovery missions: the asteroid this ship is sent to meet (0 for satellite launches).</summary>
+        public int targetAsteroid;
+        /// <summary>Recovery missions: apoapsis of the transfer orbit (the shell's ring radius for satellite launches).</summary>
+        public double apogeeRadius;
+
+        public bool IsRecovery => targetAsteroid > 0;
     }
 }

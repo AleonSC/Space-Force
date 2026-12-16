@@ -297,6 +297,129 @@ namespace Orbital.Tests
             Assert.AreEqual("123K", NumberFormatter.Format(123456));
         }
 
+        // ------------------------------------------------------------------ asteroids and recovery
+
+        /// <summary>An asteroid already in orbit: circular at radius r, inclination inc (degrees), staying a long time.</summary>
+        private static Asteroid AddAsteroid(SimulationService sim, double r, double incDeg, double raan = 1.0)
+        {
+            var orbit = new OrbitalElements { a = r, e = 0, i = incDeg * Math.PI / 180, raan = raan, argp = 0, m0 = 0, epoch = sim.State.simTime };
+            orbit.UpdateRates(sim.Physics);
+            var a = new Asteroid
+            {
+                id = sim.State.nextId++, orbit = orbit, arrival = sim.State.simTime, departure = sim.State.simTime + 10000,
+                reward = 1000, entryFactor = 1.6
+            };
+            sim.State.asteroids.Add(a);
+            return a;
+        }
+
+        /// <summary>The player's search: for each parking coast, the best launch time in the next Earth turn.</summary>
+        private static void BestPlan(SimulationService sim, Asteroid a, out double t0, out double coast, out double miss)
+        {
+            double inc = Math.Max(sim.MinRecoveryInclination, Math.Min(sim.MaxRecoveryInclination, a.orbit.i));
+            double now = sim.State.simTime;
+            t0 = now; coast = 0; miss = double.PositiveInfinity;
+            for (int k = 0; k < 12; k++)
+            {
+                double c = sim.ParkingPeriod * k / 12;
+                double t = sim.FindBestLaunchTime(a, inc, a.orbit.a, c, now, now + sim.Config.earthRotationPeriod, 0.5, out double m);
+                if (m < miss) { miss = m; t0 = t; coast = c; }
+            }
+        }
+
+        private static int CountEvents(SimulationService sim, long from, SimEventType type)
+        {
+            int n = 0;
+            for (long c = from; c < sim.Events.Head; c++)
+                if (sim.Events.Get(c).type == type) n++;
+            return n;
+        }
+
+        [Test]
+        public void Asteroids_FallIn_AreCaptured_AndLeave()
+        {
+            var config = TestConfigs.Default();
+            config.asteroidStayMin = config.asteroidStayMax = 50;
+            var sim = NewSim(config);
+            long cursor = sim.Events.Head;
+            sim.Advance(1);
+            Assert.AreEqual(1, sim.State.asteroids.Count, "the first asteroid starts falling in at once");
+            var a = sim.State.asteroids[0];
+            Assert.AreEqual(sim.TickInterval + config.asteroidFallTime, a.arrival, 1e-6, "spawned on the first tick");
+            Assert.IsFalse(a.InOrbitAt(sim.State.simTime));
+            Assert.Greater(a.orbit.Periapsis, config.reentryRadius, "captured clear of reentry");
+            Assert.Greater(a.reward, 0);
+
+            sim.Advance(config.asteroidFallTime + 0.2);
+            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.AsteroidCaptured));
+            Assert.IsTrue(a.InOrbitAt(sim.State.simTime));
+            sim.Advance(a.departure - sim.State.simTime + 0.2);
+            Assert.IsFalse(sim.TryGetAsteroid(a.id, out _), "gone after its stay");
+            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.AsteroidDeparted));
+        }
+
+        [Test]
+        public void Recovery_FlyingThePredictedWindow_RecoversTheAsteroidAndPays()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => s.asteroidTimer = 1e9); // no random arrivals
+            var a = AddAsteroid(sim, 1.25, 40);
+            BestPlan(sim, a, out double t0, out double coast, out double miss);
+            Assert.LessOrEqual(miss, sim.CaptureRange(a), "a window exists with the planner's settings");
+
+            double inc = a.orbit.i, cost = sim.GetRecoveryCost(a.orbit.a), money = sim.State.money;
+            long cursor = sim.Events.Head;
+            Assert.IsTrue(sim.LaunchRecovery(a.id, t0, inc, a.orbit.a, coast));
+            Assert.AreEqual(money - cost, sim.State.money, 1e-6);
+            Assert.IsFalse(sim.LaunchRecovery(a.id, t0, inc, a.orbit.a, coast), "one ship per asteroid");
+            Assert.AreEqual(0, sim.GetInFlightCount(0), "recovery ships do not take satellite slots");
+
+            var l = sim.State.launches[0];
+            sim.Advance(sim.RecoveryEnd(l) - sim.State.simTime + 0.5);
+            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.AsteroidRecovered));
+            Assert.IsFalse(sim.TryGetAsteroid(a.id, out _));
+            Assert.AreEqual(0, sim.State.launches.Count);
+            Assert.AreEqual(0, Count(sim, ObjectKind.Rocket), "the ship heads home with its catch");
+            Assert.AreEqual(money - cost + a.reward, sim.State.money, 1e-3 * money + 1e-6 * money, "reward paid (plus a little income)");
+        }
+
+        [Test]
+        public void Recovery_AMiss_DeorbitsTheShip_AndPaysNothing()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => s.asteroidTimer = 1e9);
+            var a = AddAsteroid(sim, 3.0, 40);
+            double apogee = 1.5; // nowhere near the asteroid's orbit
+            var plan = sim.PlanRecovery(a.id, sim.State.simTime, a.orbit.i, apogee, 0);
+            Assert.Greater(sim.PredictMiss(plan, a, out _), sim.CaptureRange(a));
+
+            long cursor = sim.Events.Head;
+            Assert.IsTrue(sim.LaunchRecovery(a.id, sim.State.simTime, a.orbit.i, apogee, 0));
+            var l = sim.State.launches[0];
+            sim.Advance(sim.RecoveryEnd(l) - sim.State.simTime + 0.5);
+            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.RecoveryMissed));
+            Assert.AreEqual(0, CountEvents(sim, cursor, SimEventType.AsteroidRecovered));
+            Assert.IsTrue(sim.TryGetAsteroid(a.id, out _), "the asteroid is still there for another try");
+            Assert.AreEqual(0, sim.State.launches.Count);
+            Assert.AreEqual(0, Count(sim, ObjectKind.Rocket));
+            sim.Advance(30);
+            Assert.AreEqual(0, CountEvents(sim, cursor, SimEventType.LaunchLost));
+            Assert.GreaterOrEqual(CountEvents(sim, cursor, SimEventType.Reentry), 1, "the ship burns up instead of staying as debris");
+        }
+
+        [Test]
+        public void Recovery_Coast_MovesTheBurnRoundTheParkingOrbit()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => s.asteroidTimer = 1e9);
+            var a = AddAsteroid(sim, 4.0, 50);
+            double quarter = sim.ParkingPeriod / 4;
+            var direct = sim.PlanRecovery(a.id, 10, a.orbit.i, 4.0, 0);
+            var coasted = sim.PlanRecovery(a.id, 10, a.orbit.i, 4.0, quarter);
+            Assert.AreEqual(direct.ascentEnd + quarter, coasted.ascentEnd, 1e-9);
+            Assert.AreEqual(direct.perigeeU + Math.PI / 2, coasted.perigeeU, 1e-9, "a quarter period = a quarter turn");
+            Assert.AreEqual(direct.raan, coasted.raan, 1e-12, "same plane");
+            var apo = sim.TransferOrbit(coasted);
+            Assert.AreEqual(4.0, apo.Apoapsis, 1e-9);
+        }
+
         // ------------------------------------------------------------------ balance regression
 
         [Test]

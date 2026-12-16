@@ -22,6 +22,8 @@ namespace Orbital.View
         private static readonly Color Cyan = new Color(0.45f, 0.9f, 1f);
         private static readonly Color Green = new Color(0.4f, 1f, 0.7f);
         private static readonly Color Smoke = new Color(0.75f, 0.75f, 0.78f, 0.5f);
+        private static readonly Color Dust = new Color(0.62f, 0.56f, 0.5f, 0.6f);
+        private static readonly Color Gold = new Color(1f, 0.85f, 0.4f);
 
         public static EffectsView Create(Transform parent, GameController controller, OrbitCamera camera)
         {
@@ -167,6 +169,17 @@ namespace Orbital.View
                     case SimEventType.Reentry:
                         Flash(p, Fire, 1.6f, 0.7f);
                         Burst(p, -outward * 0.05f, 10, 0.06f, Fire, 0.3f, 1.2f);
+                        break;
+                    case SimEventType.AsteroidCaptured:
+                        Flash(p, Dust, 1.4f, 0.6f);
+                        break;
+                    case SimEventType.AsteroidDeparted:
+                        Burst(p, Vector3.zero, 8, 0.05f, Dust, 0.3f, 1.2f);
+                        break;
+                    case SimEventType.AsteroidRecovered:
+                        Flash(p, Green, 3f, 0.7f);
+                        Flash(p, Gold, 2f, 1f);
+                        Burst(p, Vector3.zero, 24, 0.08f, Gold, 0.3f, 1.4f);
                         break;
                     case SimEventType.ManualClean:
                         CleanSweep(e.shell);

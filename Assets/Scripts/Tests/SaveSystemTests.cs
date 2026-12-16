@@ -39,6 +39,10 @@ namespace Orbital.Tests
             sim.BuyUpgrade(_config.FindUpgradeIndex("launch_cooldown"));
             sim.SelectShell(1);
             sim.Advance(12.3);
+            // A recovery ship waiting on the pad for the asteroid that is falling in.
+            var rock = state.asteroids[0];
+            sim.LaunchRecovery(rock.id, state.simTime + 30, rock.orbit.i, rock.orbit.a, 2.5);
+            sim.Advance(0.5);
             state.lastSaveUnixSeconds = 1700000000;
             return state;
         }
@@ -131,6 +135,22 @@ namespace Orbital.Tests
                 Assert.AreEqual(x.expiry, y.expiry);
             }
             Assert.AreEqual(a.launches.Count, b.launches.Count);
+            for (int k = 0; k < a.launches.Count; k++)
+            {
+                Assert.AreEqual(a.launches[k].targetAsteroid, b.launches[k].targetAsteroid);
+                Assert.AreEqual(a.launches[k].coast, b.launches[k].coast);
+                Assert.AreEqual(a.launches[k].apogeeRadius, b.launches[k].apogeeRadius);
+            }
+            Assert.AreEqual(a.asteroids.Count, b.asteroids.Count);
+            for (int k = 0; k < a.asteroids.Count; k++)
+            {
+                Assert.AreEqual(a.asteroids[k].id, b.asteroids[k].id);
+                Assert.AreEqual(a.asteroids[k].orbit.a, b.asteroids[k].orbit.a);
+                Assert.AreEqual(a.asteroids[k].arrival, b.asteroids[k].arrival);
+                Assert.AreEqual(a.asteroids[k].reward, b.asteroids[k].reward);
+            }
+            Assert.AreEqual(a.asteroidTimer, b.asteroidTimer);
+            Assert.AreEqual(a.asteroidRngState, b.asteroidRngState);
             Assert.AreEqual(a.upgrades.Count, b.upgrades.Count);
             for (int i = 0; i < a.upgrades.Count; i++)
             {

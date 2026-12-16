@@ -33,7 +33,17 @@ namespace Orbital.Core
         RunawayEnded,
         UpgradeBought,
         ManualClean,
-        OfflineProgress
+        OfflineProgress,
+        /// <summary>An asteroid was captured into orbit (id = asteroid, value = reward).</summary>
+        AsteroidCaptured,
+        /// <summary>An asteroid left Earth orbit unrecovered (id = asteroid).</summary>
+        AsteroidDeparted,
+        /// <summary>A recovery mission is on its way (id = launch, id2 = asteroid, value = cost, value2 = family).</summary>
+        RecoveryLaunch,
+        /// <summary>A recovery ship met its asteroid (id = asteroid, id2 = launch, value = reward, value2 = miss distance).</summary>
+        AsteroidRecovered,
+        /// <summary>A recovery ship missed its asteroid and deorbited (id = asteroid, id2 = launch).</summary>
+        RecoveryMissed
     }
 
     /// <summary>

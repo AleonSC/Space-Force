@@ -33,6 +33,10 @@ namespace Orbital.Core
         public List<SpaceObject> objects = new List<SpaceObject>();
         /// <summary>Launches between lift-off and orbit insertion.</summary>
         public List<LaunchRecord> launches = new List<LaunchRecord>();
+        /// <summary>Asteroids falling in or captured in orbit (recovery targets).</summary>
+        public List<Asteroid> asteroids = new List<Asteroid>();
+        /// <summary>Countdown to the next asteroid arrival.</summary>
+        public double asteroidTimer;
         public int nextId = 1;
         /// <summary>Inclination family for manual and auto launches.</summary>
         public int selectedFamily;
@@ -50,6 +54,8 @@ namespace Orbital.Core
 
         /// <summary>Xorshift RNG state; stored so a loaded game continues deterministically.</summary>
         public uint rngState = 2463534242u;
+        /// <summary>Separate stream for asteroid arrivals, so they do not shift the debris/collision rolls.</summary>
+        public uint asteroidRngState = 88675123u;
 
         public static GameState CreateNew(GameConfig config)
         {
@@ -104,10 +110,13 @@ namespace Orbital.Core
             if (selectedFamily < 0 || selectedFamily >= config.FamilyCount) selectedFamily = 0;
             if (objects == null) objects = new List<SpaceObject>();
             if (launches == null) launches = new List<LaunchRecord>();
+            if (asteroids == null) asteroids = new List<Asteroid>();
+            asteroids.RemoveAll(a => a == null);
             objects.RemoveAll(o => o == null);
             launches.RemoveAll(l => l == null);
             if (nextId < 1) nextId = 1;
             if (rngState == 0) rngState = 2463534242u;
+            if (asteroidRngState == 0) asteroidRngState = 88675123u;
             if (double.IsNaN(money) || double.IsInfinity(money)) money = 0;
         }
 

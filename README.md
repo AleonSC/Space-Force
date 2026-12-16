@@ -14,6 +14,12 @@ Controls:
 - **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. A debug overlay shows its orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
 - **T** (or the speed button): game speed x1, x2, x4, x8.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
+- **M** (or RECOVERY): asteroid recovery planner. Asteroids fall in every minute or so and stay in orbit for a few minutes. Pick one (**Tab**), then shape your recovery ship's flight until the preview's gap turns green (the ship passes inside the capture bubble), and launch (**Enter**). A hit pays the asteroid's reward; a miss deorbits the ship. Settings (**Shift** = big steps, hold to repeat):
+  - **[ ]** launch time: the site turns with the Earth, so timing sets the orbit plane's orientation and when you arrive.
+  - **; '** inclination (from the site's latitude up to retrograde).
+  - **, .** parking coast: wait in low orbit before the transfer burn, which moves the apogee round the orbit (needed for asteroids on low-inclination orbits).
+  - **- =** apogee: the top of the transfer orbit.
+  - **N** (FIND WINDOW): sets the launch time to the best one in the next Earth turn, for your other settings.
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
 - **Drag**: tilt and rotate the camera. **Scroll**: zoom. **R**: reset the view.
 
@@ -27,13 +33,14 @@ Controls:
 Assets/Scripts/
   Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach),
                BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
-  Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), LaunchMods, GameState, ShellState,
+  Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, GameState, ShellState,
                SimEvent(Buffer), UpgradeDefinition, SaveSystem, GameController, Bootstrap, ...
-  Simulation/  SimulationService (+ .World: objects, launches, conjunctions, flux, breakups), Modifiers,
+  Simulation/  SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Recovery: asteroids,
+               recovery planning, miss prediction, capture), Modifiers,
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, EarthView (+ EarthSurface, Noise3D, SphereMesh), OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX),
-               LaunchPreview, Trajectory, WorldSpace, ViewColors
-  UI/          UIFactory, UIController, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton
+               LaunchPreview, RecoveryPreview, AsteroidView, Trajectory, WorldSpace, ViewColors
+  UI/          UIFactory, UIController, RecoveryPanel, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter
   Tests/       PhysicsTests, SimulationTests, SaveSystemTests (EditMode)
 ```

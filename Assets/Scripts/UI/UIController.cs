@@ -40,6 +40,8 @@ namespace Orbital.UI
         private Image _speedBg, _orbitsBg;
         private BufferedText _speedLabel;
         private FollowDebugPanel _followDebug;
+        private RecoveryPanel _recovery;
+        private Image _recoveryBg;
         private Image _camBg, _autoBg;
         private Button _autoButton;
         private BufferedText _autoToggleLabel;
@@ -72,6 +74,7 @@ namespace Orbital.UI
             BuildUpgradePanel(root);
             BuildCameraButton(root);
             _followDebug = new FollowDebugPanel(root, (LeftWidth - RightWidth) * 0.5f);
+            _recovery = new RecoveryPanel(root, controller, (LeftWidth - RightWidth) * 0.5f, BottomHeight + Margin * 2);
             _menu = new PauseMenu(root, controller); // last: drawn above everything
             RefreshTexts();
         }
@@ -232,6 +235,15 @@ namespace Orbital.UI
             mrt.sizeDelta = new Vector2(120, 44);
             var mt = UIFactory.Text("Label", mrt, 18, UIFactory.TextColor, TextAlignmentOptions.Center, "<b>MENU</b> <size=14>[Esc]</size>");
             UIFactory.Stretch(mt.rectTransform, 4, 2, 4, 2);
+
+            UIFactory.Button("Recovery", root, UIFactory.RowColor, () => _controller.RecoveryMode = !_controller.RecoveryMode, out _recoveryBg);
+            var rrt = _recoveryBg.rectTransform;
+            rrt.anchorMin = rrt.anchorMax = new Vector2(0.5f, 1);
+            rrt.pivot = new Vector2(1, 1);
+            rrt.anchoredPosition = new Vector2((LeftWidth - RightWidth) * 0.5f - 286, -Margin);
+            rrt.sizeDelta = new Vector2(170, 44);
+            var rtx = UIFactory.Text("Label", rrt, 18, UIFactory.TextColor, TextAlignmentOptions.Center, "<b>RECOVERY</b> <size=14>[M]</size>");
+            UIFactory.Stretch(rtx.rectTransform, 4, 2, 4, 2);
         }
 
         private void BuildEventLog(RectTransform root)
@@ -325,6 +337,7 @@ namespace Orbital.UI
                 RefreshTexts();
             }
             _log.Update(dt);
+            if (!_menu.IsOpen) _recovery.Update(dt);
             RefreshButtons();
         }
 
@@ -332,11 +345,12 @@ namespace Orbital.UI
         {
             if (_menu.IsOpen) _menu.Update();
 #if ENABLE_LEGACY_INPUT_MANAGER
-            // Esc: cancel a held launch, else leave the launch cam, else open/close the pause menu.
+            // Esc: cancel a held launch, else leave the launch cam, else close the recovery planner, else open/close the pause menu.
             if (Input.GetKeyDown(KeyCode.Escape) && !_spaceHeld)
             {
                 if (_menu.IsOpen) _menu.Close();
                 else if (_controller.LaunchCamOn) _controller.LaunchCamOn = false;
+                else if (_controller.RecoveryMode) _controller.RecoveryMode = false;
                 else _menu.Open();
             }
             if (_menu.IsOpen) { _spaceHeld = false; return; } // no game shortcuts behind the menu
@@ -359,6 +373,7 @@ namespace Orbital.UI
             if (Input.GetKeyDown(KeyCode.T)) _controller.CycleTimeScale();
             if (Input.GetKeyDown(KeyCode.O)) _controller.ShowOrbits = !_controller.ShowOrbits;
             if (Input.GetKeyDown(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
+            if (Input.GetKeyDown(KeyCode.M)) _controller.RecoveryMode = !_controller.RecoveryMode;
             for (int i = 0; i < _controller.Config.shells.Length && i < 9; i++)
                 if (Input.GetKeyDown(KeyCode.Alpha1 + i)) _controller.SelectShell(i);
 #endif
@@ -395,6 +410,9 @@ namespace Orbital.UI
 
             Color orbitsTarget = _controller.ShowOrbits ? new Color(0.2f, 0.42f, 0.7f, 1f) : UIFactory.RowColor;
             if (_orbitsBg.color != orbitsTarget) _orbitsBg.color = orbitsTarget;
+
+            Color recoveryTarget = _controller.RecoveryMode ? new Color(0.62f, 0.45f, 0.12f, 1f) : UIFactory.RowColor;
+            if (_recoveryBg.color != recoveryTarget) _recoveryBg.color = recoveryTarget;
 
             Color camTarget = _controller.LaunchCamOn ? new Color(0.2f, 0.42f, 0.7f, 1f) : UIFactory.RowColor;
             if (_camBg.color != camTarget) _camBg.color = camTarget;
@@ -514,6 +532,7 @@ namespace Orbital.UI
 
             for (int i = 0; i < _upgradeRows.Length; i++) _upgradeRows[i].Refresh(sim);
             _followDebug.Refresh(_controller);
+            _recovery.Refresh();
         }
     }
 }

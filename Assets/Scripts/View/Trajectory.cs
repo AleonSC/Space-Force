@@ -14,13 +14,26 @@ namespace Orbital.View
     {
         public const double BoosterReturnTime = 3.0;
 
-        /// <summary>Ascent position at time t (clamped to the ascent window), in Unity space.</summary>
+        /// <summary>
+        /// Ascent position at time t (clamped to the ascent window), in Unity space. A launch with a parking coast
+        /// climbs to the parking orbit, then glides round it until the transfer burn.
+        /// </summary>
         public static Vector3 Ascent(SimulationService sim, LaunchRecord l, double t, out Vector3 direction)
         {
-            double span = System.Math.Max(1e-3, l.ascentEnd - l.t0);
+            double poweredEnd = l.ascentEnd - l.coast;
+            double period = sim.ParkingPeriod;
+            double coastStartU = l.perigeeU - l.coast * 2 * System.Math.PI / period;
+            double parking = sim.Config.parkingRadius;
+            if (l.coast > 0 && t > poweredEnd)
+            {
+                double u = coastStartU + 2 * System.Math.PI * (System.Math.Min(t, l.ascentEnd) - poweredEnd) / period;
+                direction = WorldSpace.ToUnity(OrbitMath.PlaneDirection(l.raan, l.inclination, u)).normalized;
+                return WorldSpace.ToUnity(OrbitMath.PlanePoint(l.raan, l.inclination, u, parking));
+            }
+            double span = System.Math.Max(1e-3, poweredEnd - l.t0);
             float s = Mathf.Clamp01((float)((t - l.t0) / span));
-            Vector3 site = WorldSpace.ToUnity(sim.SitePosition(System.Math.Min(t, l.ascentEnd)));
-            Vector3 end = WorldSpace.ToUnity(sim.TransferOrbit(l).PositionAt(l.ascentEnd, sim.Physics));
+            Vector3 site = WorldSpace.ToUnity(sim.SitePosition(System.Math.Min(t, poweredEnd)));
+            Vector3 end = WorldSpace.ToUnity(OrbitMath.PlanePoint(l.raan, l.inclination, coastStartU, parking));
             Vector3 p = Point(site, end, s);
             Vector3 q = Point(site, end, Mathf.Min(1f, s + 0.02f));
             direction = s >= 0.999f ? (end - Point(site, end, 0.98f)).normalized : (q - p).normalized;
