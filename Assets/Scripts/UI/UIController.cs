@@ -44,6 +44,8 @@ namespace Orbital.UI
         private Button _autoButton;
         private BufferedText _autoToggleLabel;
         private BufferedText _camLabel;
+        private BufferedText _date;
+        private Image _dateBg;
         private BufferedText[] _modLabels;
 #if ENABLE_LEGACY_INPUT_MANAGER
         private bool _spaceHeld, _spaceCancelled;
@@ -71,6 +73,7 @@ namespace Orbital.UI
             BuildEventLog(root);
             BuildUpgradePanel(root);
             BuildCameraButton(root);
+            BuildDate(root);
             _followDebug = new FollowDebugPanel(root, (LeftWidth - RightWidth) * 0.5f);
             HoverInfo.Create(root, controller, () => _menu != null && _menu.IsOpen);
             _menu = new PauseMenu(root, controller); // last: drawn above everything
@@ -233,6 +236,20 @@ namespace Orbital.UI
             mrt.sizeDelta = new Vector2(120, 44);
             var mt = UIFactory.Text("Label", mrt, 18, UIFactory.TextColor, TextAlignmentOptions.Center, "<b>MENU</b> <size=14>[Esc]</size>");
             UIFactory.Stretch(mt.rectTransform, 4, 2, 4, 2);
+        }
+
+        /// <summary>Top-centre calendar strip under the button row.</summary>
+        private void BuildDate(RectTransform root)
+        {
+            _dateBg = UIFactory.Panel("Date", root, UIFactory.PanelColor);
+            var rt = _dateBg.rectTransform;
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1);
+            rt.pivot = new Vector2(0.5f, 1);
+            rt.anchoredPosition = new Vector2((LeftWidth - RightWidth) * 0.5f, -Margin - 44 - 8);
+            rt.sizeDelta = new Vector2(420, 60);
+            var t = UIFactory.Text("Label", rt, 24, UIFactory.TextColor, TextAlignmentOptions.Center);
+            UIFactory.Stretch(t.rectTransform, 4, 2, 4, 2);
+            _date = new BufferedText(t);
         }
 
         private void BuildEventLog(RectTransform root)
@@ -426,6 +443,15 @@ namespace Orbital.UI
             var cfg = sim.Config;
             float time = Time.unscaledTime;
             int shell = state.selectedShell;
+
+            bool lost = GameCalendar.ControlLostTime(state) >= 0;
+            var d = _date.Begin();
+            d.Append(lost ? "<color=#ff4a3a><b>" : "<b>");
+            GameCalendar.Append(d, GameCalendar.Now(state, cfg.calendarDaysPerSecond));
+            d.Append("</b>");
+            if (lost) d.Append("\n<size=14>KESSLER CASCADE: CONTROL LOST</size></color>");
+            _date.Commit();
+            _dateBg.color = lost ? Color.Lerp(UIFactory.PanelColor, new Color(0.45f, 0.08f, 0.08f, 0.95f), 0.5f + 0.5f * Mathf.Sin(time * 3f)) : UIFactory.PanelColor;
 
             _money.Begin().Append('$').AppendNumber(state.money);
             _money.Commit();
