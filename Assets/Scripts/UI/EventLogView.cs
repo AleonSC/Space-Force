@@ -6,13 +6,13 @@ using UnityEngine;
 namespace Orbital.UI
 {
     /// <summary>
-    /// Top-right log of recent events. Collisions, dodges and expiries are coalesced per shell over a short
+    /// Small feed of recent events in the corner of the orbit view. Collisions, dodges and expiries are coalesced per shell over a short
     /// window ("LEO: 3 collisions, 1 satellite lost") so a cascade does not flood the log. Strings are only
     /// built when a line is added, never per frame.
     /// </summary>
     public sealed class EventLogView
     {
-        private const int MaxLines = 9;
+        private const int MaxLines = 6;
         private const float FlushInterval = 1.5f;
 
         private readonly SimulationService _sim;
@@ -33,10 +33,9 @@ namespace Orbital.UI
             _satLost = new int[n]; _debrisHits = new int[n]; _dodges = new int[n]; _expired = new int[n]; _deorbited = new int[n]; _failedLaunches = new int[n]; _shieldSaves = new int[n];
             _cursor = sim.Events.ClampCursor(0); // include events from startup (e.g. offline progress)
 
-            var title = UIFactory.Text("LogTitle", parent, 18, UIFactory.DimTextColor, TextAlignmentOptions.TopLeft, "EVENT LOG");
-            UIFactory.Stretch(title.rectTransform, 12, 8, 12, 0);
-            _text = UIFactory.Text("Log", parent, 15, UIFactory.TextColor, TextAlignmentOptions.BottomLeft);
-            UIFactory.Stretch(_text.rectTransform, 12, 34, 12, 8);
+            _text = UIFactory.Text("Log", parent, 14, UIFactory.DimTextColor, TextAlignmentOptions.BottomLeft);
+            UIFactory.Stretch(_text.rectTransform, 12, 8, 12, 8);
+            _text.lineSpacing = 12;
             AddLine("Welcome, operator. Launch satellites to earn money - but watch the debris.");
         }
 

@@ -32,13 +32,16 @@ namespace Orbital.UI
         private static readonly string[] Labels = { "TARGET", "LAUNCH", "PLANE", "COAST", "APOGEE" };
         private static readonly string[] Keys = { "Tab", "[ ]", "; '", ", .", "- ="};
 
-        public RecoveryPanel(RectTransform parent, GameController controller, float centerOffset, float bottom)
+        /// <summary>Anchored to the bottom-right of the screen, <paramref name="right"/> px in and <paramref name="bottom"/> px up.</summary>
+        public RecoveryPanel(RectTransform parent, GameController controller, float right, float bottom)
         {
             _controller = controller;
-            _root = UIFactory.Panel("RecoveryPanel", parent, UIFactory.PanelColor).rectTransform;
-            _root.anchorMin = _root.anchorMax = new Vector2(0.5f, 0);
-            _root.pivot = new Vector2(0.5f, 0);
-            _root.anchoredPosition = new Vector2(centerOffset, bottom);
+            var bg = UIFactory.Panel("RecoveryPanel", parent, UIFactory.PanelColor);
+            UIFactory.Border(bg, UIFactory.LineColor);
+            _root = bg.rectTransform;
+            _root.anchorMin = _root.anchorMax = new Vector2(1, 0);
+            _root.pivot = new Vector2(1, 0);
+            _root.anchoredPosition = new Vector2(-right, bottom);
             _root.sizeDelta = new Vector2(Width, Height);
 
             var title = UIFactory.Text("Title", _root, 16, UIFactory.DimTextColor, TextAlignmentOptions.TopLeft,

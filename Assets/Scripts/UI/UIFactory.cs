@@ -9,11 +9,40 @@ namespace Orbital.UI
     /// <summary>Small helpers to build UGUI hierarchies from code (no prefabs, no inspector wiring).</summary>
     public static class UIFactory
     {
-        public static readonly Color PanelColor = new Color(0.06f, 0.08f, 0.13f, 0.88f);
-        public static readonly Color RowColor = new Color(0.11f, 0.14f, 0.21f, 0.95f);
-        public static readonly Color ButtonColor = new Color(0.16f, 0.36f, 0.62f, 1f);
-        public static readonly Color TextColor = new Color(0.9f, 0.93f, 1f);
-        public static readonly Color DimTextColor = new Color(0.6f, 0.65f, 0.75f);
+        // Palette. One colour per meaning: cyan = selected/info, amber = launch/cost, green = healthy, red = danger.
+        public static readonly Color TopBarColor = Hex(0x0B111C);
+        public static readonly Color PanelColor = Hex(0x080D17, 0.96f);
+        public static readonly Color RowColor = Hex(0x0E1522);
+        public static readonly Color SelectedRowColor = Hex(0x0F2233);
+        public static readonly Color LineColor = Hex(0x1C2636);
+        public static readonly Color StrongLineColor = Hex(0x23304A);
+        public static readonly Color SegmentColor = Hex(0x141C2A);
+        public static readonly Color SegmentOnColor = Hex(0x2A3A55);
+        public static readonly Color TextColor = Hex(0xE6ECF5);
+        public static readonly Color DimTextColor = Hex(0xA9B4C8);
+        public static readonly Color LabelColor = Hex(0x8FA0B8);
+        public static readonly Color Cyan = Hex(0x4CC9F0);
+        public static readonly Color Gold = Hex(0xFFD27A);
+        public static readonly Color Amber = Hex(0xF08A24);
+        public static readonly Color Green = Hex(0x5BE0A0);
+        public static readonly Color Red = Hex(0xFF6B6B);
+
+        public static Color Hex(int rgb, float alpha = 1f) =>
+            new Color(((rgb >> 16) & 0xFF) / 255f, ((rgb >> 8) & 0xFF) / 255f, (rgb & 0xFF) / 255f, alpha);
+
+        /// <summary>Thin border around a graphic (an Outline effect; change its effectColor to restyle).</summary>
+        public static Outline Border(Graphic g, Color color, float width = 1f)
+        {
+            var o = g.gameObject.AddComponent<Outline>();
+            o.effectColor = color;
+            o.effectDistance = new Vector2(width, -width);
+            o.useGraphicAlpha = false;
+            return o;
+        }
+
+        /// <summary>Small uppercase section label.</summary>
+        public static TextMeshProUGUI Label(string name, Transform parent, string text, float size = 13f) =>
+            Text(name, parent, size, LabelColor, TextAlignmentOptions.TopLeft, text);
 
         public static Canvas CreateCanvas(Transform parent)
         {
@@ -153,11 +182,11 @@ namespace Orbital.UI
         }
 
         /// <summary>Horizontal fill bar: returns the fill image (set fillAmount 0..1 and color).</summary>
-        public static Image Bar(string name, Transform parent, Color background)
+        public static Image Bar(string name, Transform parent, Color background, float inset = 2f)
         {
             var bg = Panel(name, parent, background);
             var fill = Panel("Fill", bg.transform, Color.white);
-            Stretch(fill.rectTransform, 2, 2, 2, 2);
+            Stretch(fill.rectTransform, inset, inset, inset, inset);
             fill.type = Image.Type.Filled;
             fill.fillMethod = Image.FillMethod.Horizontal;
             fill.fillOrigin = (int)Image.OriginHorizontal.Left;

@@ -13,9 +13,11 @@ namespace Orbital.View
     public sealed class OrbitCamera : MonoBehaviour
     {
         // Screen fractions occupied by UI (matches UIController's 1920x1080 reference layout).
-        private const float LeftPanelFraction = 424f / 1920f;
-        private const float RightPanelFraction = 444f / 1920f;
-        private const float BottomBarFraction = 162f / 1080f;
+        private const float LeftPanelFraction = 320f / 1920f;
+        private const float RightPanelFraction = 380f / 1920f;
+        private const float TopBarFraction = 72f / 1080f;
+        private const float BottomBarFraction = 172f / 1080f; // action dock
+        private const float UsableHeightFraction = 1f - TopBarFraction - BottomBarFraction;
 
         private const float DefaultPitch = 72f, DefaultYaw = -90f;
         private const float MinPitch = 5f, MaxPitch = 89.5f;
@@ -63,7 +65,7 @@ namespace Orbital.View
         /// <summary>Zooms the overview so a sphere of this radius fills the usable area.</summary>
         public void FrameRadius(float radius)
         {
-            float usableHalfHeight = Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * (1f - BottomBarFraction);
+            float usableHalfHeight = Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * UsableHeightFraction;
             _targetDistance = Mathf.Clamp(radius * FrameMargin / usableHalfHeight, MinDistance, _maxDistance);
             _defaultDistance = _targetDistance;
         }
@@ -90,7 +92,7 @@ namespace Orbital.View
             float outer = 0;
             foreach (var s in config.shells) outer = Mathf.Max(outer, (float)s.outerRadius);
             // Allow zooming out to well past the outermost band; start framed on LEO (EarthView reframes on band change).
-            float usableHalfHeight = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * (1f - BottomBarFraction);
+            float usableHalfHeight = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * UsableHeightFraction;
             rig._maxDistance = outer * FrameMargin / usableHalfHeight * 1.6f;
             rig.FrameRadius((float)config.shells[0].outerRadius);
             rig._distance = rig._targetDistance;
@@ -227,7 +229,7 @@ namespace Orbital.View
                 var p = _camera.projectionMatrix;
                 // Shift the projection centre to the middle of the usable area (NDC offset = -m02 / -m12).
                 float cx = (LeftPanelFraction + (1f - LeftPanelFraction - RightPanelFraction) * 0.5f) - 0.5f;
-                float cy = (BottomBarFraction + (1f - BottomBarFraction) * 0.5f) - 0.5f;
+                float cy = (BottomBarFraction + UsableHeightFraction * 0.5f) - 0.5f;
                 p.m02 = -2f * cx;
                 p.m12 = -2f * cy;
                 _camera.projectionMatrix = p;
