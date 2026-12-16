@@ -699,7 +699,10 @@ namespace Orbital.UI
             _launchLabel.Commit();
 
             var c = _cleanLabel.Begin();
-            c.Append("<b>CLEAN</b>\n<size=12><color=#A9B4C8>-").AppendNumber(sim.GetManualCleanAmount()).Append(" debris  [C]</color></size>");
+            c.Append("<b>CLEAN</b>  <size=12><color=#A9B4C8>[C]</color></size>\n<size=13>")
+             .Append(state.money >= sim.GetCleanCost(shell) ? "<color=#FFD27A>$" : "<color=#FF6B6B>$")
+             .AppendNumber(sim.GetCleanCost(shell)).Append("</color>  <color=#A9B4C8>-")
+             .AppendNumber(sim.GetManualCleanAmount()).Append(" debris</color></size>");
             _cleanLabel.Commit();
 
             var a = _autoStatus.Begin();

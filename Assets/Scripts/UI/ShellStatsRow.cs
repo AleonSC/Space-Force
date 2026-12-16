@@ -51,7 +51,7 @@ namespace Orbital.UI
             var riskLabel = UIFactory.Label("RiskLabel", t, "Kessler risk", 12);
             UIFactory.Place(riskLabel.rectTransform, 16, 100, 120, 16);
             _risk = new BufferedText(UIFactory.Text("Risk", t, 12, UIFactory.LabelColor, TextAlignmentOptions.TopRight));
-            UIFactory.Place(_risk.Target.rectTransform, width - 16 - 80, 100, 80, 16);
+            UIFactory.Place(_risk.Target.rectTransform, width - 16 - 180, 100, 180, 16);
 
             _riskFill = UIFactory.Bar("RiskBar", t, UIFactory.LineColor, 0f);
             var barRt = (RectTransform)_riskFill.transform.parent;
@@ -117,7 +117,15 @@ namespace Orbital.UI
 
             var r = _risk.Begin().AppendPercent(risk);
             double cleanup = sim.Mods.cleanupRate[_shell];
-            if (cleanup > 0) r.Append("  <color=#4CC9F0>-").AppendFixed1(cleanup).Append("/s</color>");
+            if (cleanup > 0)
+            {
+                double spend = sim.GetAutoCleanSpendRate(_shell);
+                if (spend > 0)
+                    r.Append("  <color=#4CC9F0>-").AppendFixed1(cleanup).Append("/s</color> <color=#FFB36B>-$")
+                     .AppendNumber(spend).Append("/s</color>");
+                else if (sim.GetUntrackedDebris(_shell) >= 1)
+                    r.Append("  <color=#FFB36B>cleanup unpaid</color>");
+            }
             _risk.Commit();
 
             var l = _launch.Begin();
