@@ -63,7 +63,15 @@ namespace Orbital.UI
             st.Append("Debris ").AppendInt(sim.GetTrackedDebris(_shell)).Append(" tracked <color=#8a8a8a>+")
               .AppendNumber(System.Math.Floor(sim.GetUntrackedDebris(_shell))).Append(" small</color>");
             double cleanup = sim.Mods.cleanupRate[_shell];
-            if (cleanup > 0) st.Append("  <color=#7fd4ff>-").AppendFixed1(cleanup).Append("/s</color>");
+            if (cleanup > 0)
+            {
+                double spend = sim.GetAutoCleanSpendRate(_shell);
+                if (spend > 0)
+                    st.Append("  <color=#7fd4ff>-").AppendFixed1(cleanup).Append("/s</color> <color=#ffb0a0>-$")
+                      .AppendNumber(spend).Append("/s</color>");
+                else if (sim.GetUntrackedDebris(_shell) >= 1)
+                    st.Append("  <color=#ffb0a0>cleanup unpaid</color>");
+            }
             _stats.Commit();
 
             var r = _risk.Begin();
