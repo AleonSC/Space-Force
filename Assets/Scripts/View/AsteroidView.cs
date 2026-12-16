@@ -193,7 +193,7 @@ namespace Orbital.View
                         // Capture: blend the free path onto the orbit, shedding dust.
                         float w = Mathf.SmoothStep(0f, 1f, (float)((t - a.arrival) / CaptureDuration));
                         pos = Vector3.Lerp(r.pos, WorldSpace.ToUnity(a.orbit.PositionAt(t, k)), w);
-                        if (!_controller.Paused && Random.value < 0.4f)
+                        if (!_controller.WorldStopped && Random.value < 0.4f)
                             _fx.Burst(pos, r.vel * 0.3f, 1, 0.01f, DustColor, 0.25f, 0.9f);
                     }
                 }

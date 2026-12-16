@@ -143,7 +143,7 @@ namespace Orbital.UI
             UIFactory.Place((RectTransform)_healthFill.transform.parent, 490, 42, 260, 6);
 
             _totals = new BufferedText(UIFactory.Text("Totals", bar, 14, UIFactory.DimTextColor, TextAlignmentOptions.MidlineLeft));
-            UIFactory.Place(_totals.Target.rectTransform, 790, 0, 420, TopBarHeight);
+            UIFactory.Place(_totals.Target.rectTransform, 790, 0, 360, TopBarHeight);
 
             // Right-hand controls, laid out from the right edge.
             float right = 24;
@@ -182,18 +182,19 @@ namespace Orbital.UI
             UIFactory.Stretch(rt.rectTransform, 4, 2, 4, 2);
             right += 136 + 8;
 
-            // Time scale: a segmented control, one segment per speed ([T] cycles).
+            // Time scale: a segmented control, one segment per speed (pause, slow, 1x..8x). [T] cycles, [S] pauses.
             int speeds = GameController.TimeScales.Length;
-            const float segW = 50f;
+            const float segW = 40f;
             var seg = UIFactory.Panel("Speed", bar, UIFactory.SegmentColor);
             PlaceRight(seg.rectTransform, right, segW * speeds + 6, 44);
             _speedBgs = new Image[speeds];
             for (int i = 0; i < speeds; i++)
             {
-                int scale = GameController.TimeScales[i];
-                UIFactory.Button("x" + scale, seg.transform, Transparent, () => _controller.SetTimeScale(scale), out var bg);
+                float scale = GameController.TimeScales[i];
+                string label = scale <= 0f ? "||" : scale < 1f ? "." + Mathf.RoundToInt(scale * 10) + "x" : (int)scale + "x";
+                UIFactory.Button("x" + label, seg.transform, Transparent, () => _controller.SetTimeScale(scale), out var bg);
                 UIFactory.Place(bg.rectTransform, 3 + i * segW, 3, segW, 38);
-                var t = UIFactory.Text("Label", bg.transform, 15, UIFactory.TextColor, TextAlignmentOptions.Center, "<b>" + scale + "x</b>");
+                var t = UIFactory.Text("Label", bg.transform, 14, UIFactory.TextColor, TextAlignmentOptions.Center, "<b>" + label + "</b>");
                 UIFactory.Stretch(t.rectTransform, 0, 0, 0, 0);
                 _speedBgs[i] = bg;
             }
@@ -564,6 +565,7 @@ namespace Orbital.UI
             if (Input.GetKeyDown(KeyCode.P)) _controller.CycleFamily();
             if (Input.GetKeyDown(KeyCode.A)) _controller.ToggleAutoLaunch();
             if (Input.GetKeyDown(KeyCode.T)) _controller.CycleTimeScale();
+            if (Input.GetKeyDown(KeyCode.S)) _controller.TogglePauseTime();
             if (Input.GetKeyDown(KeyCode.O)) _controller.ShowOrbits = !_controller.ShowOrbits;
             if (Input.GetKeyDown(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
             if (Input.GetKeyDown(KeyCode.M)) _controller.RecoveryMode = !_controller.RecoveryMode;
@@ -618,7 +620,7 @@ namespace Orbital.UI
             if (_autoKnob.anchoredPosition != knobPos) _autoKnob.anchoredPosition = knobPos;
 
             for (int i = 0; i < _speedBgs.Length; i++)
-                SetColor(_speedBgs[i], GameController.TimeScales[i] == _controller.TimeScale ? UIFactory.SegmentOnColor : Transparent);
+                SetColor(_speedBgs[i], Mathf.Approximately(GameController.TimeScales[i], _controller.TimeScale) ? UIFactory.SegmentOnColor : Transparent);
 
             SetColor(_orbitsBg, _controller.ShowOrbits ? UIFactory.SegmentOnColor : Transparent);
             SetBorder(_orbitsBorder, _controller.ShowOrbits ? UIFactory.Cyan : UIFactory.StrongLineColor);

@@ -31,22 +31,39 @@ namespace Orbital.Core
         public int FollowedObjectId { get; set; } = -1;
         public int FollowedLaunchId { get; set; } = -1;
 
-        /// <summary>Game-speed multipliers the speed button cycles through.</summary>
-        public static readonly int[] TimeScales = { 1, 2, 4, 8 };
+        /// <summary>Game-speed multipliers shown on the speed control: 0 is pause, 0.5 is slow.</summary>
+        public static readonly float[] TimeScales = { 0f, 0.5f, 1f, 2f, 4f, 8f };
 
-        /// <summary>Simulation seconds per real second (the sim still ticks at its fixed 10 Hz step, just more often).</summary>
-        public int TimeScale { get; private set; } = 1;
+        /// <summary>Simulation seconds per real second (the sim still ticks at its fixed 10 Hz step, just more or less often).</summary>
+        public float TimeScale { get; private set; } = 1f;
 
-        public void SetTimeScale(int scale)
+        /// <summary>Speed to return to when unpausing.</summary>
+        private float _resumeScale = 1f;
+
+        /// <summary>Time stopped by the speed control (pause segment), not the pause menu.</summary>
+        public bool TimePaused => TimeScale <= 0f;
+
+        /// <summary>The world stands still: pause menu open or time paused.</summary>
+        public bool WorldStopped => Paused || TimePaused;
+
+        public void SetTimeScale(float scale)
         {
-            if (System.Array.IndexOf(TimeScales, scale) >= 0) TimeScale = scale;
+            if (System.Array.IndexOf(TimeScales, scale) < 0) return;
+            if (scale > 0f) _resumeScale = scale;
+            TimeScale = scale;
         }
 
+        /// <summary>Steps through the running speeds (slow to fastest); from pause it resumes at the slowest.</summary>
         public void CycleTimeScale()
         {
-            int i = System.Array.IndexOf(TimeScales, TimeScale);
-            TimeScale = TimeScales[(i + 1) % TimeScales.Length];
+            int i = System.Array.IndexOf(TimeScales, TimeScale) + 1;
+            if (i >= TimeScales.Length) i = 0;
+            if (TimeScales[i] <= 0f) i++;
+            SetTimeScale(TimeScales[i]);
         }
+
+        /// <summary>Pause/resume time, returning to the last running speed.</summary>
+        public void TogglePauseTime() => SetTimeScale(TimePaused ? _resumeScale : 0f);
 
         /// <summary>UI intent: draw the orbit path of every satellite in the selected band.</summary>
         public bool ShowOrbits { get; set; }
@@ -172,7 +189,7 @@ namespace Orbital.Core
 
             // Fixed-timestep accumulator, independent of frame rate and Time.timeScale.
             if (Paused) { _accumulator = 0; return; } // pause menu open: the world stands still
-            _accumulator += Time.unscaledDeltaTime * TimeScale;
+            _accumulator += Time.unscaledDeltaTime * TimeScale; // 0 while time is paused: no ticks
             double dt = Sim.TickInterval;
             int ticks = 0;
             while (_accumulator >= dt && ticks < MaxTicksPerFrame)
