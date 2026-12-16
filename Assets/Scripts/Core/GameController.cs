@@ -37,6 +37,11 @@ namespace Orbital.Core
         /// <summary>Simulation seconds per real second (the sim still ticks at its fixed 10 Hz step, just more often).</summary>
         public int TimeScale { get; private set; } = 1;
 
+        public void SetTimeScale(int scale)
+        {
+            if (System.Array.IndexOf(TimeScales, scale) >= 0) TimeScale = scale;
+        }
+
         public void CycleTimeScale()
         {
             int i = System.Array.IndexOf(TimeScales, TimeScale);

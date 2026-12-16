@@ -36,7 +36,7 @@ namespace Orbital.UI
             var panel = UIFactory.Panel("FollowDebug", canvas, new Color(0.03f, 0.05f, 0.1f, 0.82f)).rectTransform;
             panel.anchorMin = panel.anchorMax = new Vector2(0.5f, 1);
             panel.pivot = new Vector2(0.5f, 1);
-            panel.anchoredPosition = new Vector2(xOffset, -66);
+            panel.anchoredPosition = new Vector2(xOffset, -120); // below the top bar and target label
             panel.sizeDelta = new Vector2(470, 232);
             var t = UIFactory.Text("Text", panel, 15, UIFactory.TextColor, TextAlignmentOptions.TopLeft);
             UIFactory.Stretch(t.rectTransform, 12, 8, 12, 8);
