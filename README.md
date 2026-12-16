@@ -23,7 +23,7 @@ Controls:
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
 - **Date** (top centre): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
 - **V**: mute or unmute sound (remembered).
-- **Drag**: tilt and rotate the camera. **Scroll**: zoom. **R**: reset the view.
+- **Drag**: orbit the camera freely around the planet (any direction, over the poles). **Scroll**: zoom. **R**: reset the view.
 
 ### Feedback
 - **Sound**: every sound is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
