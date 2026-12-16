@@ -27,6 +27,9 @@ namespace Orbital.Core
         /// <summary>UI intent: close-up camera chasing the newest launch (views clear it when there is nothing to show).</summary>
         public bool LaunchCamOn { get; set; }
 
+        /// <summary>Pause menu open: no ticks, no autosave.</summary>
+        public bool Paused { get; set; }
+
         /// <summary>
         /// Smooth time for rendering: sim time plus the part of a tick already elapsed. Views propagate orbits
         /// to this time, so motion is continuous between 10 Hz ticks.
@@ -56,6 +59,7 @@ namespace Orbital.Core
             if (Sim == null) return;
 
             // Fixed-timestep accumulator, independent of frame rate and Time.timeScale.
+            if (Paused) { _accumulator = 0; return; } // pause menu open: the world stands still
             _accumulator += Time.unscaledDeltaTime;
             double dt = Sim.TickInterval;
             int ticks = 0;
@@ -82,6 +86,9 @@ namespace Orbital.Core
         public bool BuyUpgrade(int index) => Sim.BuyUpgrade(index);
         public void SelectShell(int shell) => Sim.SelectShell(shell);
         public void SelectFamily(int family) => Sim.SelectFamily(family);
+        /// <summary>Wipes the save and starts a fresh game (rebuilds the scene objects).</summary>
+        public void NewGame() => Bootstrap.NewGame(this);
+
         public void ToggleAutoLaunch() => Sim.SetAutoLaunch(State.autoLaunchPaused);
         public void CycleFamily() => Sim.SelectFamily((State.selectedFamily + 1) % Config.FamilyCount);
 

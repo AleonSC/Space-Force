@@ -36,6 +36,7 @@ namespace Orbital.UI
         private HoldButton _launchHold;
         private Image[] _modBgs, _familyBgs;
         private BufferedText[] _familyLabels;
+        private PauseMenu _menu;
         private Image _camBg, _autoBg;
         private Button _autoButton;
         private BufferedText _autoToggleLabel;
@@ -67,6 +68,7 @@ namespace Orbital.UI
             BuildEventLog(root);
             BuildUpgradePanel(root);
             BuildCameraButton(root);
+            _menu = new PauseMenu(root, controller); // last: drawn above everything
             RefreshTexts();
         }
 
@@ -198,6 +200,15 @@ namespace Orbital.UI
             var t = UIFactory.Text("Label", rt, 18, UIFactory.TextColor, TextAlignmentOptions.Center);
             UIFactory.Stretch(t.rectTransform, 4, 2, 4, 2);
             _camLabel = new BufferedText(t);
+
+            UIFactory.Button("Menu", root, UIFactory.RowColor, () => _menu.Open(), out var menuBg);
+            var mrt = menuBg.rectTransform;
+            mrt.anchorMin = mrt.anchorMax = new Vector2(0.5f, 1);
+            mrt.pivot = new Vector2(1, 1);
+            mrt.anchoredPosition = new Vector2((LeftWidth - RightWidth) * 0.5f - 158, -Margin);
+            mrt.sizeDelta = new Vector2(120, 44);
+            var mt = UIFactory.Text("Label", mrt, 18, UIFactory.TextColor, TextAlignmentOptions.Center, "<b>MENU</b> <size=14>[Esc]</size>");
+            UIFactory.Stretch(mt.rectTransform, 4, 2, 4, 2);
         }
 
         private void BuildEventLog(RectTransform root)
@@ -296,7 +307,16 @@ namespace Orbital.UI
 
         private void HandleKeyboard()
         {
+            if (_menu.IsOpen) _menu.Update();
 #if ENABLE_LEGACY_INPUT_MANAGER
+            // Esc: cancel a held launch, else leave the launch cam, else open/close the pause menu.
+            if (Input.GetKeyDown(KeyCode.Escape) && !_spaceHeld)
+            {
+                if (_menu.IsOpen) _menu.Close();
+                else if (_controller.LaunchCamOn) _controller.LaunchCamOn = false;
+                else _menu.Open();
+            }
+            if (_menu.IsOpen) { _spaceHeld = false; return; } // no game shortcuts behind the menu
             // Space works like the Launch button: hold to preview the trajectory, release to launch, Esc to cancel.
             if (Input.GetKeyDown(KeyCode.Space))
             {
@@ -314,7 +334,6 @@ namespace Orbital.UI
             if (Input.GetKeyDown(KeyCode.P)) _controller.CycleFamily();
             if (Input.GetKeyDown(KeyCode.A)) _controller.ToggleAutoLaunch();
             if (Input.GetKeyDown(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
-            if (Input.GetKeyDown(KeyCode.Escape) && !_spaceHeld) _controller.LaunchCamOn = false;
             for (int i = 0; i < _controller.Config.shells.Length && i < 9; i++)
                 if (Input.GetKeyDown(KeyCode.Alpha1 + i)) _controller.SelectShell(i);
 #endif

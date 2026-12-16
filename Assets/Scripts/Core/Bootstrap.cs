@@ -21,9 +21,25 @@ namespace Orbital.Core
             if (Object.FindObjectOfType<GameController>() != null) return;
 #endif
             Application.targetFrameRate = 60;
+            Build(GameConfig.LoadOrCreateDefault());
+        }
 
-            var config = GameConfig.LoadOrCreateDefault();
+        /// <summary>
+        /// Starts over: deletes the save, tears down the current game (controller, world views, UI) and builds a
+        /// fresh one. The camera, sun and event system are reused.
+        /// </summary>
+        public static void NewGame(GameController current)
+        {
+            var config = current.Config;
+            SaveSystem.Delete();
+            var old = current.gameObject;
+            old.SetActive(false); // stops its updates (and autosave) this frame; destroyed at frame end
+            Object.Destroy(old);
+            Build(config);
+        }
 
+        private static void Build(GameConfig config)
+        {
             var root = new GameObject("Orbital");
             var controller = root.AddComponent<GameController>();
             controller.Initialize(config);
