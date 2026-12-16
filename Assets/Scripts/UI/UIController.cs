@@ -36,7 +36,9 @@ namespace Orbital.UI
         private HoldButton _launchHold;
         private Image[] _modBgs, _familyBgs;
         private BufferedText[] _familyLabels;
-        private Image _camBg;
+        private Image _camBg, _autoBg;
+        private Button _autoButton;
+        private BufferedText _autoToggleLabel;
         private BufferedText _camLabel;
         private BufferedText[] _modLabels;
 #if ENABLE_LEGACY_INPUT_MANAGER
@@ -143,7 +145,12 @@ namespace Orbital.UI
             x += 256;
 
             _autoLaunch = new BufferedText(UIFactory.Text("AutoLaunch", bar, 16, UIFactory.TextColor, TextAlignmentOptions.TopLeft));
-            UIFactory.Place(_autoLaunch.Target.rectTransform, x, y - 4, 300, 44);
+            UIFactory.Place(_autoLaunch.Target.rectTransform, x, y - 4, 206, 44);
+            _autoButton = UIFactory.Button("AutoToggle", bar, UIFactory.RowColor, () => _controller.ToggleAutoLaunch(), out _autoBg);
+            UIFactory.Place(_autoBg.rectTransform, x + 210, y, 90, 38);
+            var at = UIFactory.Text("Label", _autoBg.transform, 15, Color.white, TextAlignmentOptions.Center);
+            UIFactory.Stretch(at.rectTransform, 2, 2, 2, 2);
+            _autoToggleLabel = new BufferedText(at);
 
             // Orbital plane (inclination family): changes the launch's delta-v cost and which debris it meets.
             int families = _controller.Config.FamilyCount;
@@ -305,6 +312,7 @@ namespace Orbital.UI
             }
             if (Input.GetKeyDown(KeyCode.C)) _controller.Clean();
             if (Input.GetKeyDown(KeyCode.P)) _controller.CycleFamily();
+            if (Input.GetKeyDown(KeyCode.A)) _controller.ToggleAutoLaunch();
             if (Input.GetKeyDown(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
             if (Input.GetKeyDown(KeyCode.Escape) && !_spaceHeld) _controller.LaunchCamOn = false;
             for (int i = 0; i < _controller.Config.shells.Length && i < 9; i++)
@@ -331,6 +339,12 @@ namespace Orbital.UI
                 Color target = sim.HasLaunchMod(LaunchMods.At(i)) ? new Color(0.16f, 0.5f, 0.42f, 1f) : UIFactory.RowColor;
                 if (_modBgs[i].color != target) _modBgs[i].color = target;
             }
+
+            bool autoUnlocked = sim.Mods.autoLauncherUnlocked;
+            SetInteractable(_autoButton, autoUnlocked);
+            Color autoTarget = !autoUnlocked ? UIFactory.RowColor
+                : state.autoLaunchPaused ? new Color(0.45f, 0.2f, 0.16f, 1f) : new Color(0.16f, 0.5f, 0.42f, 1f);
+            if (_autoBg.color != autoTarget) _autoBg.color = autoTarget;
 
             Color camTarget = _controller.LaunchCamOn ? new Color(0.2f, 0.42f, 0.7f, 1f) : UIFactory.RowColor;
             if (_camBg.color != camTarget) _camBg.color = camTarget;
@@ -418,12 +432,18 @@ namespace Orbital.UI
             _cleanLabel.Commit();
 
             var a = _autoLaunch.Begin();
-            if (sim.Mods.autoLauncherUnlocked)
-                a.Append("<color=#7fd4ff>Auto-launch</color> every ").AppendFixed1(sim.Mods.autoLaunchInterval).Append("s, next ")
-                 .AppendFixed1(System.Math.Max(0, state.autoLaunchTimer)).Append('s');
-            else a.Append("<color=#8fa0bf>Auto-launcher locked</color>");
-            a.Append("\n<size=13><color=#8fa0bf>ORBIT PLANE [P]  (inclination)</color></size>");
+            if (!sim.Mods.autoLauncherUnlocked) a.Append("<color=#8fa0bf>Auto-launcher locked</color>");
+            else if (state.autoLaunchPaused) a.Append("<color=#7fd4ff>Auto-launch</color> <color=#ffb0a0>paused</color>");
+            else a.Append("<color=#7fd4ff>Auto</color> every ").AppendFixed1(sim.Mods.autoLaunchInterval).Append("s, next ")
+                  .AppendFixed1(System.Math.Max(0, state.autoLaunchTimer)).Append('s');
+            a.Append("\n<size=13><color=#8fa0bf>ORBIT PLANE [P]</color></size>");
             _autoLaunch.Commit();
+
+            var at = _autoToggleLabel.Begin();
+            if (!sim.Mods.autoLauncherUnlocked) at.Append("<color=#8fa0bf>AUTO</color>");
+            else at.Append(state.autoLaunchPaused ? "<b>AUTO OFF</b>" : "<b>AUTO ON</b>");
+            at.Append("\n<size=12>[A]</size>");
+            _autoToggleLabel.Commit();
 
             var cam = _camLabel.Begin();
             cam.Append(_controller.LaunchCamOn ? "<b>LAUNCH CAM</b> on  <size=14>[F / Esc] back</size>"

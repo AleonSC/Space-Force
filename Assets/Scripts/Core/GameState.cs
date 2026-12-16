@@ -45,6 +45,8 @@ namespace Orbital.Core
         public double launchCooldown;
         public double cleanCooldown;
         public double autoLaunchTimer;
+        /// <summary>Player switched the auto-launcher off (false by default, so older saves keep it running).</summary>
+        public bool autoLaunchPaused;
 
         /// <summary>Xorshift RNG state; stored so a loaded game continues deterministically.</summary>
         public uint rngState = 2463534242u;

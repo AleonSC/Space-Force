@@ -82,6 +82,7 @@ namespace Orbital.Core
         public bool BuyUpgrade(int index) => Sim.BuyUpgrade(index);
         public void SelectShell(int shell) => Sim.SelectShell(shell);
         public void SelectFamily(int family) => Sim.SelectFamily(family);
+        public void ToggleAutoLaunch() => Sim.SetAutoLaunch(State.autoLaunchPaused);
         public void CycleFamily() => Sim.SelectFamily((State.selectedFamily + 1) % Config.FamilyCount);
 
         // ---------------------------------------------------------------- persistence

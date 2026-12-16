@@ -201,6 +201,21 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void AutoLauncher_CanBeSwitchedOff()
+        {
+            var cfg = TestConfigs.Default();
+            int index = System.Array.FindIndex(cfg.upgrades, u => u.effect == UpgradeEffect.AutoLauncher);
+            var sim = NewSim(cfg, s => { s.upgrades[index].level = 1; s.autoLaunchTimer = 0.5; });
+            Assert.IsTrue(sim.AutoLaunchActive);
+            sim.SetAutoLaunch(false);
+            sim.Advance(30);
+            Assert.AreEqual(0, sim.State.shells[0].totalLaunches, "paused: no auto launches");
+            sim.SetAutoLaunch(true);
+            sim.Advance(1);
+            Assert.AreEqual(1, sim.State.shells[0].totalLaunches, "resumes with the countdown it had");
+        }
+
+        [Test]
         public void Version1Save_IsMigrated()
         {
             var sim = NewSim(TestConfigs.Default(), s =>

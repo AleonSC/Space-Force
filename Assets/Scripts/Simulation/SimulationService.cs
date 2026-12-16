@@ -202,6 +202,11 @@ namespace Orbital.Simulation
             if (ValidShell(shell)) State.selectedShell = shell;
         }
 
+        /// <summary>Switches the auto-launcher on or off (it keeps its countdown while off).</summary>
+        public void SetAutoLaunch(bool on) => State.autoLaunchPaused = !on;
+
+        public bool AutoLaunchActive => Mods.autoLauncherUnlocked && !State.autoLaunchPaused;
+
         public void SelectFamily(int family)
         {
             if (family >= 0 && family < _familyCount) State.selectedFamily = family;
@@ -263,7 +268,7 @@ namespace Orbital.Simulation
 
         private void TickAutoLauncher(double dt)
         {
-            if (!Mods.autoLauncherUnlocked) return;
+            if (!Mods.autoLauncherUnlocked || State.autoLaunchPaused) return;
             State.autoLaunchTimer -= dt;
             if (State.autoLaunchTimer > 0) return;
             int shell = State.selectedShell;

@@ -10,7 +10,7 @@ The world is 3D with real orbital mechanics: every tracked object flies its own 
 
 Controls:
 - **Space**: Launch. Hold it (or hold the button) to preview the flight; release to launch, Esc or drag off to cancel.
-- **C**: Clean. **1–3**: select the band. **P**: cycle the orbit plane.
+- **C**: Clean. **1–3**: select the band. **P**: cycle the orbit plane. **A** (or the AUTO button): switch the auto-launcher on/off once unlocked.
 - **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back.
 - **Drag**: tilt and rotate the camera. **Scroll**: zoom. **R**: reset the view.
 
