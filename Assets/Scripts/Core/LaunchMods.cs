@@ -17,12 +17,14 @@ namespace Orbital.Core
         /// <summary>The upper stage burns back into the atmosphere after insertion: less launch debris.</summary>
         StageDisposal = 4,
         /// <summary>The satellite deorbits itself at end of life instead of becoming debris.</summary>
-        DeorbitKit = 8
+        DeorbitKit = 8,
+        /// <summary>Several smallsats on one rocket: cheaper per satellite, but shorter-lived and a dispenser's worth of extra debris.</summary>
+        Rideshare = 16
     }
 
     public static class LaunchMods
     {
-        public const int Count = 4;
+        public const int Count = 5;
         public static LaunchMod At(int index) => (LaunchMod)(1 << index);
         public static bool Has(int mask, LaunchMod mod) => (mask & (int)mod) != 0;
 
@@ -34,6 +36,7 @@ namespace Orbital.Core
                 case LaunchMod.ReusableBooster: return "Reusable Booster";
                 case LaunchMod.StageDisposal: return "Stage Disposal";
                 case LaunchMod.DeorbitKit: return "Deorbit Kit";
+                case LaunchMod.Rideshare: return "Rideshare";
                 default: return mod.ToString();
             }
         }

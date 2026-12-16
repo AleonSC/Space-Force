@@ -23,6 +23,10 @@ namespace Orbital.Simulation
         public double dodgeChance;
         public double manualCleanMultiplier = 1;
         public double cleanupEfficiency = 1;
+        /// <summary>Share of cleanup spending refunded (Salvage Contracts).</summary>
+        public double salvageRefund;
+        /// <summary>Salvage Contracts level (bounty per tracked object pulled down scales with it).</summary>
+        public int salvageLevel;
         /// <summary>Debris removed per second per shell by cleanup tech (already includes efficiency).</summary>
         public double[] cleanupRate = Array.Empty<double>();
 
@@ -30,7 +34,8 @@ namespace Orbital.Simulation
         {
             launchCostMultiplier = launchCooldownMultiplier = launchDebrisMultiplier = 1;
             lifespanMultiplier = incomeMultiplier = capacityMultiplier = manualCleanMultiplier = cleanupEfficiency = 1;
-            deorbitChance = dodgeChance = 0;
+            deorbitChance = dodgeChance = salvageRefund = 0;
+            salvageLevel = 0;
             deorbitThrusters = false;
             trackedFraction = config.baseTrackedFraction;
             autoLauncherUnlocked = false;
@@ -63,6 +68,7 @@ namespace Orbital.Simulation
                     case UpgradeEffect.DodgeChance: dodgeChance += v * level; break;
                     case UpgradeEffect.ManualCleanPower: manualCleanMultiplier *= 1 + v * level; break;
                     case UpgradeEffect.CleanupEfficiency: cleanupEfficiency *= 1 + v * level; break;
+                    case UpgradeEffect.Salvage: salvageRefund += v * level; salvageLevel += level; break;
                     case UpgradeEffect.CleanupRate: break; // pass 2
                 }
             }
@@ -77,6 +83,7 @@ namespace Orbital.Simulation
             }
 
             deorbitChance = Math.Min(1, deorbitChance);
+            salvageRefund = Math.Min(0.9, salvageRefund); // cleaning stays a cost, never a money printer
             trackedFraction = Math.Min(1, Math.Max(0, trackedFraction));
             dodgeChance = Math.Min(config.maxDodgeChance, dodgeChance);
         }

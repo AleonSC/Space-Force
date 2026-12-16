@@ -20,10 +20,11 @@ namespace Orbital.Editor
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var dirty = BalanceSimulator.Run(config, BalanceStrategy.IgnoreCleanup, BalanceSimulator.DefaultCheckpoints);
             var clean = BalanceSimulator.Run(config, BalanceStrategy.CleanupEarly, BalanceSimulator.DefaultCheckpoints);
+            var edge = BalanceSimulator.Run(config, BalanceStrategy.RideTheEdge, BalanceSimulator.DefaultCheckpoints);
             sw.Stop();
 
-            string report = BalanceSimulator.FormatReport(config, new[] { dirty, clean });
-            report += "\n" + BalanceTargets.Evaluate(dirty, clean) + $"\n(simulated 2 x 30 min in {sw.ElapsedMilliseconds} ms)";
+            string report = BalanceSimulator.FormatReport(config, new[] { dirty, clean, edge });
+            report += "\n" + BalanceTargets.Evaluate(dirty, clean, edge) + $"\n(simulated 3 x 30 min in {sw.ElapsedMilliseconds} ms)";
             Debug.Log(report);
         }
 

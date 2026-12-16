@@ -43,6 +43,8 @@ namespace Orbital.Core
         /// <summary>All cleanup tech rates x (1 + v * level).</summary>
         CleanupEfficiency,
         /// <summary>Removes v * level debris/sec from every shell in the upgrade's shell mask.</summary>
-        CleanupRate
+        CleanupRate,
+        /// <summary>Cleanup spending refunded at v * level; each tracked object cleanup pulls down pays a bounty per level.</summary>
+        Salvage
     }
 }
