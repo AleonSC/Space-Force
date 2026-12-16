@@ -59,9 +59,26 @@ namespace Orbital.View
                     case SimEventType.ManualClean: _beams.Volley(e.shell); break;
                 }
             }
+            LimitDerelicts();
         }
 
-        /// <summary>End of life without deorbit tech: the dead satellite keeps its orbit, tumbling slowly, and fades into the debris cloud.</summary>
+        /// <summary>
+        /// Derelicts are a visible sample of the shell's real debris. Keep their number in line with it:
+        /// at most one wreck per <see cref="DebrisPerDerelict"/> debris (and a hard cap), so cleaning a shell
+        /// also clears its wrecks and a huge cascade does not exhaust the body pool.
+        /// </summary>
+        private void LimitDerelicts()
+        {
+            const int DebrisPerDerelict = 4, MaxPerShell = 25;
+            for (int s = 0; s < _shells.Length; s++)
+            {
+                int limit = Mathf.Min(MaxPerShell, (int)(_controller.State.shells[s].debris / DebrisPerDerelict));
+                int guard = 0;
+                while (_bodies.CountDerelicts(s) > limit && guard++ < 4) _bodies.RetireOldestDerelict(s);
+            }
+        }
+
+        /// <summary>End of life without deorbit tech: the dead satellite stays in orbit as a tumbling derelict.</summary>
         private void Expire(int shell)
         {
             if (!_shells[shell].DetachSatellite(_rng, out float phase, out float radius, out float omega)) return;
@@ -69,7 +86,8 @@ namespace Orbital.View
             Vector2 pos = OrbitalMechanics.Polar(a, radius);
             Vector2 vel = OrbitalMechanics.Prograde(a) * (omega * radius) + OrbitalMechanics.Polar((float)_rng.NextDouble() * 6.283f, 0.03f);
             _bodies.Spawn(ProceduralSprites.Satellite, pos, vel, a * Mathf.Rad2Deg, ((float)_rng.NextDouble() - 0.5f) * 80f,
-                0.8f, 9f, new Color(0.55f, 0.55f, 0.58f), BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Fades, 3);
+                0.8f, 1f, new Color(0.55f, 0.55f, 0.58f), BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Persistent, 3,
+                shell: shell, decay: _launches.DerelictDecay(shell));
         }
 
         /// <summary>Clean deorbit: a retrograde burn drops the periapsis into the atmosphere; it then burns up on reentry.</summary>

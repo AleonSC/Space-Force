@@ -40,7 +40,7 @@ namespace Orbital.Core
                 shells[i] = ShellView.Create(world.transform, controller, i);
             var launches = LaunchView.Create(world.transform, controller, shells, bodies, fx);
             var collisions = CollisionView.Create(world.transform, shells, bodies, fx);
-            var beams = CleanupBeams.Create(world.transform, shells, fx, s => controller.Sim.Mods.cleanupRate[s]);
+            var beams = CleanupBeams.Create(world.transform, shells, fx, bodies, s => controller.Sim.Mods.cleanupRate[s]);
             VisualEventRouter.Create(world.transform, controller, shells, launches, collisions, beams, bodies, fx);
 
             UIController.Create(root.transform, controller);

@@ -10,6 +10,9 @@ namespace Orbital.View
     public sealed class OrbitRenderer : MonoBehaviour
     {
         private const int RingSegments = 128;
+        /// <summary>Rings are a faint HUD guide drawn beneath everything else in the world.</summary>
+        public const int RingSortingOrder = -100;
+        private const float RingAlpha = 0.14f, SelectedRingAlpha = 0.3f;
         public const float EarthRadius = OrbitalMechanics.EarthRadius;
 
         private GameController _controller;
@@ -47,9 +50,9 @@ namespace Orbital.View
                 lr.useWorldSpace = false;
                 lr.loop = true;
                 lr.positionCount = RingSegments;
-                lr.widthMultiplier = 0.03f;
+                lr.widthMultiplier = 0.025f;
                 lr.sharedMaterial = ProceduralSprites.SpriteMaterial;
-                lr.sortingOrder = -1;
+                lr.sortingOrder = RingSortingOrder;
                 lr.numCapVertices = 0;
                 float r = shells[i].ringRadius;
                 for (int p = 0; p < RingSegments; p++)
@@ -82,17 +85,17 @@ namespace Orbital.View
             {
                 double risk = sim.GetRisk(i);
                 Color c = ViewColors.Risk(risk, sim.Config.runawayRiskThreshold);
-                float width = 0.03f;
+                float width = 0.025f;
                 if (sim.State.shells[i].runaway)
                 {
                     float pulse = 0.5f + 0.5f * Mathf.Sin(time * 6f);
-                    width = Mathf.Lerp(0.04f, 0.11f, pulse);
-                    c.a = Mathf.Lerp(0.55f, 1f, pulse);
+                    width = Mathf.Lerp(0.03f, 0.07f, pulse);
+                    c.a = Mathf.Lerp(0.2f, 0.45f, pulse); // still pulses red, but stays see-through
                 }
                 else
                 {
-                    c.a = i == sim.State.selectedShell ? 0.95f : 0.55f;
-                    if (i == sim.State.selectedShell) width = 0.045f;
+                    c.a = i == sim.State.selectedShell ? SelectedRingAlpha : RingAlpha;
+                    if (i == sim.State.selectedShell) width = 0.035f;
                 }
                 _rings[i].startColor = c;
                 _rings[i].endColor = c;

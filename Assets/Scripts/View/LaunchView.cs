@@ -194,7 +194,7 @@ namespace Orbital.View
                 part.gameObject.SetActive(false);
                 Vector2 vel = SubOrbital(pos, r.vel * 0.85f + side * (s < 0 ? 0.28f : -0.28f));
                 _bodies.Spawn(ProceduralSprites.FairingHalf, pos, vel, rotDeg, (s < 0 ? 1f : -1f) * Rand(120f, 280f),
-                    RocketScale, 6f, SpentGrey, BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Fades, 4, flipX: s > 0);
+                    RocketScale, 20f, SpentGrey, BodyFlags.Gravity | BodyFlags.BurnsUp, 4, flipX: s > 0);
             }
             _fx.Sparks(r.pos, r.vel, 4, 0.2f, Color.white);
         }
@@ -210,14 +210,20 @@ namespace Orbital.View
                 BodyFlags.Gravity | BodyFlags.Fades, 3);
             _fx.Flash(r.p3, new Color(0.5f, 0.85f, 1f), 0.3f, 0.35f);
 
-            // Spent upper stage: a small retrograde separation push leaves it on a slightly lower,
-            // eccentric orbit, tumbling away from the new satellite before fading into the debris torus.
+            // Spent upper stage: a small retrograde separation push leaves it on a slightly lower, eccentric
+            // orbit, tumbling away from the new satellite. It stays up as a derelict (this is the launch debris):
+            // in LEO drag slowly lowers it until it reenters; in GEO it stays forever unless cleaned up.
             Vector2 stagePos = r.stage2.transform.position;
             Vector2 vel = r.vel * 0.965f - r.p3.normalized * 0.04f;
             _bodies.Spawn(ProceduralSprites.Stage2, stagePos, vel, rotDeg, RandSign() * Rand(30f, 90f),
-                RocketScale, 9f, SpentGrey, BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Fades);
+                RocketScale, 1f, SpentGrey, BodyFlags.Gravity | BodyFlags.BurnsUp | BodyFlags.Persistent, 4,
+                shell: r.shell, decay: DerelictDecay(r.shell));
             _fx.SmokeBurst(stagePos, r.vel * 0.9f, 3, 0.05f, ExhaustSmoke);
         }
+
+        /// <summary>Visual orbital-decay rate for derelicts, scaled from the shell's simulated drag
+        /// (LEO wrecks spiral in over ~2 minutes, MEO over many minutes, GEO never).</summary>
+        public float DerelictDecay(int shell) => (float)_controller.Config.shells[shell].dragDecayPerSecond * 0.2f;
 
         /// <summary>
         /// The scripted ascent path is not itself physical and can exceed orbital speed mid-flight; jettisoned
