@@ -47,6 +47,12 @@ namespace Orbital.View
         private readonly Stack<LineRenderer> _linePool = new Stack<LineRenderer>();
         private readonly List<OrbitalElements> _targets = new List<OrbitalElements>();
 
+        // Auto-cleanup lasers: one shot per piece the cleanup tech removes, capped so fast-forward stays readable.
+        private const float MaxAutoShotsPerSecond = 6f;
+        private double[] _autoPending = System.Array.Empty<double>();
+        private float[] _autoBudget = System.Array.Empty<float>();
+        private double _lastSimTime = double.NaN;
+
         public static EffectsView Create(Transform parent, GameController controller, OrbitCamera camera)
         {
             var go = new GameObject("Effects");
@@ -201,7 +207,47 @@ namespace Orbital.View
                         break;
                 }
             }
+            AutoCleanupLasers();
             UpdateLasers();
+        }
+
+        /// <summary>
+        /// Cleanup tech removes debris continuously (Mods.cleanupRate per second of sim time). Fire one laser per piece
+        /// removed, aimed at pieces that just vanished from the cloud when possible.
+        /// </summary>
+        private void AutoCleanupLasers()
+        {
+            var sim = _controller.Sim;
+            double simTime = sim.State.simTime;
+            double dt = double.IsNaN(_lastSimTime) ? 0 : simTime - _lastSimTime;
+            _lastSimTime = simTime;
+            if (dt <= 0) return;
+
+            var rates = sim.Mods.cleanupRate;
+            if (_autoPending.Length != rates.Length)
+            {
+                _autoPending = new double[rates.Length];
+                _autoBudget = new float[rates.Length];
+            }
+            for (int s = 0; s < rates.Length; s++)
+            {
+                if (rates[s] <= 0 || sim.GetUntrackedDebris(s) < 1) { _autoPending[s] = 0; continue; }
+                // Real-time shot budget per shell; removals beyond it (fast-forward, big rates) are not shown.
+                _autoBudget[s] = Mathf.Min(2f, _autoBudget[s] + MaxAutoShotsPerSecond * Time.unscaledDeltaTime);
+                _autoPending[s] = System.Math.Min(_autoPending[s] + rates[s] * dt, 2);
+                int shots = Mathf.Min((int)_autoPending[s], (int)_autoBudget[s]);
+                if (shots <= 0) continue;
+                _autoPending[s] -= shots;
+                _autoBudget[s] -= shots;
+                _targets.Clear();
+                if (Debris != null)
+                {
+                    Debris.CaptureVanished(s, _targets, shots);
+                    while (_targets.Count < shots && Debris.PickVisible(s, _rng, out var el)) _targets.Add(el);
+                }
+                for (int i = 0; i < _targets.Count; i++)
+                    FireLaser(_targets[i], false, Vector3.zero, (float)_rng.NextDouble() * LaserStagger * 2);
+            }
         }
 
         // ------------------------------------------------------------------ cleanup lasers
