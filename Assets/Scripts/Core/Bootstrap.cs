@@ -37,6 +37,7 @@ namespace Orbital.Core
             ObjectsView.Create(world.transform, controller, camera, fx);
             DebrisCloudView.Create(world.transform, controller, camera);
             LaunchPreview.Create(world.transform, controller, camera);
+            LaunchCam.Create(world.transform, controller, camera);
 
             UIController.Create(root.transform, controller);
         }

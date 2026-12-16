@@ -104,7 +104,7 @@ namespace Orbital.View
             var state = sim.State;
             var k = sim.Physics;
             double t = _controller.RenderTime;
-            float size = 0.0024f * _camera.Distance;
+            float size = 0.0024f * _camera.ObjectScale;
             foreach (var kind in _kinds) if (kind != null) kind.count = 0;
             _ascent.count = _returning.count = _shield.count = 0;
 

@@ -36,6 +36,8 @@ namespace Orbital.UI
         private HoldButton _launchHold;
         private Image[] _modBgs, _familyBgs;
         private BufferedText[] _familyLabels;
+        private Image _camBg;
+        private BufferedText _camLabel;
         private BufferedText[] _modLabels;
 #if ENABLE_LEGACY_INPUT_MANAGER
         private bool _spaceHeld, _spaceCancelled;
@@ -62,6 +64,7 @@ namespace Orbital.UI
             BuildBottomBar(root);
             BuildEventLog(root);
             BuildUpgradePanel(root);
+            BuildCameraButton(root);
             RefreshTexts();
         }
 
@@ -176,6 +179,20 @@ namespace Orbital.UI
             }
         }
 
+        /// <summary>Top-centre toggle for the close-up launch camera.</summary>
+        private void BuildCameraButton(RectTransform root)
+        {
+            UIFactory.Button("LaunchCam", root, UIFactory.RowColor, () => _controller.LaunchCamOn = !_controller.LaunchCamOn, out _camBg);
+            var rt = _camBg.rectTransform;
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1);
+            rt.pivot = new Vector2(0.5f, 1);
+            rt.anchoredPosition = new Vector2((LeftWidth - RightWidth) * 0.5f, -Margin);
+            rt.sizeDelta = new Vector2(300, 44);
+            var t = UIFactory.Text("Label", rt, 18, UIFactory.TextColor, TextAlignmentOptions.Center);
+            UIFactory.Stretch(t.rectTransform, 4, 2, 4, 2);
+            _camLabel = new BufferedText(t);
+        }
+
         private void BuildEventLog(RectTransform root)
         {
             var panel = UIFactory.Panel("EventLog", root, UIFactory.PanelColor).rectTransform;
@@ -288,6 +305,8 @@ namespace Orbital.UI
             }
             if (Input.GetKeyDown(KeyCode.C)) _controller.Clean();
             if (Input.GetKeyDown(KeyCode.P)) _controller.CycleFamily();
+            if (Input.GetKeyDown(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
+            if (Input.GetKeyDown(KeyCode.Escape) && !_spaceHeld) _controller.LaunchCamOn = false;
             for (int i = 0; i < _controller.Config.shells.Length && i < 9; i++)
                 if (Input.GetKeyDown(KeyCode.Alpha1 + i)) _controller.SelectShell(i);
 #endif
@@ -312,6 +331,9 @@ namespace Orbital.UI
                 Color target = sim.HasLaunchMod(LaunchMods.At(i)) ? new Color(0.16f, 0.5f, 0.42f, 1f) : UIFactory.RowColor;
                 if (_modBgs[i].color != target) _modBgs[i].color = target;
             }
+
+            Color camTarget = _controller.LaunchCamOn ? new Color(0.2f, 0.42f, 0.7f, 1f) : UIFactory.RowColor;
+            if (_camBg.color != camTarget) _camBg.color = camTarget;
 
             for (int i = 0; i < _familyBgs.Length; i++)
             {
@@ -402,6 +424,11 @@ namespace Orbital.UI
             else a.Append("<color=#8fa0bf>Auto-launcher locked</color>");
             a.Append("\n<size=13><color=#8fa0bf>ORBIT PLANE [P]  (inclination)</color></size>");
             _autoLaunch.Commit();
+
+            var cam = _camLabel.Begin();
+            cam.Append(_controller.LaunchCamOn ? "<b>LAUNCH CAM</b> on  <size=14>[F / Esc] back</size>"
+                                               : "<b>LAUNCH CAM</b>  <size=14>[F] close-up</size>");
+            _camLabel.Commit();
 
             for (int i = 0; i < _familyLabels.Length; i++)
             {

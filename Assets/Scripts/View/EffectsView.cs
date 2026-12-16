@@ -69,7 +69,7 @@ namespace Orbital.View
 
         // ------------------------------------------------------------------ primitives
 
-        private float Scale => _camera.Distance * 0.01f;
+        private float Scale => _camera.ObjectScale * 0.01f;
 
         public void Emit(Vector3 pos, Vector3 vel, float size, float life, Color color)
         {

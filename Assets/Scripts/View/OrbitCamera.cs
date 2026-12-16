@@ -5,9 +5,10 @@ using UnityEngine.EventSystems;
 namespace Orbital.View
 {
     /// <summary>
-    /// Perspective camera orbiting the Earth. Starts nearly top-down over the north pole; drag (left or right
-    /// mouse, outside the UI) to tilt and rotate, scroll to zoom, R to reset. The projection is shifted so the
-    /// Earth sits in the middle of the area between the UI panels at any aspect ratio.
+    /// Perspective camera orbiting a pivot. Overview: the pivot is the Earth's centre, nearly top-down over the
+    /// north pole. Close-up: the pivot is a moving target (see <see cref="LaunchCam"/>) and the camera chases
+    /// it from close range. Drag (left or right mouse, outside the UI) to rotate, scroll to zoom, R to reset.
+    /// The projection is shifted so the pivot sits in the middle of the area between the UI panels.
     /// </summary>
     public sealed class OrbitCamera : MonoBehaviour
     {
@@ -19,6 +20,9 @@ namespace Orbital.View
         private const float DefaultPitch = 72f, DefaultYaw = -90f;
         private const float MinPitch = 5f, MaxPitch = 89.5f;
         private const float MinDistance = 2.2f;
+        private const float FollowDistance = 0.32f, FollowMin = 0.08f, FollowMax = 2.5f;
+        /// <summary>Seconds to fly between overview and close-up.</summary>
+        private const float TransitionTime = 1.1f;
 
         private Camera _camera;
         private float _yaw = DefaultYaw, _pitch = DefaultPitch, _distance, _targetDistance, _defaultDistance, _maxDistance;
@@ -28,9 +32,25 @@ namespace Orbital.View
         private Vector3 _lastMouse;
 #endif
 
+        // Close-up state: the overview pose is kept so leaving restores it.
+        private bool _following;
+        private Vector3 _target;
+        private float _blend; // 0 = overview, 1 = close-up
+        private float _overviewYaw, _overviewPitch, _overviewDistance;
+        private float _followYaw, _followPitch, _followDistance = FollowDistance, _followTargetDistance = FollowDistance;
+        private Vector3 _switchOffset; // decays to zero after a Retarget
+
         public Camera Camera => _camera;
-        /// <summary>Distance to the Earth's centre: views scale object meshes with it so they stay readable.</summary>
-        public float Distance => _distance;
+        public bool IsFollowing => _following;
+
+        /// <summary>Distance from the camera to the Earth's centre (line widths scale with it).</summary>
+        public float Distance => _camera != null ? _camera.transform.position.magnitude : _distance;
+
+        /// <summary>
+        /// Zoom-equivalent scale for object and particle sizes: the overview distance normally, and in close-up
+        /// a value that keeps the followed rocket a good size on screen.
+        /// </summary>
+        public float ObjectScale => Mathf.Lerp(_distance, _followDistance * 20f, Smooth(_blend));
 
         public static OrbitCamera Create(GameConfig config)
         {
@@ -44,7 +64,7 @@ namespace Orbital.View
             cam.fieldOfView = 38f;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.01f, 0.015f, 0.035f);
-            cam.nearClipPlane = 0.05f;
+            cam.nearClipPlane = 0.01f;
             cam.farClipPlane = 400f;
 
             var rig = cam.gameObject.GetComponent<OrbitCamera>();
@@ -57,15 +77,63 @@ namespace Orbital.View
             rig._defaultDistance = (outer + 0.5f) / usableHalfHeight;
             rig._maxDistance = rig._defaultDistance * 2.5f;
             rig._distance = rig._targetDistance = rig._defaultDistance;
-            rig.Apply();
+            rig.Apply(true);
             return rig;
         }
+
+        // ------------------------------------------------------------------ close-up API
+
+        /// <summary>
+        /// Starts (or keeps) chasing a target. <paramref name="outward"/> and <paramref name="velocity"/> pick a
+        /// good first angle (behind and above the target, Earth below) when the chase starts.
+        /// </summary>
+        public void Follow(Vector3 target, Vector3 velocity)
+        {
+            _target = target;
+            if (_following) return;
+            _following = true;
+            _overviewYaw = _yaw;
+            _overviewPitch = _pitch;
+            _overviewDistance = _targetDistance;
+            Vector3 outward = target.sqrMagnitude > 1e-6f ? target.normalized : Vector3.up;
+            Vector3 back = velocity.sqrMagnitude > 1e-8f ? -velocity.normalized : Vector3.Cross(outward, Vector3.up).normalized;
+            Vector3 offset = (outward * 0.75f + back * 0.65f).normalized; // pivot -> camera
+            _followPitch = Mathf.Asin(Mathf.Clamp(offset.y, -1f, 1f)) * Mathf.Rad2Deg;
+            _followYaw = Mathf.Atan2(-offset.x, -offset.z) * Mathf.Rad2Deg;
+            _followDistance = _followTargetDistance = FollowDistance;
+        }
+
+        /// <summary>Moves the chased point without changing the angle (call every frame while following).</summary>
+        public void UpdateTarget(Vector3 target) => _target = target;
+
+        /// <summary>Switches to a different target: the camera glides over instead of jumping.</summary>
+        public void Retarget(Vector3 target)
+        {
+            _switchOffset += _target - target;
+            _target = target;
+        }
+
+        public void StopFollow()
+        {
+            if (!_following) return;
+            _following = false;
+            _yaw = _overviewYaw;
+            _pitch = _overviewPitch;
+            _targetDistance = _overviewDistance;
+        }
+
+        // ------------------------------------------------------------------ update
 
         private void LateUpdate()
         {
             HandleInput();
-            _distance = Mathf.Lerp(_distance, _targetDistance, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 10f));
-            Apply();
+            float dt = Time.unscaledDeltaTime;
+            float k = 1f - Mathf.Exp(-dt * 10f);
+            _distance = Mathf.Lerp(_distance, _targetDistance, k);
+            _followDistance = Mathf.Lerp(_followDistance, _followTargetDistance, k);
+            _switchOffset *= Mathf.Exp(-dt * 3f);
+            _blend = Mathf.MoveTowards(_blend, _following ? 1f : 0f, dt / TransitionTime);
+            Apply(false);
         }
 
         private void HandleInput()
@@ -86,14 +154,26 @@ namespace Orbital.View
                     Vector3 d = Input.mousePosition - _lastMouse;
                     _lastMouse = Input.mousePosition;
                     float k = 180f / Mathf.Max(1, Screen.height);
-                    _yaw -= d.x * k;
-                    _pitch = Mathf.Clamp(_pitch - d.y * k, MinPitch, MaxPitch);
+                    if (_following)
+                    {
+                        _followYaw -= d.x * k;
+                        _followPitch = Mathf.Clamp(_followPitch - d.y * k, -MaxPitch, MaxPitch);
+                    }
+                    else
+                    {
+                        _yaw -= d.x * k;
+                        _pitch = Mathf.Clamp(_pitch - d.y * k, MinPitch, MaxPitch);
+                    }
                 }
             }
             float scroll = Input.mouseScrollDelta.y;
             if (!overUi && Mathf.Abs(scroll) > 0.01f)
-                _targetDistance = Mathf.Clamp(_targetDistance * Mathf.Pow(0.88f, scroll), MinDistance, _maxDistance);
-            if (Input.GetKeyDown(KeyCode.R))
+            {
+                float f = Mathf.Pow(0.88f, scroll);
+                if (_following) _followTargetDistance = Mathf.Clamp(_followTargetDistance * f, FollowMin, FollowMax);
+                else _targetDistance = Mathf.Clamp(_targetDistance * f, MinDistance, _maxDistance);
+            }
+            if (Input.GetKeyDown(KeyCode.R) && !_following)
             {
                 _yaw = DefaultYaw;
                 _pitch = DefaultPitch;
@@ -102,13 +182,28 @@ namespace Orbital.View
 #endif
         }
 
-        private void Apply()
+        private void Apply(bool snap)
         {
-            var rot = Quaternion.Euler(_pitch, _yaw, 0);
-            transform.rotation = rot;
-            transform.position = rot * new Vector3(0, 0, -_distance);
+            // Overview pose around the Earth's centre, close-up pose around the target; blend between them.
+            var overRot = Quaternion.Euler(_pitch, _yaw, 0);
+            Vector3 overPos = overRot * new Vector3(0, 0, -_distance);
+            var followRot = Quaternion.Euler(_followPitch, _followYaw, 0);
+            Vector3 target = _target + _switchOffset;
+            Vector3 followPos = target + followRot * new Vector3(0, 0, -_followDistance);
+            // Never inside the Earth.
+            if (followPos.magnitude < 1.03f) followPos = followPos.normalized * 1.03f;
 
-            if (!Mathf.Approximately(_camera.aspect, _lastAspect))
+            float b = Smooth(_blend);
+            Vector3 pivot = Vector3.Lerp(Vector3.zero, target, b);
+            Vector3 pos = Vector3.Lerp(overPos, followPos, b);
+            // Arc out during the transition instead of cutting through the planet.
+            pos += pos.normalized * (Mathf.Sin(b * Mathf.PI) * 1.2f);
+            transform.position = pos;
+            Vector3 up = Vector3.Slerp(overRot * Vector3.up, followRot * Vector3.up, b);
+            Vector3 look = pivot - pos;
+            if (look.sqrMagnitude > 1e-10f) transform.rotation = Quaternion.LookRotation(look, up);
+
+            if (snap || !Mathf.Approximately(_camera.aspect, _lastAspect))
             {
                 _lastAspect = _camera.aspect;
                 _camera.ResetProjectionMatrix();
@@ -121,5 +216,7 @@ namespace Orbital.View
                 _camera.projectionMatrix = p;
             }
         }
+
+        private static float Smooth(float x) => x * x * (3f - 2f * x);
     }
 }

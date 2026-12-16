@@ -58,7 +58,7 @@ namespace Orbital.View
             var k = sim.Physics;
             double t = _controller.RenderTime;
             int families = cfg.FamilyCount;
-            float size = 0.0011f * _camera.Distance;
+            float size = 0.0011f * _camera.ObjectScale;
             var scale = Vector3.one * size;
             int total = 0;
 

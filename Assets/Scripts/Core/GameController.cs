@@ -24,6 +24,9 @@ namespace Orbital.Core
         /// <summary>UI intent: the player is holding Launch, so views show the next launch's trajectory.</summary>
         public bool LaunchPreviewHeld { get; set; }
 
+        /// <summary>UI intent: close-up camera chasing the newest launch (views clear it when there is nothing to show).</summary>
+        public bool LaunchCamOn { get; set; }
+
         /// <summary>
         /// Smooth time for rendering: sim time plus the part of a tick already elapsed. Views propagate orbits
         /// to this time, so motion is continuous between 10 Hz ticks.
