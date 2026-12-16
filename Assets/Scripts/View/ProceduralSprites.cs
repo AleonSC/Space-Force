@@ -65,6 +65,44 @@ namespace Orbital.View
             }
         }
 
+        private static Sprite[] _asteroids;
+
+        /// <summary>Lumpy cratered rocks, 1 world unit across (scale at runtime).</summary>
+        public static Sprite[] Asteroids
+        {
+            get
+            {
+                if (_asteroids != null && _asteroids.Length > 0 && _asteroids[0] != null) return _asteroids;
+                _asteroids = new Sprite[4];
+                var rng = new System.Random(4242);
+                var rock = new Color(0.55f, 0.5f, 0.46f);
+                var crater = new Color(0.32f, 0.29f, 0.27f, 0.85f);
+                for (int i = 0; i < _asteroids.Length; i++)
+                {
+                    const int size = 40;
+                    var c = new PixelCanvas(size, size);
+                    int n = 9 + i;
+                    var pts = new Vector2[n];
+                    for (int k = 0; k < n; k++)
+                    {
+                        float a = k * Mathf.PI * 2f / n;
+                        float r = 13f + (float)rng.NextDouble() * 6f;
+                        pts[k] = new Vector2(20 + Mathf.Cos(a) * r, 20 + Mathf.Sin(a) * r * (0.75f + 0.08f * i));
+                    }
+                    c.FillPolygon(pts, rock, 17f, 16f);
+                    int craters = 3 + rng.Next(3);
+                    for (int k = 0; k < craters; k++)
+                    {
+                        float a = (float)rng.NextDouble() * Mathf.PI * 2f;
+                        float d = (float)rng.NextDouble() * 8f;
+                        c.FillCircle(20 + Mathf.Cos(a) * d, 20 + Mathf.Sin(a) * d, 1.5f + (float)rng.NextDouble() * 2.5f, crater);
+                    }
+                    _asteroids[i] = c.ToSprite("Asteroid" + i, size, new Vector2(0.5f, 0.5f));
+                }
+                return _asteroids;
+            }
+        }
+
         private static readonly Color HullWhite = new Color(0.93f, 0.94f, 0.96f);
         private static readonly Color DarkMetal = new Color(0.25f, 0.27f, 0.3f);
         private static readonly Color Accent = new Color(0.85f, 0.3f, 0.22f);
