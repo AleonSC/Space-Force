@@ -12,6 +12,11 @@ namespace Orbital.View
     /// physically: reentry (orbital decay, deorbit pushes) or destruction in a collision (<see cref="Destroy"/>).
     /// If the pool is ever full, new persistent debris is simply not spawned: nothing existing is removed.
     /// The simulation's debris counts already include what these represent; this is the visible sample.
+    ///
+    /// Contacts: persistent bodies really collide. A uniform-grid broadphase finds overlapping, approaching
+    /// pairs each frame. Fast contacts (relative speed above <see cref="BounceSpeed"/>) are impacts, handed to
+    /// <see cref="OnImpact"/> (wrecks break up, fragments shatter or vaporise). Slow contacts bounce with
+    /// momentum exchange. Satellites and rockets query the same grid (<see cref="Overlapping"/>).
     /// </summary>
     public sealed class PhysicsBodies : MonoBehaviour
     {
@@ -20,6 +25,20 @@ namespace Orbital.View
         private const int TransientReserve = 150;
         private const int SubSteps = 3;
         private const int MaxShells = 8;
+
+        /// <summary>New bodies ignore contacts this long (pieces of one breakup start out overlapping).</summary>
+        public const float ContactGrace = 1.0f;
+        /// <summary>Contacts slower than this bounce; faster ones are destructive impacts.</summary>
+        public const float BounceSpeed = 0.06f;
+        private const float Restitution = 0.4f;
+        private const int MaxImpactsPerFrame = 24;
+        private const float CellSize = 0.15f;
+        private const float GridHalfExtent = 9f;
+        private const int GridN = 120; // GridN * CellSize >= 2 * GridHalfExtent
+
+        /// <summary>A destructive contact between two bodies (indices); both are still alive when called.</summary>
+        public delegate void ImpactHandler(int a, int b);
+        public ImpactHandler OnImpact;
 
         [Flags]
         public enum BodyFlags
@@ -58,6 +77,9 @@ namespace Orbital.View
             public DerelictKind kind;
             public long serial;
             public bool active;
+            /// <summary>Contact radius (world units), from the sprite's size.</summary>
+            public float radius;
+            public int hitFrame;
         }
 
         private readonly Body[] _bodies = new Body[Capacity];
@@ -67,6 +89,13 @@ namespace Orbital.View
         private ParticleFx _fx;
         private readonly System.Random _rng = new System.Random(11);
         private static readonly Color HotColor = new Color(1f, 0.55f, 0.15f);
+        private static readonly Color SparkColor = new Color(1f, 0.8f, 0.5f);
+
+        private readonly int[] _cellHead = new int[GridN * GridN];
+        private readonly int[] _cellNext = new int[Capacity];
+        private readonly int[] _touched = new int[Capacity];
+        private int _touchedCount, _frame;
+        private readonly int[] _impactA = new int[MaxImpactsPerFrame], _impactB = new int[MaxImpactsPerFrame];
 
         public static PhysicsBodies Create(Transform parent, ParticleFx fx)
         {
@@ -74,6 +103,7 @@ namespace Orbital.View
             go.transform.SetParent(parent, false);
             var pool = go.AddComponent<PhysicsBodies>();
             pool._fx = fx;
+            for (int i = 0; i < pool._cellHead.Length; i++) pool._cellHead[i] = -1;
             for (int i = 0; i < Capacity; i++)
             {
                 var bgo = new GameObject("Body");
@@ -136,6 +166,8 @@ namespace Orbital.View
             _activeCount++;
             if (persistent && b.shell >= 0 && b.shell < MaxShells) _derelicts[b.shell, (int)kind]++;
 
+            b.radius = ContactRadius(sprite, scale);
+            b.hitFrame = -1;
             b.renderer.sprite = sprite;
             b.renderer.flipX = flipX;
             b.renderer.color = color;
@@ -182,6 +214,8 @@ namespace Orbital.View
             ref var b = ref _bodies[index];
             pos = b.pos; vel = b.vel; size = b.size; kind = b.kind; color = b.color;
         }
+
+        public int ShellOf(int index) => _bodies[index].shell;
 
         public int CountDerelicts(int shell) =>
             shell >= 0 && shell < MaxShells ? _derelicts[shell, 0] + _derelicts[shell, 1] : 0;
@@ -254,6 +288,15 @@ namespace Orbital.View
             b.angVel = (_rng.NextDouble() < 0.5 ? -1f : 1f) * 300f;
             b.renderer.sprite = sprite;
             b.transform.localScale = Vector3.one * size;
+            b.radius = ContactRadius(sprite, size);
+            b.age = 0f; // fresh contact grace period
+        }
+
+        private static float ContactRadius(Sprite sprite, float scale)
+        {
+            if (sprite == null) return 0.02f * scale;
+            Vector3 e = sprite.bounds.extents;
+            return 0.4f * (e.x + e.y) * scale; // between the inscribed and the bounding circle
         }
 
         /// <summary>
@@ -330,6 +373,160 @@ namespace Orbital.View
                 if (b.heat > 0.25f && _rng.NextDouble() < b.heat * 0.8)
                     _fx.Sparks(b.pos, b.vel * 0.3f, 1, 0.15f, HotColor);
             }
+
+            _frame++;
+            BuildGrid();
+            ResolveContacts();
+        }
+
+        // ------------------------------------------------------------------ contacts
+
+        private bool Collides(in Body b) =>
+            b.active && (b.flags & BodyFlags.Persistent) != 0 && b.age >= ContactGrace;
+
+        private static int CellCoord(float v) => Mathf.FloorToInt((v + GridHalfExtent) / CellSize);
+
+        private void BuildGrid()
+        {
+            for (int k = 0; k < _touchedCount; k++) _cellHead[_touched[k]] = -1;
+            _touchedCount = 0;
+            for (int i = 0; i < Capacity; i++)
+            {
+                ref var b = ref _bodies[i];
+                if (!Collides(b)) continue;
+                int cx = CellCoord(b.pos.x), cy = CellCoord(b.pos.y);
+                if (cx < 0 || cy < 0 || cx >= GridN || cy >= GridN) continue;
+                int c = cy * GridN + cx;
+                if (_cellHead[c] < 0) _touched[_touchedCount++] = c;
+                _cellNext[i] = _cellHead[c];
+                _cellHead[c] = i;
+            }
+        }
+
+        private void ResolveContacts()
+        {
+            int impacts = 0;
+            for (int t = 0; t < _touchedCount; t++)
+            {
+                int c = _touched[t];
+                int cx = c % GridN, cy = c / GridN;
+                for (int i = _cellHead[c]; i >= 0; i = _cellNext[i])
+                {
+                    for (int ny = cy - 1; ny <= cy + 1; ny++)
+                    for (int nx = cx - 1; nx <= cx + 1; nx++)
+                    {
+                        if (nx < 0 || ny < 0 || nx >= GridN || ny >= GridN) continue;
+                        for (int j = _cellHead[ny * GridN + nx]; j >= 0; j = _cellNext[j])
+                        {
+                            if (j <= i) continue;
+                            ref var a = ref _bodies[i];
+                            ref var b = ref _bodies[j];
+                            if (a.hitFrame == _frame || b.hitFrame == _frame) continue;
+                            Vector2 dp = b.pos - a.pos;
+                            float rr = a.radius + b.radius;
+                            if (dp.sqrMagnitude > rr * rr) continue;
+                            Vector2 dv = b.vel - a.vel;
+                            if (Vector2.Dot(dp, dv) >= 0f) continue; // already separating
+                            if (dv.sqrMagnitude < BounceSpeed * BounceSpeed) Bounce(ref a, ref b, dp, dv);
+                            else if (impacts < MaxImpactsPerFrame && OnImpact != null)
+                            {
+                                a.hitFrame = b.hitFrame = _frame;
+                                _impactA[impacts] = i;
+                                _impactB[impacts] = j;
+                                impacts++;
+                            }
+                        }
+                    }
+                }
+            }
+            // Handlers destroy and spawn bodies, so they run after the sweep (pairs are disjoint).
+            for (int k = 0; k < impacts; k++) OnImpact(_impactA[k], _impactB[k]);
+        }
+
+        private static float Mass(in Body b) => b.size * b.size * (b.kind == DerelictKind.Wreck ? 3f : 1f);
+
+        /// <summary>Slow contact: momentum-conserving bounce, pushed apart, with a small spark.</summary>
+        private void Bounce(ref Body a, ref Body b, Vector2 dp, Vector2 dv)
+        {
+            float dist = dp.magnitude;
+            Vector2 n = dist > 1e-6f ? dp / dist : Vector2.right;
+            float ma = Mass(a), mb = Mass(b);
+            float jn = -(1f + Restitution) * Vector2.Dot(dv, n) / (1f / ma + 1f / mb);
+            a.vel -= n * (jn / ma);
+            b.vel += n * (jn / mb);
+            float overlap = a.radius + b.radius - dist;
+            a.pos -= n * (overlap * mb / (ma + mb));
+            b.pos += n * (overlap * ma / (ma + mb));
+            a.angVel += (float)(_rng.NextDouble() - 0.5) * 200f;
+            b.angVel += (float)(_rng.NextDouble() - 0.5) * 200f;
+            _fx.Sparks(a.pos + n * a.radius, (a.vel + b.vel) * 0.5f, 3, 0.15f, SparkColor);
+        }
+
+        /// <summary>
+        /// Collidable bodies overlapping a circle (for satellites and rockets). Returns how many were written.
+        /// </summary>
+        public int Overlapping(Vector2 pos, float radius, int[] results)
+        {
+            int n = 0;
+            int cx = CellCoord(pos.x), cy = CellCoord(pos.y);
+            for (int ny = cy - 1; ny <= cy + 1; ny++)
+            for (int nx = cx - 1; nx <= cx + 1; nx++)
+            {
+                if (nx < 0 || ny < 0 || nx >= GridN || ny >= GridN) continue;
+                for (int j = _cellHead[ny * GridN + nx]; j >= 0 && n < results.Length; j = _cellNext[j])
+                {
+                    ref var b = ref _bodies[j];
+                    if (!b.active || b.hitFrame == _frame) continue;
+                    float rr = radius + b.radius;
+                    if ((b.pos - pos).sqrMagnitude <= rr * rr) results[n++] = j;
+                }
+            }
+            return n;
+        }
+
+        /// <summary>
+        /// Body contacts a satellite or rocket (heavy, shielded, not destroyed by the view; the simulation decides
+        /// losses). Fast small fragments vaporise on the shielding; anything else glances off with sparks.
+        /// Returns true if there was a contact.
+        /// </summary>
+        public bool StrikeHeavy(int index, Vector2 point, float otherRadius, Vector2 otherVel, float vaporiseBelowSize)
+        {
+            ref var b = ref _bodies[index];
+            Vector2 contact = point + (b.pos - point).normalized * otherRadius;
+            float speed = Deflect(index, point, otherRadius, otherVel);
+            if (speed <= 0f) return false;
+            if (speed >= BounceSpeed && b.kind == DerelictKind.Fragment && b.size < vaporiseBelowSize)
+            {
+                _fx.Flash(contact, new Color(1f, 0.95f, 0.8f), 0.25f, 0.2f);
+                _fx.Sparks(contact, otherVel, 10, 0.5f, SparkColor);
+                Kill(ref b);
+            }
+            else
+            {
+                _fx.Flash(contact, SparkColor, speed >= BounceSpeed ? 0.2f : 0.1f, 0.15f);
+                _fx.Sparks(contact, otherVel, speed >= BounceSpeed ? 8 : 3, 0.3f, SparkColor);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// A body strikes something much heavier (a satellite or a rocket) at <paramref name="point"/> moving at
+        /// <paramref name="otherVel"/>: it rebounds off it. Returns the impact speed (0 if they were separating).
+        /// </summary>
+        public float Deflect(int index, Vector2 point, float otherRadius, Vector2 otherVel)
+        {
+            ref var b = ref _bodies[index];
+            Vector2 dp = b.pos - point;
+            float dist = dp.magnitude;
+            Vector2 n = dist > 1e-6f ? dp / dist : Vector2.right;
+            Vector2 dv = b.vel - otherVel;
+            float vn = Vector2.Dot(dv, n);
+            if (vn >= 0f) return 0f;
+            b.vel -= n * ((1f + Restitution) * vn);
+            b.pos = point + n * (otherRadius + b.radius);
+            b.angVel += (float)(_rng.NextDouble() - 0.5) * 400f;
+            b.hitFrame = _frame;
+            return dv.magnitude;
         }
 
         private void ReleaseDerelict(ref Body b)

@@ -71,6 +71,8 @@ namespace Orbital.View
         private readonly Rocket[] _rockets = new Rocket[PoolSize];
         private readonly System.Random _rng = new System.Random(3);
         private float[] _plannedAngle;
+        private readonly int[] _overlaps = new int[8];
+        private const float RocketRadius = 0.05f;
 
         private static readonly Color ExhaustSmoke = new Color(0.85f, 0.85f, 0.9f, 0.45f);
         private static readonly Color SpentGrey = new Color(0.78f, 0.79f, 0.82f);
@@ -256,6 +258,12 @@ namespace Orbital.View
                     return;
                 }
             }
+
+            // Debris in the way hits the rocket: small pieces vaporise on it, larger ones glance off.
+            int hits = _bodies.Overlapping(r.pos, RocketRadius, _overlaps);
+            for (int k = 0; k < hits; k++)
+                if (_bodies.StrikeHeavy(_overlaps[k], r.pos, RocketRadius, r.vel, CollisionView.VaporiseBelowSize))
+                    _fx.SmokeBurst(r.pos, r.vel * 0.9f, 3, 0.05f, new Color(0.5f, 0.5f, 0.55f, 0.5f));
 
             Vector2 dir = r.vel.sqrMagnitude > 1e-8f ? r.vel.normalized : r.p0.normalized;
             r.root.SetPositionAndRotation(r.pos, Quaternion.Euler(0, 0, OrbitalMechanics.AngleDeg(dir) - 90f));

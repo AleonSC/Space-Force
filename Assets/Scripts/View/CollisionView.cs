@@ -47,6 +47,10 @@ namespace Orbital.View
             public bool burnFired;
         }
 
+        /// <summary>Contact radius of a satellite's bus (the panels are thin and glancing).</summary>
+        public const float SatelliteRadius = 0.035f;
+        private readonly int[] _overlaps = new int[8];
+
         private ShellView[] _shells;
         private PhysicsBodies _bodies;
         private ParticleFx _fx;
@@ -68,6 +72,7 @@ namespace Orbital.View
             view._shells = shells;
             view._bodies = bodies;
             view._fx = fx;
+            bodies.OnImpact = view.BodyImpact;
             return view;
         }
 
@@ -156,11 +161,50 @@ namespace Orbital.View
             };
         }
 
+        // ------------------------------------------------------------------ physical contacts
+
+        /// <summary>Two bodies met at speed: both take the hit (wrecks break up, fragments shatter or vaporise).</summary>
+        private void BodyImpact(int a, int b)
+        {
+            _bodies.GetState(a, out Vector2 pa, out Vector2 va, out _, out _, out _);
+            _bodies.GetState(b, out Vector2 pb, out Vector2 vb, out _, out _, out _);
+            int sa = _bodies.ShellOf(a), sb = _bodies.ShellOf(b);
+            _fx.Flash((pa + pb) * 0.5f, Color.white, 0.25f, 0.12f);
+            HitDerelict(sa >= 0 ? sa : NearestShell(pa.magnitude), a, vb);
+            HitDerelict(sb >= 0 ? sb : NearestShell(pb.magnitude), b, va);
+        }
+
+        /// <summary>Debris that runs into a satellite glances off its shielding (or vaporises if small).</summary>
+        private void SatelliteContacts(float now)
+        {
+            for (int s = 0; s < _shells.Length; s++)
+            {
+                var view = _shells[s];
+                for (int k = 0; k < view.VisibleSatellites; k++)
+                {
+                    Vector2 p = view.SlotPosition(k, now);
+                    int n = _bodies.Overlapping(p, SatelliteRadius, _overlaps);
+                    if (n == 0) continue;
+                    Vector2 v = view.SlotVelocity(k, now);
+                    for (int j = 0; j < n; j++) _bodies.StrikeHeavy(_overlaps[j], p, SatelliteRadius, v, VaporiseBelowSize);
+                }
+            }
+        }
+
+        private int NearestShell(float radius)
+        {
+            int best = 0;
+            for (int i = 1; i < _shells.Length; i++)
+                if (Mathf.Abs(_shells[i].Radius - radius) < Mathf.Abs(_shells[best].Radius - radius)) best = i;
+            return best;
+        }
+
         // ------------------------------------------------------------------ animation
 
         private void Update()
         {
             float now = ShellView.Now;
+            SatelliteContacts(now);
             for (int i = 0; i < MaxImpacts; i++)
             {
                 ref var im = ref _impacts[i];

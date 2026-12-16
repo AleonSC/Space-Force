@@ -104,7 +104,7 @@ namespace Orbital.Core
                 {
                     name = "LEO", launchCost = 10, launchCostGrowth = 1.085, incomePerSatellite = 1,
                     satelliteLifespan = 240, launchDebris = 4, capacity = 700, collisionRate = 1.9,
-                    dragDecayPerSecond = 0.0058, ringRadius = 1.95f
+                    dragDecayPerSecond = 0.0058, ringRadius = 2.3f
                 },
                 new ShellConfig
                 {
