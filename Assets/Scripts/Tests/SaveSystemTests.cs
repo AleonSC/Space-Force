@@ -32,12 +32,13 @@ namespace Orbital.Tests
             var sim = new SimulationService(_config, state);
             sim.Launch(0);
             sim.Advance(5);
+            sim.SelectFamily(2);
             sim.ToggleLaunchMod(LaunchMod.Shield);
             sim.ToggleLaunchMod(LaunchMod.DeorbitKit);
             sim.Launch(0);
             sim.BuyUpgrade(_config.FindUpgradeIndex("launch_cooldown"));
             sim.SelectShell(1);
-            sim.Advance(3.3);
+            sim.Advance(12.3);
             state.lastSaveUnixSeconds = 1700000000;
             return state;
         }
@@ -70,7 +71,8 @@ namespace Orbital.Tests
             simA.Advance(120);
             simB.Advance(120);
             Assert.AreEqual(a.money, b.money, 1e-6);
-            Assert.AreEqual(a.shells[0].debris, b.shells[0].debris, 1e-6);
+            Assert.AreEqual(a.shells[0].UntrackedTotal, b.shells[0].UntrackedTotal, 1e-9);
+            Assert.AreEqual(a.objects.Count, b.objects.Count);
             Assert.AreEqual(a.rngState, b.rngState);
         }
 
@@ -110,14 +112,25 @@ namespace Orbital.Tests
             Assert.AreEqual(a.shells.Length, b.shells.Length);
             for (int i = 0; i < a.shells.Length; i++)
             {
-                Assert.AreEqual(a.shells[i].debris, b.shells[i].debris, 1e-6);
+                CollectionAssert.AreEqual(a.shells[i].untracked, b.shells[i].untracked);
                 Assert.AreEqual(a.shells[i].totalLaunches, b.shells[i].totalLaunches);
                 Assert.AreEqual(a.shells[i].runaway, b.shells[i].runaway);
-                Assert.AreEqual(a.shells[i].satelliteExpiry.Count, b.shells[i].satelliteExpiry.Count);
-                for (int k = 0; k < a.shells[i].satelliteExpiry.Count; k++)
-                    Assert.AreEqual(a.shells[i].satelliteExpiry[k], b.shells[i].satelliteExpiry[k], 1e-6);
-                CollectionAssert.AreEqual(a.shells[i].satelliteMods, b.shells[i].satelliteMods);
             }
+            Assert.AreEqual(a.selectedFamily, b.selectedFamily);
+            Assert.AreEqual(a.nextId, b.nextId);
+            Assert.AreEqual(a.objects.Count, b.objects.Count);
+            for (int k = 0; k < a.objects.Count; k++)
+            {
+                var x = a.objects[k]; var y = b.objects[k];
+                Assert.AreEqual(x.id, y.id);
+                Assert.AreEqual(x.kind, y.kind);
+                Assert.AreEqual(x.mods, y.mods);
+                Assert.AreEqual(x.orbit.a, y.orbit.a);
+                Assert.AreEqual(x.orbit.m0, y.orbit.m0);
+                Assert.AreEqual(x.orbit.raan, y.orbit.raan);
+                Assert.AreEqual(x.expiry, y.expiry);
+            }
+            Assert.AreEqual(a.launches.Count, b.launches.Count);
             Assert.AreEqual(a.upgrades.Count, b.upgrades.Count);
             for (int i = 0; i < a.upgrades.Count; i++)
             {

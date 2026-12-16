@@ -10,7 +10,7 @@ namespace Orbital.UI
     /// Builds the whole UGUI layout at runtime (1920x1080 reference) and keeps it in sync with the simulation.
     /// Reads state; sends commands only through <see cref="GameController"/>.
     /// Text refreshes run at 10 Hz through <see cref="BufferedText"/> (no allocations); cooldown fills update every frame.
-    /// Layout: left = economy + shell stats, bottom = shell selector / Launch / Clean, right = event log + upgrades.
+    /// Layout: left = economy + shell stats, bottom = shell selector / Launch / Clean / plane / mods, right = event log + upgrades.
     /// </summary>
     public sealed class UIController : MonoBehaviour
     {
@@ -34,7 +34,8 @@ namespace Orbital.UI
         private EventLogView _log;
         private Button _launchButton, _cleanButton;
         private HoldButton _launchHold;
-        private Image[] _modBgs;
+        private Image[] _modBgs, _familyBgs;
+        private BufferedText[] _familyLabels;
         private BufferedText[] _modLabels;
 #if ENABLE_LEGACY_INPUT_MANAGER
         private bool _spaceHeld, _spaceCancelled;
@@ -138,8 +139,24 @@ namespace Orbital.UI
             _cleanLabel = new BufferedText(ct);
             x += 256;
 
-            _autoLaunch = new BufferedText(UIFactory.Text("AutoLaunch", bar, 18, UIFactory.TextColor, TextAlignmentOptions.TopLeft));
-            UIFactory.Place(_autoLaunch.Target.rectTransform, x, y, 300, h);
+            _autoLaunch = new BufferedText(UIFactory.Text("AutoLaunch", bar, 16, UIFactory.TextColor, TextAlignmentOptions.TopLeft));
+            UIFactory.Place(_autoLaunch.Target.rectTransform, x, y - 4, 300, 44);
+
+            // Orbital plane (inclination family): changes the launch's delta-v cost and which debris it meets.
+            int families = _controller.Config.FamilyCount;
+            _familyBgs = new Image[families];
+            _familyLabels = new BufferedText[families];
+            float famW = (300 - 6 * (families - 1)) / (float)families;
+            for (int i = 0; i < families; i++)
+            {
+                int family = i;
+                UIFactory.Button("Plane " + i, bar, UIFactory.RowColor, () => _controller.SelectFamily(family), out var bg);
+                UIFactory.Place(bg.rectTransform, x + i * (famW + 6), y + 44, famW, h - 44);
+                var t = UIFactory.Text("Label", bg.transform, 14, UIFactory.TextColor, TextAlignmentOptions.Center);
+                UIFactory.Stretch(t.rectTransform, 2, 2, 2, 2);
+                _familyBgs[i] = bg;
+                _familyLabels[i] = new BufferedText(t);
+            }
             x += 308;
 
             // Launch loadout: 2x2 toggles, applied to every launch (manual and auto).
@@ -270,6 +287,7 @@ namespace Orbital.UI
                 if (!_spaceCancelled) _controller.Launch();
             }
             if (Input.GetKeyDown(KeyCode.C)) _controller.Clean();
+            if (Input.GetKeyDown(KeyCode.P)) _controller.CycleFamily();
             for (int i = 0; i < _controller.Config.shells.Length && i < 9; i++)
                 if (Input.GetKeyDown(KeyCode.Alpha1 + i)) _controller.SelectShell(i);
 #endif
@@ -293,6 +311,12 @@ namespace Orbital.UI
             {
                 Color target = sim.HasLaunchMod(LaunchMods.At(i)) ? new Color(0.16f, 0.5f, 0.42f, 1f) : UIFactory.RowColor;
                 if (_modBgs[i].color != target) _modBgs[i].color = target;
+            }
+
+            for (int i = 0; i < _familyBgs.Length; i++)
+            {
+                Color target = i == state.selectedFamily ? new Color(0.2f, 0.42f, 0.7f, 1f) : UIFactory.RowColor;
+                if (_familyBgs[i].color != target) _familyBgs[i].color = target;
             }
 
             for (int i = 0; i < _shellButtonBgs.Length; i++)
@@ -357,9 +381,9 @@ namespace Orbital.UI
                 m.Append("\n<size=12><color=#ffd0b0>+").AppendPercent(cfg.LaunchModCost(mod)).Append(" cost</color> ");
                 switch (mod)
                 {
-                    case LaunchMod.Shield: m.Append("fail x").AppendFixed1(cfg.shieldFailureMultiplier).Append(", sat saves ").AppendPercent(cfg.shieldSatelliteSaveChance); break;
-                    case LaunchMod.ReusableBooster: m.Append("launch debris -").AppendPercent(1 - cfg.reusableBoosterDebrisMultiplier); break;
-                    case LaunchMod.StageDisposal: m.Append("launch debris -").AppendPercent(1 - cfg.stageDisposalDebrisMultiplier); break;
+                    case LaunchMod.Shield: m.Append("stops ").AppendPercent(cfg.shieldSatelliteSaveChance).Append(" of small hits"); break;
+                    case LaunchMod.ReusableBooster: m.Append("1st stage flies home"); break;
+                    case LaunchMod.StageDisposal: m.Append("upper stage deorbits"); break;
                     case LaunchMod.DeorbitKit: m.Append("no debris at end of life"); break;
                 }
                 m.Append("</size>");
@@ -373,14 +397,19 @@ namespace Orbital.UI
 
             var a = _autoLaunch.Begin();
             if (sim.Mods.autoLauncherUnlocked)
-            {
-                a.Append("<color=#7fd4ff>Auto-launcher</color>: every ").AppendFixed1(sim.Mods.autoLaunchInterval).Append("s to ")
-                 .Append(cfg.shells[shell].name).Append("\nnext in ").AppendFixed1(System.Math.Max(0, state.autoLaunchTimer)).Append('s');
-            }
-            else a.Append("<color=#8fa0bf>Auto-launcher locked (see Launch upgrades)</color>\n");
-            a.Append("\n<size=15><color=#8fa0bf>Collisions scale with (debris/capacity)^2. Risk ")
-             .AppendPercent(cfg.runawayRiskThreshold).Append("+ = RUNAWAY.</color></size>");
+                a.Append("<color=#7fd4ff>Auto-launch</color> every ").AppendFixed1(sim.Mods.autoLaunchInterval).Append("s, next ")
+                 .AppendFixed1(System.Math.Max(0, state.autoLaunchTimer)).Append('s');
+            else a.Append("<color=#8fa0bf>Auto-launcher locked</color>");
+            a.Append("\n<size=13><color=#8fa0bf>ORBIT PLANE [P]  (inclination)</color></size>");
             _autoLaunch.Commit();
+
+            for (int i = 0; i < _familyLabels.Length; i++)
+            {
+                var f = _familyLabels[i].Begin();
+                f.Append("<b>").Append(cfg.FamilyName(i)).Append("</b>\n<size=12>")
+                 .AppendFixed1(sim.GetLaunchDeltaV(shell, i) * sim.Physics.kmPerSecondPerUnit).Append(" km/s  x").AppendFixed1(sim.GetFamilyCostFactor(shell, i)).Append("</size>");
+                _familyLabels[i].Commit();
+            }
 
             for (int i = 0; i < _upgradeRows.Length; i++) _upgradeRows[i].Refresh(sim);
         }

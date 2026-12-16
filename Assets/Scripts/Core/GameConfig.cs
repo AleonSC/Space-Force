@@ -24,50 +24,90 @@ namespace Orbital.Core
         [Header("Shells (index 0 = LEO, 1 = MEO, 2 = GEO)")]
         public ShellConfig[] shells = CreateDefaultShells();
 
-        [Header("Collisions")]
-        [Tooltip("Shell enters RUNAWAY when risk (density^2) reaches this.")]
-        public double runawayRiskThreshold = 0.5;
-        [Tooltip("Shell leaves RUNAWAY when risk falls below this (hysteresis).")]
-        public double runawayExitThreshold = 0.35;
-        [Tooltip("Collision rate multiplier while a shell is in RUNAWAY.")]
-        public double runawayCollisionMultiplier = 2;
-        public int fragmentsPerSatelliteHit = 12;
-        [Tooltip("Fragments created when two debris collide (the two pieces are consumed).")]
+        [Header("Physics (Earth radii, game seconds)")]
+        public double mu = 1.5;
+        public double earthRadius = 1.0;
+        [Tooltip("Objects whose periapsis falls below this burn up.")]
+        public double reentryRadius = 1.12;
+        [Tooltip("Oblateness (real Earth 1.08e-3; compressed so orbital planes visibly precess).")]
+        public double j2 = 0.02;
+        public double atmosphereScaleHeight = 0.29;
+        public double dragStrength = 0.0806;
+        public double earthRotationPeriod = 120;
+        [Tooltip("Game velocity unit in km/s (LEO speed ~7.7 km/s), for breakup energies.")]
+        public double kmPerSecondPerUnit = 8.7;
+
+        [Header("Launch geometry")]
+        [Tooltip("Launch site latitude (degrees). Inclinations below it cannot be reached.")]
+        public double launchSiteLatitude = 28.5;
+        [Tooltip("Orbital planes the player can launch into (inclination, degrees).")]
+        public double[] inclinationFamilies = { 28.5, 53, 97.5 };
+        public string[] inclinationNames = { "Low 28\u00b0", "Mid 53\u00b0", "Polar 98\u00b0" };
+        [Tooltip("Parking orbit radius where the first stage separates.")]
+        public double parkingRadius = 1.6;
+        public double ascentTime = 1.3;
+        [Tooltip("Ascent losses (gravity + drag), velocity units.")]
+        public double ascentLosses = 0.15;
+        [Tooltip("Effective exhaust velocity: cost scales with exp(delta-v / ve) (rocket equation).")]
+        public double exhaustVelocity = 0.39;
+        [Tooltip("Fairing jettison, as a fraction of the transfer coast.")]
+        public double fairingJettisonAt = 0.25;
+
+        [Header("Objects (masses kg, radii in Earth radii)")]
+        public double satelliteMass = 500, boosterMass = 1500, upperStageMass = 800, fairingMass = 300;
+        [Tooltip("Collision radius of satellites (game-scaled: real objects would essentially never meet).")]
+        public double satelliteRadius = 0.008;
+        public double stageRadius = 0.009;
+        public double fairingRadius = 0.006;
+        public double fragmentRadius = 0.004;
+        [Tooltip("Radius of an untracked debris piece (for flux cross-sections).")]
+        public double smallDebrisRadius = 0.0072;
+        public double smallDebrisMass = 1;
+        [Tooltip("Hard cap on tracked objects; beyond it new fragments are counted as untracked debris.")]
+        public int maxTrackedObjects = 2500;
+        [Tooltip("New objects ignore conjunctions this long (pieces of one breakup start out together).")]
+        public double collisionGrace = 1.0;
+
+        [Header("Breakup (NASA Standard Breakup Model)")]
+        public double trackedFragmentSize = 1.5;
+        public double untrackedFragmentSize = 0.9;
+        public double breakupCountScale = 1;
+        public double breakupSpreadBoost = 6;
+        public int maxTrackedFragments = 8;
+        [Tooltip("Net untracked pieces created when two untracked pieces collide (they are consumed).")]
         public int fragmentsPerDebrisHit = 5;
-        [Tooltip("Density used for the collision rate is clamped to this, bounding cascade growth.")]
-        public double collisionDensityCap = 2;
-        [Tooltip("Safety cap so a runaway shell cannot stall a tick.")]
+        [Tooltip("Minimum relative-speed factor between debris (eccentricity spread), as a fraction of orbital speed.")]
+        public double relativeSpeedFloor = 0.15;
+        [Tooltip("Safety cap so a cascade cannot stall a tick.")]
         public int maxCollisionsPerTick = 20;
+
+        [Header("Runaway (Kessler) detection")]
+        [Tooltip("RUNAWAY when collisional debris growth outpaces removal fast enough to double debris within this many seconds.")]
+        public double runawayDoublingTime = 900;
+        [Tooltip("RUNAWAY ends once the doubling time is longer than this.")]
+        public double runawayExitDoublingTime = 1800;
+        [Tooltip("Minimum debris before a shell can be considered runaway.")]
+        public double runawayMinimumDebris = 60;
 
         [Header("Launch")]
         public double baseLaunchCooldown = 1.5;
         [Tooltip("Auto-launcher interval at upgrade level 1, in seconds.")]
         public double autoLaunchBaseInterval = 6;
-        [Tooltip("Launch failure chance = this x the target shell's collision risk (density^2), before tracking/dodge.")]
-        public double launchFailureRiskScale = 0.6;
-        [Tooltip("Upper bound on the launch failure chance.")]
-        public double launchFailureMax = 0.5;
-        [Tooltip("Extra debris when a launch is destroyed by debris (the rocket and payload break up).")]
-        public double launchFailureDebris = 6;
 
         [Header("Launch mods (cost = fraction of the base launch cost)")]
         public double shieldCost = 0.5;
-        [Tooltip("Launch failure chance multiplier with a debris shield.")]
-        public double shieldFailureMultiplier = 0.3;
-        [Tooltip("Chance a shielded satellite survives a debris hit.")]
+        [Tooltip("Chance a shielded satellite or rocket survives a debris hit.")]
         public double shieldSatelliteSaveChance = 0.6;
         public double reusableBoosterCost = 0.25;
-        public double reusableBoosterDebrisMultiplier = 0.65;
         public double stageDisposalCost = 0.15;
-        public double stageDisposalDebrisMultiplier = 0.75;
         public double deorbitKitCost = 0.2;
 
         [Header("Satellites")]
-        [Tooltip("Debris created when a satellite reaches end of life without deorbit tech.")]
-        public double expiredSatelliteDebris = 2;
+        [Tooltip("Small untracked debris shed when a satellite dies without deorbit tech (the dead bus itself stays tracked).")]
+        public double expiredSatelliteDebris = 1;
 
         [Header("Tracking")]
-        [Tooltip("Share of debris that is tracked before any Tracking upgrades.")]
+        [Tooltip("Share of untracked debris whose conjunctions radar can still predict (for dodges), before upgrades.")]
         public double baseTrackedFraction = 0.4;
         public double maxDodgeChance = 0.9;
 
@@ -84,6 +124,24 @@ namespace Orbital.Core
         public UpgradeDefinition[] upgrades = CreateDefaultUpgrades();
 
         public double TickInterval => 1.0 / ticksPerSecond;
+        public int FamilyCount => inclinationFamilies.Length;
+        public double FamilyInclination(int family) => inclinationFamilies[family] * System.Math.PI / 180.0;
+        public double LaunchLatitude => launchSiteLatitude * System.Math.PI / 180.0;
+        public string FamilyName(int family) =>
+            inclinationNames != null && family < inclinationNames.Length ? inclinationNames[family] : inclinationFamilies[family] + "\u00b0";
+
+        public Orbital.Physics.PhysicsConstants Physics => new Orbital.Physics.PhysicsConstants
+        {
+            mu = mu, earthRadius = earthRadius, reentryRadius = reentryRadius, j2 = j2,
+            scaleHeight = atmosphereScaleHeight, dragStrength = dragStrength,
+            earthRotationPeriod = earthRotationPeriod, kmPerSecondPerUnit = kmPerSecondPerUnit
+        };
+
+        public Orbital.Physics.BreakupParams Breakup => new Orbital.Physics.BreakupParams
+        {
+            trackedSize = trackedFragmentSize, untrackedSize = untrackedFragmentSize, countScale = breakupCountScale,
+            spreadBoost = breakupSpreadBoost, maxTrackedFragments = maxTrackedFragments
+        };
 
         public double LaunchModCost(LaunchMod mod)
         {
@@ -119,28 +177,24 @@ namespace Orbital.Core
 
         public static ShellConfig[] CreateDefaultShells()
         {
+            // Bands partition space around the Earth (Earth radii). Drag (from the atmosphere model) clears LEO in
+            // minutes, MEO in tens of minutes and never touches GEO.
             return new[]
             {
-                // Kessler tuning: with drag R = capacity * dragDecay and net fragments k = fragmentsPerDebrisHit - 2,
-                // the cascade becomes self-sustaining above density d* = R / (collisionRate * k).
-                // LEO/MEO are tuned so d* ~ 0.7 (risk ~50% = the RUNAWAY threshold). GEO has no drag: any debris stays.
                 new ShellConfig
                 {
                     name = "LEO", launchCost = 10, launchCostGrowth = 1.085, incomePerSatellite = 1,
-                    satelliteLifespan = 240, launchDebris = 4, capacity = 700, collisionRate = 1.9,
-                    dragDecayPerSecond = 0.0058, ringRadius = 2.3f
+                    satelliteLifespan = 240, launchDebris = 1, ringRadius = 1.9, innerRadius = 1.12, outerRadius = 2.2
                 },
                 new ShellConfig
                 {
                     name = "MEO", launchCost = 500, launchCostGrowth = 1.09, incomePerSatellite = 12,
-                    satelliteLifespan = 480, launchDebris = 4, capacity = 2000, collisionRate = 0.75,
-                    dragDecayPerSecond = 0.0008, ringRadius = 3.0f
+                    satelliteLifespan = 480, launchDebris = 1, ringRadius = 2.5, innerRadius = 2.2, outerRadius = 3.0
                 },
                 new ShellConfig
                 {
                     name = "GEO", launchCost = 25000, launchCostGrowth = 1.12, incomePerSatellite = 150,
-                    satelliteLifespan = 900, launchDebris = 5, capacity = 2500, collisionRate = 0.5,
-                    dragDecayPerSecond = 0, ringRadius = 4.2f
+                    satelliteLifespan = 900, launchDebris = 1, ringRadius = 3.5, innerRadius = 3.0, outerRadius = 6.0
                 },
             };
         }
@@ -167,13 +221,13 @@ namespace Orbital.Core
                     UpgradeCategory.Satellites, UpgradeEffect.SatelliteIncome, 80, 2.5, 5, 0.25),
                 new UpgradeDefinition("sat_deorbit", "Onboard Deorbit", "25% per level: expired satellites deorbit instead of becoming debris.",
                     UpgradeCategory.Satellites, UpgradeEffect.DeorbitChance, 200, 2.5, 4, 0.25),
-                new UpgradeDefinition("formation_flying", "Formation Flying", "Shell capacity +15% per level.",
+                new UpgradeDefinition("formation_flying", "Compact Buses", "Satellite collision cross-section -13% per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.ShellCapacity, 400, 3, 4, 0.15),
 
                 // Tracking
-                new UpgradeDefinition("radar", "Radar Network", "Tracks +15% of debris per level.",
+                new UpgradeDefinition("radar", "Radar Network", "Predicts conjunctions with +15% of untracked debris per level (enables dodges).",
                     UpgradeCategory.Tracking, UpgradeEffect.TrackedFraction, 120, 2.5, 4, 0.15),
-                new UpgradeDefinition("avoidance", "Collision Avoidance", "Satellites dodge +20% of tracked collisions per level.",
+                new UpgradeDefinition("avoidance", "Collision Avoidance", "Satellites dodge +20% of predicted conjunctions per level.",
                     UpgradeCategory.Tracking, UpgradeEffect.DodgeChance, 200, 2.5, 4, 0.20),
                 new UpgradeDefinition("catalog", "Debris Catalog", "Manual Clean removes +100% per level.",
                     UpgradeCategory.Tracking, UpgradeEffect.ManualCleanPower, 80, 2.5, 4, 1.0),

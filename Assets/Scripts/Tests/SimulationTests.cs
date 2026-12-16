@@ -1,5 +1,7 @@
+using System;
 using NUnit.Framework;
 using Orbital.Core;
+using Orbital.Physics;
 using Orbital.Simulation;
 using UnityEngine;
 
@@ -12,260 +14,213 @@ namespace Orbital.Tests
         [TearDown]
         public void TearDown()
         {
-            if (_config != null) Object.DestroyImmediate(_config);
+            if (_config != null) UnityEngine.Object.DestroyImmediate(_config);
         }
 
-        private SimulationService NewSim(GameConfig config, double debris)
+        private SimulationService NewSim(GameConfig config, Action<GameState> setup = null)
         {
             _config = config;
             var state = GameState.CreateNew(config);
-            state.shells[0].debris = debris;
+            state.money = 1e12;
+            setup?.Invoke(state);
             return new SimulationService(config, state);
         }
 
-        // ------------------------------------------------------------------ launch failures
-
-        private static int LaunchMany(SimulationService sim, int count)
+        private static int Count(SimulationService sim, ObjectKind kind)
         {
-            sim.State.money = 1e300;
-            for (int i = 0; i < count; i++)
-            {
-                sim.State.launchCooldown = 0;
-                Assert.IsTrue(sim.Launch(0));
-            }
-            return sim.State.shells[0].launchFailures;
+            int n = 0;
+            foreach (var o in sim.State.objects) if (o.kind == kind) n++;
+            return n;
+        }
+
+        private static SpaceObject Debris(int id, OrbitalElements orbit, double born = -100) => new SpaceObject
+        {
+            id = id, kind = ObjectKind.Fragment, orbit = orbit, mass = 100, radius = 0.004, ballistic = 0, born = born, size = 2
+        };
+
+        // ------------------------------------------------------------------ launches
+
+        [Test]
+        public void Launch_FliesAscentTransferAndInsertion_LeavingHardwareInOrbit()
+        {
+            var sim = NewSim(TestConfigs.Default());
+            sim.SelectFamily(1);
+            double money = sim.State.money, cost = sim.GetLaunchCost(0);
+            Assert.IsTrue(sim.Launch(0));
+            Assert.AreEqual(money - cost, sim.State.money, 1e-6);
+            Assert.IsFalse(sim.Launch(0), "cooldown blocks an immediate second launch");
+            Assert.AreEqual(1, sim.GetInFlightCount(0));
+            Assert.AreEqual(0, sim.GetSatelliteCount(0), "the satellite only counts once it arrives");
+
+            var plan = sim.State.launches[0];
+            sim.Advance(_config.ascentTime + 0.2);
+            Assert.AreEqual(1, Count(sim, ObjectKind.Rocket));
+            Assert.AreEqual(1, Count(sim, ObjectKind.Booster), "first stage stays in orbit");
+            sim.Advance(plan.fairingTime - sim.State.simTime + 0.2);
+            Assert.AreEqual(2, Count(sim, ObjectKind.Fairing));
+            sim.Advance(plan.arrivalTime - sim.State.simTime + 0.2);
+
+            Assert.AreEqual(1, sim.GetSatelliteCount(0));
+            Assert.AreEqual(0, sim.GetInFlightCount(0));
+            Assert.AreEqual(1, Count(sim, ObjectKind.UpperStage));
+            SpaceObject sat = null;
+            foreach (var o in sim.State.objects) if (o.kind == ObjectKind.Satellite) sat = o;
+            Assert.AreEqual(_config.shells[0].ringRadius, sat.orbit.a, 0.03, "inserted at the ring");
+            Assert.Less(sat.orbit.e, 1e-6, "circular");
+            Assert.AreEqual(_config.FamilyInclination(1), sat.orbit.i, 1e-6, "in the chosen plane");
         }
 
         [Test]
-        public void LaunchFailure_NeverInCleanOrbit()
+        public void LaunchMods_BoosterFliesHome_DisposalBurnsUpperStage_CostsAdd()
         {
-            var sim = NewSim(TestConfigs.StationaryShell(), 0);
-            sim.Config.shells[0].launchDebris = 0;
-            Assert.AreEqual(0, sim.GetLaunchFailureChance(0));
-            Assert.AreEqual(0, LaunchMany(sim, 200));
-            Assert.AreEqual(200, sim.State.shells[0].SatelliteCount);
-        }
-
-        [Test]
-        public void LaunchFailure_ScalesWithRisk_AndAddsDebrisInsteadOfSatellite()
-        {
-            var config = TestConfigs.StationaryShell(capacity: 1000);
-            config.launchFailureRiskScale = 0.6;
-            config.launchFailureMax = 0.5;
-            config.launchFailureDebris = 6;
-            config.shells[0].launchDebris = 0;
-            var sim = NewSim(config, 707); // density 0.707 -> risk 0.5 -> failure chance 0.3
-            Assert.AreEqual(0.3, sim.GetLaunchFailureChance(0), 1e-3);
-
-            const int launches = 2000;
-            var shell = sim.State.shells[0];
-            sim.State.money = 1e300;
-            int failures = 0;
-            for (int i = 0; i < launches; i++)
-            {
-                shell.debris = 707; // hold the risk constant
-                sim.State.launchCooldown = 0;
-                Assert.IsTrue(sim.Launch(0));
-                if (shell.launchFailures > failures)
-                {
-                    failures = shell.launchFailures;
-                    Assert.AreEqual(707 + 6.0, shell.debris, 1e-9, "a failure adds its wreckage as debris");
-                }
-                else Assert.AreEqual(707, shell.debris, 1e-9);
-            }
-            Assert.AreEqual(0.3, failures / (double)launches, 0.04, "observed failure rate matches the chance");
-            Assert.AreEqual(launches - failures, shell.SatelliteCount, "failed launches deliver no satellite");
-
-            sim.State.shells[0].debris = 5000; // risk clamps to 1 -> capped
-            Assert.AreEqual(0.5, sim.GetLaunchFailureChance(0), 1e-9);
-        }
-
-        // ------------------------------------------------------------------ launch mods and physical strikes
-
-        [Test]
-        public void LaunchMods_AddCost_AndCutLaunchDebris()
-        {
-            var sim = NewSim(TestConfigs.StationaryShell(), 0);
-            double cost = sim.GetLaunchCost(0), debris = sim.GetLaunchDebris(0);
+            var sim = NewSim(TestConfigs.Default());
+            double baseCost = sim.GetLaunchCost(0), baseDebris = sim.GetLaunchDebris(0);
             sim.ToggleLaunchMod(LaunchMod.ReusableBooster);
             sim.ToggleLaunchMod(LaunchMod.StageDisposal);
-            var c = sim.Config;
-            Assert.AreEqual(cost * (1 + c.reusableBoosterCost + c.stageDisposalCost), sim.GetLaunchCost(0), 1e-9);
-            Assert.AreEqual(debris * c.reusableBoosterDebrisMultiplier * c.stageDisposalDebrisMultiplier, sim.GetLaunchDebris(0), 1e-9);
-            sim.ToggleLaunchMod(LaunchMod.ReusableBooster);
-            Assert.IsFalse(sim.HasLaunchMod(LaunchMod.ReusableBooster), "toggling twice removes the mod");
+            Assert.AreEqual(baseCost * (1 + _config.reusableBoosterCost + _config.stageDisposalCost), sim.GetLaunchCost(0), 1e-9);
+            Assert.AreEqual(baseDebris - 2, sim.GetLaunchDebris(0), 1e-9);
+            sim.Launch(0);
+            sim.Advance(20);
+            Assert.AreEqual(1, sim.GetSatelliteCount(0));
+            Assert.AreEqual(0, Count(sim, ObjectKind.Booster));
+            Assert.AreEqual(0, Count(sim, ObjectKind.UpperStage));
         }
 
         [Test]
-        public void DeorbitKit_SatelliteLeavesNoDebrisAtEndOfLife()
+        public void PolarLaunches_CostMore_RocketEquation()
         {
-            var sim = NewSim(TestConfigs.StationaryShell(collisionRate: 0), 0);
-            sim.Config.shells[0].launchDebris = 0;
-            sim.Config.shells[0].satelliteLifespan = 5;
-            sim.ToggleLaunchMod(LaunchMod.DeorbitKit);
-            LaunchMany(sim, 3);
-            sim.Advance(10);
-            Assert.AreEqual(0, sim.State.shells[0].SatelliteCount);
-            Assert.AreEqual(0, sim.State.shells[0].debris, 1e-9, "kit-equipped satellites deorbit cleanly");
+            var sim = NewSim(TestConfigs.Default());
+            Assert.AreEqual(1.0, sim.GetFamilyCostFactor(0, 0), 1e-12, "due east is the cheapest plane");
+            Assert.Greater(sim.GetFamilyCostFactor(0, 2), sim.GetFamilyCostFactor(0, 1));
+            double dv = sim.GetLaunchDeltaV(0, 2) - sim.GetLaunchDeltaV(0, 0);
+            Assert.AreEqual(Math.Exp(dv / _config.exhaustVelocity), sim.GetFamilyCostFactor(0, 2), 1e-12);
         }
 
-        [Test]
-        public void PhysicalStrikes_ShieldSavesSome_UnshieldedAlwaysLost()
-        {
-            var sim = NewSim(TestConfigs.StationaryShell(), 0);
-            sim.Config.shells[0].launchDebris = 0;
-            LaunchMany(sim, 50);
-            for (int i = 0; i < 50; i++) Assert.AreEqual(StrikeResult.Destroyed, sim.ReportSatelliteStrike(0));
-            Assert.AreEqual(StrikeResult.None, sim.ReportSatelliteStrike(0), "no satellites left");
-            Assert.AreEqual(50 * sim.Config.fragmentsPerSatelliteHit, sim.State.shells[0].debris, 1e-9);
-
-            sim.State.shells[0].debris = 0; // no launch failures while stocking up
-            sim.ToggleLaunchMod(LaunchMod.Shield);
-            LaunchMany(sim, 2000);
-            int saved = 0;
-            for (int i = 0; i < 1000; i++)
-                if (sim.ReportSatelliteStrike(0) == StrikeResult.Shielded) saved++;
-            Assert.AreEqual(sim.Config.shieldSatelliteSaveChance, saved / 1000.0, 0.05);
-            Assert.AreEqual(sim.State.shells[0].satelliteExpiry.Count, sim.State.shells[0].satelliteMods.Count);
-        }
+        // ------------------------------------------------------------------ untracked debris field
 
         [Test]
-        public void PhysicalLaunchStrike_RemovesThatLaunchsSatellite_AndAddsWreckage()
+        public void DebrisCollisionRate_ScalesWithDensitySquared()
         {
-            var sim = NewSim(TestConfigs.StationaryShell(), 0);
-            sim.Config.shells[0].launchDebris = 0;
-            LaunchMany(sim, 1);
-            sim.ToggleLaunchMod(LaunchMod.DeorbitKit);
-            LaunchMany(sim, 1);
-            Assert.AreEqual(StrikeResult.Destroyed, sim.ReportLaunchStrike(0, (int)LaunchMod.DeorbitKit));
-            var shell = sim.State.shells[0];
-            Assert.AreEqual(1, shell.SatelliteCount);
-            Assert.AreEqual(0, shell.satelliteMods[0], "the satellite with the struck launch's loadout is the one removed");
-            Assert.AreEqual(sim.Config.launchFailureDebris, shell.debris, 1e-9);
-            Assert.AreEqual(1, shell.launchFailures);
-        }
-
-        // ------------------------------------------------------------------ collision probability
-
-        [Test]
-        public void CollisionRate_ScalesWithDensitySquared()
-        {
-            var sim = NewSim(TestConfigs.StationaryShell(capacity: 1000, collisionRate: 2), 250);
+            var sim = NewSim(TestConfigs.Default(), s => s.shells[0].untracked[0] = 200);
             double r1 = sim.GetCollisionRate(0);
-            sim.State.shells[0].debris = 500;
-            double r2 = sim.GetCollisionRate(0);
-            sim.State.shells[0].debris = 1000;
-            double r4 = sim.GetCollisionRate(0);
-
-            Assert.AreEqual(2 * 0.25 * 0.25, r1, 1e-12, "rate = collisionRate * (debris/capacity)^2");
-            Assert.AreEqual(4.0, r2 / r1, 1e-9, "doubling density quadruples the rate");
-            Assert.AreEqual(16.0, r4 / r1, 1e-9);
-            Assert.AreEqual(1.0, sim.GetRisk(0), 1e-12, "risk is density^2 clamped to 1");
-        }
-
-        [Test]
-        public void CollisionRate_ZeroWithoutDebris()
-        {
-            var sim = NewSim(TestConfigs.StationaryShell(), 0);
+            sim.State.shells[0].untracked[0] = 400;
+            Assert.AreEqual(4.0, sim.GetCollisionRate(0) / r1, 1e-9);
+            sim.State.shells[0].untracked[0] = 0;
             Assert.AreEqual(0, sim.GetCollisionRate(0));
-            sim.Advance(60);
-            Assert.AreEqual(0, sim.State.shells[0].totalCollisions);
         }
 
         [Test]
-        public void ObservedCollisions_MatchDensitySquaredLaw()
+        public void DebrisInDifferentPlanes_CollidesFaster()
         {
-            // Empirical check through the tick loop: collision counts over a long run follow rate * density^2.
-            const double seconds = 2000;
-            var low = NewSim(TestConfigs.StationaryShell(capacity: 1000, collisionRate: 2), 200);
-            low.Advance(seconds);
-            int lowCount = low.State.shells[0].totalCollisions;
-            Object.DestroyImmediate(_config);
-
-            var high = NewSim(TestConfigs.StationaryShell(capacity: 1000, collisionRate: 2), 400);
-            high.Advance(seconds);
-            int highCount = high.State.shells[0].totalCollisions;
-
-            double expectedLow = 2 * 0.2 * 0.2 * seconds;   // 160
-            double expectedHigh = 2 * 0.4 * 0.4 * seconds;  // 640
-            Assert.AreEqual(expectedLow, lowCount, expectedLow * 0.2);
-            Assert.AreEqual(expectedHigh, highCount, expectedHigh * 0.12);
-            Assert.AreEqual(4.0, (double)highCount / lowCount, 1.0);
+            var same = NewSim(TestConfigs.Default(), s => s.shells[0].untracked[0] = 300);
+            double sameRate = same.GetCollisionRate(0);
+            var mixed = NewSim(TestConfigs.Default(), s => { s.shells[0].untracked[0] = 150; s.shells[0].untracked[2] = 150; });
+            Assert.Greater(mixed.GetCollisionRate(0), sameRate * 1.5, "crossing planes means higher relative speed");
         }
 
         [Test]
-        public void SatelliteHit_DestroysSatelliteAndSpawnsFragments()
+        public void Drag_ClearsLeoDebris_MeoSlowly_GeoNever()
         {
-            // Huge rate => many collision rolls this tick; the first to hit the satellite destroys it,
-            // the rest are debris-debris hits that are net-zero in this config.
-            var config = TestConfigs.StationaryShell(capacity: 10, collisionRate: 1e5);
-            config.fragmentsPerSatelliteHit = 7;
-            var sim = NewSim(config, 0.5); // < 2 debris, so only satellite hits are possible
-            sim.State.shells[0].satelliteExpiry.Add(1e9);
-            sim.Tick();
-            Assert.AreEqual(0, sim.State.shells[0].SatelliteCount);
-            Assert.AreEqual(7.5, sim.State.shells[0].debris, 1e-9);
-            Assert.AreEqual(1, sim.State.shells[0].satellitesLost);
+            var sim = NewSim(TestConfigs.Default(), s => { for (int i = 0; i < 3; i++) s.shells[i].untracked[0] = 10; });
+            sim.Advance(120);
+            double leo = sim.GetUntrackedDebris(0), meo = sim.GetUntrackedDebris(1), geo = sim.GetUntrackedDebris(2);
+            Assert.Less(leo, 6);
+            Assert.Greater(meo, leo);
+            Assert.Less(meo, 10);
+            Assert.AreEqual(10, geo, 0.05);
         }
 
-        // ------------------------------------------------------------------ drag
+        // ------------------------------------------------------------------ tracked objects
 
         [Test]
-        public void Drag_RemovesFractionPerSecond()
+        public void Conjunction_TwoCrossingObjectsCollideAndBreakUp()
         {
-            var config = TestConfigs.StationaryShell(capacity: 1e9, collisionRate: 0);
-            config.shells[0].dragDecayPerSecond = 0.01;
-            var sim = NewSim(config, 1000);
-            sim.Advance(10);
-            double dt = config.TickInterval;
-            double expected = 1000 * System.Math.Pow(1 - 0.01 * dt, 10 / dt);
-            Assert.AreEqual(expected, sim.State.shells[0].debris, 1e-6);
-            Assert.AreEqual(1000 * System.Math.Exp(-0.1), sim.State.shells[0].debris, 0.5, "~exponential decay");
-        }
-
-        [Test]
-        public void Drag_ZeroDecayKeepsDebris()
-        {
-            var config = TestConfigs.StationaryShell(capacity: 1e9, collisionRate: 0);
-            config.shells[0].dragDecayPerSecond = 0; // GEO
-            var sim = NewSim(config, 1234);
-            sim.Advance(600);
-            Assert.AreEqual(1234, sim.State.shells[0].debris, 1e-9);
+            var cfg = TestConfigs.NoPrecession();
+            var k = cfg.Physics;
+            double r = 2.6, n = Math.Sqrt(k.mu / (r * r * r));
+            var a = new OrbitalElements { a = r, e = 0, i = 0, raan = 0, argp = 0, m0 = -n * 1.0, epoch = 0 };
+            var b = new OrbitalElements { a = r, e = 0, i = Math.PI / 2, raan = 0, argp = 0, m0 = -n * 1.0, epoch = 0 };
+            a.UpdateRates(k); b.UpdateRates(k);
+            var sim = NewSim(cfg, s => { s.objects.Add(Debris(1, a)); s.objects.Add(Debris(2, b)); s.nextId = 3; });
+            Assert.AreEqual(2, sim.State.objects.Count);
+            sim.Advance(1.5);
+            Assert.IsFalse(sim.TryGetObject(1, out _), "both objects broke up where their orbits crossed");
+            Assert.IsFalse(sim.TryGetObject(2, out _));
+            Assert.Greater(sim.State.shells[1].totalCollisions, 0);
+            Assert.Greater(sim.GetDebris(1), 0, "the breakup left debris");
         }
 
         [Test]
-        public void DefaultShells_DragOrdering()
+        public void Satellites_AreLostToDebrisFlux_ShieldsSave()
         {
-            var config = ScriptableObject.CreateInstance<GameConfig>();
-            _config = config;
-            Assert.Greater(config.shells[0].dragDecayPerSecond, config.shells[1].dragDecayPerSecond, "LEO decays faster than MEO");
-            Assert.Greater(config.shells[1].dragDecayPerSecond, 0, "MEO decays very slowly");
-            Assert.AreEqual(0, config.shells[2].dragDecayPerSecond, "GEO has no drag");
-        }
+            void Setup(GameState s, int mods)
+            {
+                s.shells[0].untracked[0] = 4000;
+                s.shells[0].untracked[2] = 4000;
+                for (int i = 0; i < 100; i++)
+                {
+                    var el = new OrbitalElements { a = 1.9, e = 0, i = 0.5, raan = i * 0.3, argp = 0, m0 = i, epoch = 0 };
+                    s.objects.Add(new SpaceObject { id = i + 1, kind = ObjectKind.Satellite, orbit = el, shell = 0, mass = 500,
+                        radius = 0.008, expiry = 1e9, born = -10, mods = mods });
+                }
+                s.nextId = 200;
+            }
+            var bare = NewSim(TestConfigs.Default(), s => Setup(s, 0));
+            bare.Advance(20);
+            int lostBare = 100 - bare.GetSatelliteCount(0);
+            Assert.Greater(lostBare, 5, "dense debris destroys satellites");
+            Assert.Greater(bare.GetRisk(0), 0.5);
 
-        // ------------------------------------------------------------------ economy / commands
+            var cfg = TestConfigs.Default();
+            cfg.shieldSatelliteSaveChance = 1;
+            var shielded = NewSim(cfg, s => Setup(s, (int)LaunchMod.Shield));
+            shielded.Advance(20);
+            Assert.AreEqual(100, shielded.GetSatelliteCount(0), "perfect shields stop every small-debris hit");
+        }
 
         [Test]
-        public void Launch_CostsMoney_AddsSatelliteAndDebris_StartsCooldown()
+        public void ExpiredSatellite_BecomesDebris_UnlessDeorbitKit()
         {
-            _config = ScriptableObject.CreateInstance<GameConfig>();
-            var state = GameState.CreateNew(_config);
-            state.money = 1000;
-            var sim = new SimulationService(_config, state);
-            double cost = sim.GetLaunchCost(0);
-
-            Assert.IsTrue(sim.Launch(0));
-            Assert.AreEqual(1000 - cost, state.money, 1e-9);
-            Assert.AreEqual(1, state.shells[0].SatelliteCount);
-            Assert.AreEqual(_config.shells[0].launchDebris, state.shells[0].debris, 1e-9);
-            Assert.IsFalse(sim.Launch(0), "cooldown blocks an immediate second launch");
+            void Setup(GameState s)
+            {
+                for (int i = 0; i < 2; i++)
+                    s.objects.Add(new SpaceObject { id = i + 1, kind = ObjectKind.Satellite, shell = 0, mass = 500, radius = 0.008,
+                        orbit = new OrbitalElements { a = 1.9, i = 0.5, m0 = i * 3 }, expiry = 1, born = -10,
+                        mods = i == 0 ? (int)LaunchMod.DeorbitKit : 0 });
+                s.nextId = 10;
+            }
+            var sim = NewSim(TestConfigs.Default(), Setup);
+            sim.Advance(1.5);
+            Assert.IsTrue(sim.TryGetObject(2, out var dead));
+            Assert.AreEqual(ObjectKind.DeadSatellite, dead.kind);
+            Assert.AreEqual(_config.expiredSatelliteDebris, sim.GetUntrackedDebris(0), 0.02, "only the dead bus without a kit sheds debris");
+            Assert.IsTrue(sim.TryGetObject(1, out var kit));
+            Assert.Less(kit.orbit.Periapsis, _config.reentryRadius, "kit fired a deorbit burn");
+            sim.Advance(30);
+            Assert.IsFalse(sim.TryGetObject(1, out _), "it reentered");
         }
+
+        [Test]
+        public void Version1Save_IsMigrated()
+        {
+            var sim = NewSim(TestConfigs.Default(), s =>
+            {
+                s.version = 1;
+                s.shells[0].debris = 30;
+                for (int i = 0; i < 5; i++) s.shells[0].satelliteExpiry.Add(100 + i);
+            });
+            Assert.AreEqual(2, sim.State.version);
+            Assert.AreEqual(5, sim.GetSatelliteCount(0));
+            Assert.AreEqual(30, sim.GetUntrackedDebris(0), 1e-9);
+        }
+
+        // ------------------------------------------------------------------ misc
 
         [Test]
         public void OfflineProgress_IsCapped()
         {
-            _config = ScriptableObject.CreateInstance<GameConfig>();
-            var sim = new SimulationService(_config, GameState.CreateNew(_config));
+            var sim = NewSim(TestConfigs.Default());
+            sim.State.money = 0;
             double applied = sim.SimulateOffline(10 * 3600);
             Assert.AreEqual(_config.offlineCapSeconds, applied, 1e-9);
             Assert.AreEqual(_config.offlineCapSeconds, sim.State.simTime, 0.2);
@@ -286,7 +241,7 @@ namespace Orbital.Tests
         [Test]
         public void BalanceTargets_AreMet()
         {
-            _config = ScriptableObject.CreateInstance<GameConfig>();
+            _config = TestConfigs.Default();
             var dirty = BalanceSimulator.Run(_config, BalanceStrategy.IgnoreCleanup, BalanceSimulator.DefaultCheckpoints);
             var clean = BalanceSimulator.Run(_config, BalanceStrategy.CleanupEarly, BalanceSimulator.DefaultCheckpoints);
             string report = BalanceSimulator.FormatReport(_config, new[] { dirty, clean }) + BalanceTargets.Evaluate(dirty, clean);

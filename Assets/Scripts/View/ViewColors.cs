@@ -8,15 +8,17 @@ namespace Orbital.View
         public static readonly Color Safe = new Color(0.30f, 0.85f, 0.45f);
         public static readonly Color Warning = new Color(0.98f, 0.82f, 0.25f);
         public static readonly Color Danger = new Color(0.95f, 0.25f, 0.20f);
-        public static readonly Color Satellite = new Color(0.75f, 0.92f, 1f);
-        public static readonly Color DebrisTracked = new Color(0.85f, 0.35f, 0.30f, 0.85f);
-        public static readonly Color DebrisUntracked = new Color(0.55f, 0.52f, 0.52f, 0.45f);
 
-        /// <summary>Green (0) to yellow (0.5 * threshold) to red (runaway threshold and above).</summary>
-        public static Color Risk(double risk, double runawayThreshold)
+        /// <summary>Risk at which a band reads as "crowded" (yellow) in the UI.</summary>
+        public const double CrowdedRisk = 0.25;
+        /// <summary>Risk at which the colour ramp is fully red.</summary>
+        public const double DangerRisk = 0.6;
+
+        /// <summary>Green (0) to yellow (<see cref="CrowdedRisk"/>) to red (<see cref="DangerRisk"/> and above).</summary>
+        public static Color Risk(double risk)
         {
-            float t = Mathf.Clamp01((float)(risk / runawayThreshold));
-            return t < 0.5f ? Color.Lerp(Safe, Warning, t * 2f) : Color.Lerp(Warning, Danger, (t - 0.5f) * 2f);
+            if (risk < CrowdedRisk) return Color.Lerp(Safe, Warning, (float)(risk / CrowdedRisk));
+            return Color.Lerp(Warning, Danger, Mathf.Clamp01((float)((risk - CrowdedRisk) / (DangerRisk - CrowdedRisk))));
         }
     }
 }

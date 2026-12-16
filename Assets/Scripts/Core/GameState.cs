@@ -18,7 +18,7 @@ namespace Orbital.Core
     [Serializable]
     public class GameState
     {
-        public const int CurrentVersion = 1;
+        public const int CurrentVersion = 2;
 
         public int version = CurrentVersion;
         public double money;
@@ -29,6 +29,13 @@ namespace Orbital.Core
         public long lastSaveUnixSeconds;
 
         public ShellState[] shells = Array.Empty<ShellState>();
+        /// <summary>Every tracked object in orbit.</summary>
+        public List<SpaceObject> objects = new List<SpaceObject>();
+        /// <summary>Launches between lift-off and orbit insertion.</summary>
+        public List<LaunchRecord> launches = new List<LaunchRecord>();
+        public int nextId = 1;
+        /// <summary>Inclination family for manual and auto launches.</summary>
+        public int selectedFamily;
         public List<UpgradeLevel> upgrades = new List<UpgradeLevel>();
 
         /// <summary>Target shell for manual and auto launches / manual clean.</summary>
@@ -67,6 +74,13 @@ namespace Orbital.Core
             {
                 if (shells[i] == null) shells[i] = new ShellState();
                 if (shells[i].satelliteExpiry == null) shells[i].satelliteExpiry = new List<double>();
+                if (shells[i].untracked == null || shells[i].untracked.Length != config.FamilyCount)
+                {
+                    var resized = new double[config.FamilyCount];
+                    if (shells[i].untracked != null)
+                        for (int f = 0; f < resized.Length && f < shells[i].untracked.Length; f++) resized[f] = shells[i].untracked[f];
+                    shells[i].untracked = resized;
+                }
                 if (shells[i].satelliteMods == null) shells[i].satelliteMods = new List<int>();
                 var mods = shells[i].satelliteMods; // older saves: no mods
                 while (mods.Count < shells[i].satelliteExpiry.Count) mods.Add(0);
@@ -85,6 +99,12 @@ namespace Orbital.Core
             upgrades = ordered;
 
             if (selectedShell < 0 || selectedShell >= shells.Length) selectedShell = 0;
+            if (selectedFamily < 0 || selectedFamily >= config.FamilyCount) selectedFamily = 0;
+            if (objects == null) objects = new List<SpaceObject>();
+            if (launches == null) launches = new List<LaunchRecord>();
+            objects.RemoveAll(o => o == null);
+            launches.RemoveAll(l => l == null);
+            if (nextId < 1) nextId = 1;
             if (rngState == 0) rngState = 2463534242u;
             if (double.IsNaN(money) || double.IsInfinity(money)) money = 0;
         }

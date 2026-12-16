@@ -1,19 +1,26 @@
 using System;
 using Orbital.Core;
+using Orbital.Physics;
 
 namespace Orbital.Simulation
 {
     /// <summary>
-    /// Pure game logic. Advances a <see cref="GameState"/> in fixed ticks (GameConfig.ticksPerSecond)
-    /// and executes player commands. No UnityEngine calls, so it runs in EditMode tests, the balance
-    /// simulator and offline catch-up exactly as in play. Views read state and <see cref="Events"/>; they never write.
+    /// Pure game logic. Advances a <see cref="GameState"/> in fixed ticks and executes player commands. No
+    /// UnityEngine calls, so it runs in EditMode tests, the balance simulator and offline catch-up exactly as in play.
+    ///
+    /// The world is physical (see SimulationService.World.cs): every tracked object (satellite, stage, fairing,
+    /// fragment, rocket in flight) moves on a Keplerian orbit with J2 precession and atmospheric drag, and
+    /// collides with other tracked objects it actually meets (conjunction screening). Small debris is too
+    /// numerous to track: each shell keeps counts per inclination family and its collisions come from the
+    /// kinetic-gas flux (density x cross-section x relative speed). Breakups follow the NASA Standard Breakup
+    /// Model. The economy (this file) reads that world. Views read state and <see cref="Events"/>; they never write.
     /// </summary>
-    public sealed class SimulationService
+    public sealed partial class SimulationService
     {
         public GameConfig Config { get; }
         public GameState State { get; }
         public Modifiers Mods { get; } = new Modifiers();
-        public SimEventBuffer Events { get; } = new SimEventBuffer(512);
+        public SimEventBuffer Events { get; } = new SimEventBuffer(1024);
 
         /// <summary>Income per second from the last tick (after all multipliers).</summary>
         public double IncomePerSecond { get; private set; }
@@ -26,41 +33,72 @@ namespace Orbital.Simulation
         {
             Config = config ?? throw new ArgumentNullException(nameof(config));
             State = state ?? throw new ArgumentNullException(nameof(state));
+            _rand = NextDouble;
             State.Normalize(config);
+            InitWorld();
             Mods.Recompute(config, state);
+            RefreshCounts();
             RefreshDerived();
         }
 
         // ------------------------------------------------------------------ queries
 
-        /// <summary>Effective capacity of a shell including upgrades.</summary>
-        public double GetCapacity(int shell) => Config.shells[shell].capacity * Mods.capacityMultiplier;
+        public int GetSatelliteCount(int shell) => _satellites[shell];
+        /// <summary>Launches on their way to the shell (already paid for, counted in slot pricing).</summary>
+        public int GetInFlightCount(int shell) => _inFlight[shell];
+        public int GetTrackedDebris(int shell) => _trackedDebris[shell];
+        public double GetUntrackedDebris(int shell) => State.shells[shell].UntrackedTotal;
+        /// <summary>All debris in a shell: untracked pieces plus tracked debris objects.</summary>
+        public double GetDebris(int shell) => GetUntrackedDebris(shell) + _trackedDebris[shell];
 
-        /// <summary>Debris density: debris / effective capacity.</summary>
-        public double GetDensity(int shell) => State.shells[shell].debris / GetCapacity(shell);
+        /// <summary>
+        /// Expected hits per second on one operational satellite: flux from the untracked field plus the tracked
+        /// debris (as a density), after radar-predicted dodges, divided by the bus hardening upgrade.
+        /// </summary>
+        public double GetSatelliteHitRate(int shell)
+        {
+            double sigma = CrossSection(Config.satelliteRadius) / Mods.capacityMultiplier;
+            double rate = 0;
+            for (int f = 0; f < _familyCount; f++) rate += FluxPerArea(shell, f) * sigma;
+            rate /= _familyCount;
+            double trackedSigma = CrossSection(Config.satelliteRadius + Config.fragmentRadius) / Mods.capacityMultiplier;
+            rate += _trackedDebris[shell] * trackedSigma * ShellSpeed(shell) * _meanRelSpeed / Config.shells[shell].Volume;
+            return rate * (1 - Mods.dodgeChance * Mods.trackedFraction);
+        }
 
-        /// <summary>Collision risk 0..1 = density^2 (clamped). This is the "risk %" shown to the player.</summary>
+        /// <summary>Risk shown to the player: the chance a satellite is destroyed by debris before its end of life.</summary>
         public double GetRisk(int shell)
         {
-            double d = GetDensity(shell);
-            return Math.Min(1, d * d);
+            double life = Config.shells[shell].satelliteLifespan * Mods.lifespanMultiplier;
+            return 1 - Math.Exp(-GetSatelliteHitRate(shell) * life);
         }
 
         public double GetHealth(int shell) => 1 - GetRisk(shell);
 
-        /// <summary>Expected collisions per second right now (before dodges): collisionRate * density^2, x runaway multiplier.</summary>
-        public double GetCollisionRate(int shell)
+        /// <summary>Collisions per second between untracked pieces in the shell.</summary>
+        public double GetCollisionRate(int shell) => DebrisCollisionRate(shell);
+
+        /// <summary>Delta-v (velocity units) to reach a shell in an inclination family from the launch site.</summary>
+        public double GetLaunchDeltaV(int shell, int family) =>
+            OrbitMath.LaunchDeltaV(Config.parkingRadius, Config.shells[shell].ringRadius, Config.FamilyInclination(family),
+                Config.LaunchLatitude, Config.ascentLosses, _k);
+
+        /// <summary>Rocket-equation cost factor of a plane relative to the cheapest one.</summary>
+        public double GetFamilyCostFactor(int shell, int family)
         {
-            double d = Math.Min(GetDensity(shell), Config.collisionDensityCap);
-            double rate = Config.shells[shell].collisionRate * d * d;
-            return State.shells[shell].runaway ? rate * Config.runawayCollisionMultiplier : rate;
+            double best = double.MaxValue;
+            for (int f = 0; f < _familyCount; f++) best = Math.Min(best, GetLaunchDeltaV(shell, f));
+            return Math.Exp((GetLaunchDeltaV(shell, family) - best) / Config.exhaustVelocity);
         }
 
-        public double GetLaunchCost(int shell)
+        public double GetLaunchCost(int shell) => GetLaunchCost(shell, State.selectedFamily);
+
+        public double GetLaunchCost(int shell, int family)
         {
             var sc = Config.shells[shell];
-            return sc.launchCost * Math.Pow(sc.launchCostGrowth, State.shells[shell].SatelliteCount) * Mods.launchCostMultiplier
-                   * (1 + GetLaunchModCostFraction());
+            int slots = _satellites[shell] + _inFlight[shell];
+            return sc.launchCost * Math.Pow(sc.launchCostGrowth, slots) * Mods.launchCostMultiplier
+                   * GetFamilyCostFactor(shell, family) * (1 + GetLaunchModCostFraction());
         }
 
         /// <summary>Extra launch cost from the loadout, as a fraction of the base cost.</summary>
@@ -77,29 +115,38 @@ namespace Orbital.Simulation
         /// <summary>Fits or removes a mod from the launch loadout (applies to manual and auto launches).</summary>
         public void ToggleLaunchMod(LaunchMod mod) => State.launchMods ^= (int)mod;
 
+        /// <summary>
+        /// Debris a launch leaves: small untracked pieces plus the tracked hardware it sheds (first stage unless
+        /// it flies home, two fairing halves, the upper stage unless it is disposed of).
+        /// </summary>
         public double GetLaunchDebris(int shell)
         {
-            double debris = Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier;
-            if (HasLaunchMod(LaunchMod.ReusableBooster)) debris *= Config.reusableBoosterDebrisMultiplier;
-            if (HasLaunchMod(LaunchMod.StageDisposal)) debris *= Config.stageDisposalDebrisMultiplier;
-            return debris;
+            double tracked = 2;
+            if (!HasLaunchMod(LaunchMod.ReusableBooster)) tracked++;
+            if (!HasLaunchMod(LaunchMod.StageDisposal)) tracked++;
+            return Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier + tracked;
         }
 
         /// <summary>
-        /// Chance that a launch into this shell is struck by debris during orbit insertion: scales with the shell's
-        /// collision risk; tracked debris lets dodge-capable craft avoid some strikes.
+        /// Estimated chance the next launch is destroyed on the way: flux exposure of the rocket through the
+        /// parking region and the target shell during the transfer, after shielding.
         /// </summary>
         public double GetLaunchFailureChance(int shell)
         {
-            double chance = Math.Min(Config.launchFailureMax, Config.launchFailureRiskScale * GetRisk(shell));
-            if (HasLaunchMod(LaunchMod.Shield)) chance *= Config.shieldFailureMultiplier;
-            return chance * (1 - Mods.dodgeChance * Mods.trackedFraction);
+            int f = State.selectedFamily;
+            OrbitMath.Hohmann(Config.parkingRadius, Config.shells[shell].ringRadius, _k, out _, out _, out double transfer);
+            double sigma = CrossSection(Config.stageRadius);
+            int low = BandOf(Config.parkingRadius);
+            double exposure = (FluxPerArea(low, f) * (Config.ascentTime + transfer * 0.5) + FluxPerArea(shell, f) * transfer * 0.5) * sigma;
+            double p = 1 - Math.Exp(-exposure);
+            if (HasLaunchMod(LaunchMod.Shield)) p *= 1 - Config.shieldSatelliteSaveChance;
+            return p;
         }
 
         public double GetLaunchCooldownDuration() => Config.baseLaunchCooldown * Mods.launchCooldownMultiplier;
 
         public double GetShellIncome(int shell) =>
-            State.shells[shell].SatelliteCount * Config.shells[shell].incomePerSatellite * Mods.incomeMultiplier;
+            _satellites[shell] * Config.shells[shell].incomePerSatellite * Mods.incomeMultiplier;
 
         public double GetUpgradeCost(int index) => Config.upgrades[index].CostForLevel(State.upgrades[index].level);
 
@@ -109,13 +156,13 @@ namespace Orbital.Simulation
 
         public bool CanLaunch(int shell) => State.launchCooldown <= 0 && State.money >= GetLaunchCost(shell);
 
-        public bool CanClean(int shell) => State.cleanCooldown <= 0 && State.shells[shell].debris >= 1;
+        public bool CanClean(int shell) => State.cleanCooldown <= 0 && GetDebris(shell) >= 1;
 
         public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier;
 
         // ------------------------------------------------------------------ commands
 
-        /// <summary>Manual launch into <paramref name="shell"/>. Fails on cooldown or insufficient money.</summary>
+        /// <summary>Manual launch into <paramref name="shell"/> (selected plane and loadout).</summary>
         public bool Launch(int shell)
         {
             if (!ValidShell(shell) || !CanLaunch(shell)) return false;
@@ -136,13 +183,15 @@ namespace Orbital.Simulation
             return true;
         }
 
-        /// <summary>Manual clean: removes a burst of debris from a shell, then goes on cooldown.</summary>
+        /// <summary>
+        /// Manual clean: sweeps a burst of small debris from a shell and pushes one tracked debris object into a
+        /// decaying orbit, then goes on cooldown.
+        /// </summary>
         public bool Clean(int shell)
         {
             if (!ValidShell(shell) || !CanClean(shell)) return false;
-            var s = State.shells[shell];
-            double removed = Math.Min(s.debris, GetManualCleanAmount());
-            s.debris -= removed;
+            double removed = RemoveUntracked(shell, GetManualCleanAmount());
+            if (DeorbitTrackedDebris(shell)) removed += 1;
             State.cleanCooldown = Config.manualCleanCooldown;
             Push(SimEventType.ManualClean, shell, removed);
             return true;
@@ -153,26 +202,15 @@ namespace Orbital.Simulation
             if (ValidShell(shell)) State.selectedShell = shell;
         }
 
+        public void SelectFamily(int family)
+        {
+            if (family >= 0 && family < _familyCount) State.selectedFamily = family;
+        }
+
         // ------------------------------------------------------------------ time
 
-        /// <summary>Advances the simulation by exactly one fixed tick.</summary>
-        public void Tick()
-        {
-            double dt = TickInterval;
-            State.simTime += dt;
-            if (State.launchCooldown > 0) State.launchCooldown = Math.Max(0, State.launchCooldown - dt);
-            if (State.cleanCooldown > 0) State.cleanCooldown = Math.Max(0, State.cleanCooldown - dt);
-
-            TickAutoLauncher(dt);
-
-            for (int i = 0; i < State.shells.Length; i++)
-                TickShell(i, dt);
-
-            RefreshDerived();
-            double earned = IncomePerSecond * dt;
-            State.money += earned;
-            State.totalEarned += earned;
-        }
+        /// <summary>Advances the simulation by exactly one fixed tick (full physics, conjunctions included).</summary>
+        public void Tick() => Step(TickInterval, true);
 
         /// <summary>Runs whole ticks covering <paramref name="seconds"/>. Returns ticks run.</summary>
         public int Advance(double seconds)
@@ -183,8 +221,9 @@ namespace Orbital.Simulation
         }
 
         /// <summary>
-        /// Offline catch-up: simulates elapsed time (capped by config) with per-event output suppressed,
-        /// then emits one OfflineProgress event (value = seconds, value2 = money gained).
+        /// Offline catch-up: simulates elapsed time (capped by config) in coarse one-second steps with per-event
+        /// output suppressed. Tracked-tracked conjunctions are skipped (too fine-grained for coarse steps); the
+        /// debris flux still applies. Emits one OfflineProgress event (value = seconds, value2 = money gained).
         /// </summary>
         public double SimulateOffline(double elapsedSeconds)
         {
@@ -193,10 +232,31 @@ namespace Orbital.Simulation
             double before = State.money;
             bool wasEnabled = Events.Enabled;
             Events.Enabled = false;
-            try { Advance(seconds); }
+            try
+            {
+                const double Coarse = 1.0;
+                double left = seconds;
+                while (left >= Coarse) { Step(Coarse, false); left -= Coarse; }
+                while (left >= TickInterval - 1e-9) { Step(TickInterval, false); left -= TickInterval; }
+            }
             finally { Events.Enabled = wasEnabled; }
             Push(SimEventType.OfflineProgress, -1, seconds, State.money - before);
             return seconds;
+        }
+
+        private void Step(double dt, bool conjunctions)
+        {
+            State.simTime += dt;
+            if (State.launchCooldown > 0) State.launchCooldown = Math.Max(0, State.launchCooldown - dt);
+            if (State.cleanCooldown > 0) State.cleanCooldown = Math.Max(0, State.cleanCooldown - dt);
+
+            TickAutoLauncher(dt);
+            StepWorld(dt, conjunctions);
+
+            RefreshDerived();
+            double earned = IncomePerSecond * dt;
+            State.money += earned;
+            State.totalEarned += earned;
         }
 
         // ------------------------------------------------------------------ internals
@@ -213,191 +273,6 @@ namespace Orbital.Simulation
                 DoLaunch(shell, SimEventType.AutoLaunch);
                 State.autoLaunchTimer = Mods.autoLaunchInterval;
             }
-        }
-
-        private void DoLaunch(int shell, SimEventType type)
-        {
-            var s = State.shells[shell];
-            double failChance = GetLaunchFailureChance(shell);
-            State.money -= GetLaunchCost(shell);
-            s.debris += GetLaunchDebris(shell);
-            s.totalLaunches++;
-            // Roll only when there is a risk, so a clean orbit consumes no randomness.
-            if (failChance > 0 && NextDouble() < failChance)
-            {
-                // Destroyed by debris on the way to orbit: no satellite, and the rocket + payload become debris.
-                s.debris += Config.launchFailureDebris;
-                s.launchFailures++;
-                Push(type, shell, 1, 0.15 + 0.75 * NextDouble(), State.launchMods); // value = failed, value2 = where in the transfer
-                return;
-            }
-            s.satelliteExpiry.Add(State.simTime + Config.shells[shell].satelliteLifespan * Mods.lifespanMultiplier);
-            s.satelliteMods.Add(State.launchMods);
-            Push(type, shell, 0, 0, State.launchMods);
-        }
-
-        private void TickShell(int index, double dt)
-        {
-            var cfg = Config.shells[index];
-            var s = State.shells[index];
-
-            // 1. Satellite end of life: deorbit cleanly (tech) or become debris.
-            var sats = s.satelliteExpiry;
-            while (sats.Count > 0 && sats[0] <= State.simTime)
-            {
-                sats.RemoveAt(0);
-                int mods = TakeSatelliteMods(s, 0);
-                if (LaunchMods.Has(mods, LaunchMod.DeorbitKit) || Mods.deorbitChance > 0 && NextDouble() < Mods.deorbitChance)
-                    Push(SimEventType.SatelliteDeorbited, index, 0);
-                else
-                {
-                    s.debris += Config.expiredSatelliteDebris;
-                    Push(SimEventType.SatelliteExpired, index, 0);
-                }
-            }
-
-            // 2. Atmospheric drag removes a fraction of debris (exponential decay).
-            if (cfg.dragDecayPerSecond > 0) s.debris -= s.debris * cfg.dragDecayPerSecond * dt;
-
-            // 3. Cleanup tech removes a flat amount per second.
-            double cleanup = Mods.cleanupRate[index];
-            if (cleanup > 0) s.debris = Math.Max(0, s.debris - cleanup * dt);
-
-            // 4. Collisions: expected count this tick = rate * density^2 * dt; sample integer part + Bernoulli remainder.
-            double expected = GetCollisionRate(index) * dt;
-            if (expected > 0)
-            {
-                int count = (int)expected;
-                if (NextDouble() < expected - count) count++;
-                if (count > Config.maxCollisionsPerTick) count = Config.maxCollisionsPerTick;
-                for (int c = 0; c < count; c++) ResolveCollision(index, s);
-            }
-
-            // 5. Runaway state with hysteresis.
-            double risk = GetRisk(index);
-            if (!s.runaway && risk >= Config.runawayRiskThreshold)
-            {
-                s.runaway = true;
-                if (s.firstRunawayTime < 0) s.firstRunawayTime = State.simTime;
-                Push(SimEventType.RunawayStarted, index, risk);
-            }
-            else if (s.runaway && risk < Config.runawayExitThreshold)
-            {
-                s.runaway = false;
-                Push(SimEventType.RunawayEnded, index, risk);
-            }
-        }
-
-        /// <summary>
-        /// One collision. The struck object is a satellite with probability sats / (sats + debris);
-        /// tracked threats to satellites may be dodged. Otherwise two debris pieces shatter into fragments.
-        /// </summary>
-        private void ResolveCollision(int index, ShellState s)
-        {
-            int satCount = s.SatelliteCount;
-            double total = satCount + s.debris;
-            if (total <= 0) return;
-
-            if (satCount > 0 && NextDouble() < satCount / total)
-            {
-                // Dodge requires the incoming debris to be tracked.
-                if (Mods.dodgeChance > 0 && NextDouble() < Mods.dodgeChance * Mods.trackedFraction)
-                {
-                    Push(SimEventType.Dodge, index, 0);
-                    return;
-                }
-                int victim = (int)(NextDouble() * satCount);
-                if (victim >= satCount) victim = satCount - 1;
-                if (LaunchMods.Has(SatelliteModsAt(s, victim), LaunchMod.Shield) && NextDouble() < Config.shieldSatelliteSaveChance)
-                {
-                    // The shield stops the piece: the satellite survives, the impactor is destroyed in the shield.
-                    s.totalCollisions++;
-                    Push(SimEventType.ShieldHit, index, 0);
-                    return;
-                }
-                s.satelliteExpiry.RemoveAt(victim); // keeps ascending order
-                TakeSatelliteMods(s, victim);
-                s.debris += Config.fragmentsPerSatelliteHit;
-                s.totalCollisions++;
-                s.satellitesLost++;
-                Push(SimEventType.SatelliteDestroyed, index, Config.fragmentsPerSatelliteHit);
-            }
-            else if (s.debris >= 2)
-            {
-                s.debris += Config.fragmentsPerDebrisHit - 2;
-                s.totalCollisions++;
-                Push(SimEventType.DebrisCollision, index, Config.fragmentsPerDebrisHit);
-            }
-        }
-
-        private static int SatelliteModsAt(ShellState s, int index) =>
-            index < s.satelliteMods.Count ? s.satelliteMods[index] : 0;
-
-        /// <summary>Removes and returns the mods of satellite <paramref name="index"/> (call with the expiry removal).</summary>
-        private static int TakeSatelliteMods(ShellState s, int index)
-        {
-            if (index >= s.satelliteMods.Count) return 0;
-            int mods = s.satelliteMods[index];
-            s.satelliteMods.RemoveAt(index);
-            return mods;
-        }
-
-        // ------------------------------------------------------------------ physical contacts (reported by the view)
-
-        /// <summary>
-        /// A piece of debris physically struck one of this shell's satellites. A shielded satellite may survive;
-        /// otherwise it is destroyed exactly like a simulated satellite collision. The event's value2 = 1 marks
-        /// it as already shown (views must not animate it again).
-        /// </summary>
-        public StrikeResult ReportSatelliteStrike(int shell)
-        {
-            if (!ValidShell(shell)) return StrikeResult.None;
-            var s = State.shells[shell];
-            int count = s.SatelliteCount;
-            if (count == 0) return StrikeResult.None;
-            int victim = Math.Min(count - 1, (int)(NextDouble() * count));
-            s.totalCollisions++;
-            if (LaunchMods.Has(SatelliteModsAt(s, victim), LaunchMod.Shield) && NextDouble() < Config.shieldSatelliteSaveChance)
-            {
-                Push(SimEventType.ShieldHit, shell, 0, 1);
-                return StrikeResult.Shielded;
-            }
-            s.satelliteExpiry.RemoveAt(victim);
-            TakeSatelliteMods(s, victim);
-            s.debris += Config.fragmentsPerSatelliteHit;
-            s.satellitesLost++;
-            Push(SimEventType.SatelliteDestroyed, shell, Config.fragmentsPerSatelliteHit, 1);
-            RefreshDerived();
-            return StrikeResult.Destroyed;
-        }
-
-        /// <summary>
-        /// A rocket on its way to <paramref name="shell"/> physically struck debris. With a shield it may survive;
-        /// otherwise the launch is lost: its satellite (already counted at launch) is removed and the wreckage
-        /// becomes debris.
-        /// </summary>
-        public StrikeResult ReportLaunchStrike(int shell, int launchMods)
-        {
-            if (!ValidShell(shell)) return StrikeResult.None;
-            var s = State.shells[shell];
-            if (LaunchMods.Has(launchMods, LaunchMod.Shield) && NextDouble() < Config.shieldSatelliteSaveChance)
-            {
-                Push(SimEventType.ShieldHit, shell, 0, 1);
-                return StrikeResult.Shielded;
-            }
-            // Remove the newest satellite with this loadout (the one riding this rocket).
-            for (int i = s.SatelliteCount - 1; i >= 0; i--)
-            {
-                if (SatelliteModsAt(s, i) != launchMods) continue;
-                s.satelliteExpiry.RemoveAt(i);
-                TakeSatelliteMods(s, i);
-                break;
-            }
-            s.debris += Config.launchFailureDebris;
-            s.launchFailures++;
-            Push(SimEventType.LaunchLost, shell, 1, 1);
-            RefreshDerived();
-            return StrikeResult.Destroyed;
         }
 
         private void RefreshDerived()
@@ -426,10 +301,15 @@ namespace Orbital.Simulation
             return x / 4294967296.0;
         }
 
-        private void Push(SimEventType type, int shell, double value, double value2 = 0, int flags = 0)
+        private void Push(SimEventType type, int shell, double value, double value2 = 0, int flags = 0,
+            int id = 0, int id2 = 0, Vec3d pos = default)
         {
             if (!Events.Enabled) return;
-            Events.Push(new SimEvent { type = type, shell = shell, time = State.simTime, value = value, value2 = value2, flags = flags });
+            Events.Push(new SimEvent
+            {
+                type = type, shell = shell, time = State.simTime, value = value, value2 = value2, flags = flags,
+                id = id, id2 = id2, x = pos.x, y = pos.y, z = pos.z
+            });
         }
     }
 }

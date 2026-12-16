@@ -128,7 +128,7 @@ namespace Orbital.Simulation
                     if (def.effect != UpgradeEffect.CleanupRate || !sim.CanAffordUpgrade(u)) continue;
                     bool needed = false;
                     for (int i = 0; i < sim.ShellCount; i++)
-                        if (def.AffectsShell(i) && (sim.GetRisk(i) > 0.04 || state.shells[i].SatelliteCount > 0 && sim.GetRisk(i) > 0.01)) needed = true;
+                        if (def.AffectsShell(i) && (sim.GetRisk(i) > 0.04 || sim.GetSatelliteCount(i) > 0 && sim.GetRisk(i) > 0.01)) needed = true;
                     double cost = sim.GetUpgradeCost(u);
                     if (needed && cost < cheapest) { cheapest = cost; pick = u; }
                 }
@@ -190,9 +190,9 @@ namespace Orbital.Simulation
             };
             for (int i = 0; i < n; i++)
             {
-                snap.debris[i] = sim.State.shells[i].debris;
+                snap.debris[i] = sim.GetDebris(i);
                 snap.risk[i] = sim.GetRisk(i);
-                snap.satellites[i] = sim.State.shells[i].SatelliteCount;
+                snap.satellites[i] = sim.GetSatelliteCount(i);
                 snap.runaway[i] = sim.State.shells[i].runaway;
             }
             return snap;

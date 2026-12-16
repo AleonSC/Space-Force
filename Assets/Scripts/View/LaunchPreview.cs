@@ -1,166 +1,100 @@
 using Orbital.Core;
+using Orbital.Physics;
 using UnityEngine;
 
 namespace Orbital.View
 {
     /// <summary>
-    /// Hold-to-preview trajectory for the next launch into the selected shell (shown while the player holds the
-    /// Launch button or Space). It draws exactly the flight <see cref="LaunchView"/> will take: the powered ascent,
-    /// the transfer coast to the target ring, where the first stage separates and the orbit it is left on, where
-    /// the fairing is jettisoned, and the insertion point. Its colour shows the launch failure risk (green to red).
+    /// While the player holds Launch: the exact flight a launch made now would take (from the simulation's
+    /// own planner): the ascent, the Hohmann transfer to apogee, the final circular orbit in its plane, the
+    /// first stage's leftover orbit (unless reusable) and a marker where it inserts.
     /// </summary>
     public sealed class LaunchPreview : MonoBehaviour
     {
-        private const int AscentPoints = 24;
-        private const int MaxPathPoints = 256;
-        private const int MaxStagePoints = 200;
-        private const float Step = 1f / 60f;
-        private const float FadeSpeed = 6f;
+        private const int AscentPoints = 24, TransferPoints = 64, OrbitPoints = 160, BoosterPoints = 90;
 
         private GameController _controller;
-        private LaunchView _launches;
-        private LineRenderer _path, _stageOrbit;
-        private SpriteRenderer _stageMarker, _fairingMarker, _insertMarker;
-        private readonly Vector3[] _pathBuf = new Vector3[MaxPathPoints];
-        private readonly Vector3[] _stageBuf = new Vector3[MaxStagePoints];
-        private float _alpha;
+        private OrbitCamera _camera;
+        private LineRenderer _ascent, _transfer, _orbit, _booster;
+        private Transform _marker;
+        private Vector3[] _buffer = new Vector3[OrbitPoints];
 
-        private static readonly Color Safe = new Color(0.35f, 0.95f, 0.55f);
-        private static readonly Color Caution = new Color(1f, 0.85f, 0.3f);
-        private static readonly Color Danger = new Color(1f, 0.3f, 0.25f);
-        private static readonly Color StageColor = new Color(1f, 0.65f, 0.3f);
-
-        public static LaunchPreview Create(Transform parent, GameController controller, LaunchView launches)
+        public static LaunchPreview Create(Transform parent, GameController controller, OrbitCamera camera)
         {
             var go = new GameObject("LaunchPreview");
             go.transform.SetParent(parent, false);
-            var view = go.AddComponent<LaunchPreview>();
-            view._controller = controller;
-            view._launches = launches;
-            view._path = view.Line("Path", 0.03f);
-            view._stageOrbit = view.Line("Stage1Orbit", 0.018f);
-            view._stageMarker = view.Marker("StagingPoint", 0.11f);
-            view._fairingMarker = view.Marker("FairingPoint", 0.08f);
-            view._insertMarker = view.Marker("InsertionPoint", 0.16f);
-            view.SetVisible(false);
-            return view;
-        }
-
-        private LineRenderer Line(string name, float width)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(transform, false);
-            var lr = go.AddComponent<LineRenderer>();
-            lr.useWorldSpace = false;
-            lr.widthMultiplier = width;
-            lr.sharedMaterial = ProceduralSprites.SpriteMaterial;
-            lr.sortingOrder = OrbitRenderer.RingSortingOrder + 10; // a HUD overlay: above the rings, below objects
-            lr.numCapVertices = 2;
-            lr.positionCount = 0;
-            return lr;
-        }
-
-        private SpriteRenderer Marker(string name, float size)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(transform, false);
-            go.transform.localScale = Vector3.one * size;
-            var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = ProceduralSprites.Circle;
-            sr.sortingOrder = OrbitRenderer.RingSortingOrder + 11;
-            return sr;
+            var p = go.AddComponent<LaunchPreview>();
+            p._controller = controller;
+            p._camera = camera;
+            p._ascent = WorldSpace.Line("Ascent", go.transform, new Color(1f, 0.7f, 0.3f, 0.95f), 0.01f, false);
+            p._transfer = WorldSpace.Line("Transfer", go.transform, new Color(1f, 0.9f, 0.5f, 0.9f), 0.01f, false);
+            p._orbit = WorldSpace.Line("Orbit", go.transform, new Color(0.5f, 0.95f, 1f, 0.7f), 0.01f, true);
+            p._booster = WorldSpace.Line("Booster", go.transform, new Color(1f, 0.45f, 0.35f, 0.5f), 0.01f, false);
+            var marker = new GameObject("Insertion");
+            marker.transform.SetParent(go.transform, false);
+            marker.AddComponent<MeshFilter>().sharedMesh = WorldSpace.Sphere;
+            marker.AddComponent<MeshRenderer>().sharedMaterial = WorldSpace.Unlit(new Color(0.6f, 1f, 1f, 0.8f));
+            p._marker = marker.transform;
+            p.SetVisible(false);
+            return p;
         }
 
         private void SetVisible(bool on)
         {
-            if (_path.enabled == on) return;
-            _path.enabled = _stageOrbit.enabled = on;
-            _stageMarker.enabled = _fairingMarker.enabled = _insertMarker.enabled = on;
+            if (_ascent.enabled == on) return;
+            _ascent.enabled = _transfer.enabled = _orbit.enabled = _booster.enabled = on;
+            _marker.gameObject.SetActive(on);
         }
 
         private void LateUpdate()
         {
+            bool show = _controller.LaunchPreviewHeld;
+            SetVisible(show);
+            if (!show) return;
+
             var sim = _controller.Sim;
-            if (sim == null) return;
-            float target = _controller.LaunchPreviewHeld ? 1f : 0f;
-            _alpha = Mathf.MoveTowards(_alpha, target, FadeSpeed * Time.unscaledDeltaTime);
-            SetVisible(_alpha > 0f);
-            if (_alpha <= 0f) return;
+            var state = sim.State;
+            var k = sim.Physics;
+            double t = _controller.RenderTime;
+            var l = sim.PlanLaunch(state.selectedShell, state.selectedFamily, t);
+            float width = 0.0028f * _camera.Distance;
+            _ascent.widthMultiplier = _transfer.widthMultiplier = _orbit.widthMultiplier = width;
+            _booster.widthMultiplier = width * 0.6f;
 
-            int shell = sim.State.selectedShell;
-            var plan = _launches.GetPlan(shell);
-            float risk = (float)sim.GetLaunchFailureChance(shell);
-            float max = Mathf.Max(0.01f, (float)sim.Config.launchFailureMax);
-            float t = Mathf.Clamp01(risk / max);
-            Color c = t < 0.5f ? Color.Lerp(Safe, Caution, t * 2f) : Color.Lerp(Caution, Danger, (t - 0.5f) * 2f);
-            // Pulse faster the riskier the launch.
-            float pulse = 0.75f + 0.25f * Mathf.Sin(Time.unscaledTime * Mathf.Lerp(3f, 12f, t));
-
-            BuildPath(plan, out Vector2 fairingPos, out Vector2 insertion);
-            // A reusable booster flies home: no first-stage orbit to show.
-            if (sim.HasLaunchMod(LaunchMod.ReusableBooster)) _stageOrbit.positionCount = 0;
-            else BuildStageOrbit(plan);
-
-            Color pathColor = new Color(c.r, c.g, c.b, 0.85f * _alpha * pulse);
-            _path.startColor = new Color(c.r, c.g, c.b, 0.25f * _alpha);
-            _path.endColor = pathColor;
-            _stageOrbit.startColor = new Color(StageColor.r, StageColor.g, StageColor.b, 0.45f * _alpha);
-            _stageOrbit.endColor = new Color(StageColor.r, StageColor.g, StageColor.b, 0.08f * _alpha);
-
-            _stageMarker.transform.localPosition = plan.p3;
-            _stageMarker.color = new Color(StageColor.r, StageColor.g, StageColor.b, 0.9f * _alpha);
-            _fairingMarker.transform.localPosition = fairingPos;
-            _fairingMarker.color = new Color(0.9f, 0.9f, 0.95f, 0.8f * _alpha);
-            _insertMarker.transform.localPosition = insertion;
-            _insertMarker.color = pathColor;
-            _insertMarker.transform.localScale = Vector3.one * (0.14f + 0.05f * pulse);
-        }
-
-        /// <summary>Ascent arc + transfer coast up to apogee, integrated exactly as the rocket flies it.</summary>
-        private void BuildPath(in LaunchView.Plan plan, out Vector2 fairingPos, out Vector2 insertion)
-        {
-            int n = 0;
+            _ascent.positionCount = AscentPoints;
             for (int i = 0; i < AscentPoints; i++)
-                _pathBuf[n++] = LaunchView.AscentPoint(plan, i / (float)AscentPoints);
+                _ascent.SetPosition(i, Trajectory.Ascent(sim, l, l.t0 + (l.ascentEnd - l.t0) * i / (AscentPoints - 1), out _));
 
-            Vector2 pos = plan.p3, vel = plan.burnoutVelocity;
-            fairingPos = pos;
-            _pathBuf[n++] = pos;
-            int steps = Mathf.CeilToInt(plan.transferTime / Step);
-            int stride = Mathf.Max(1, Mathf.CeilToInt(steps / (float)(MaxPathPoints - AscentPoints - 2)));
-            float time = 0f;
-            bool fairingSet = false;
-            for (int i = 1; i <= steps; i++)
-            {
-                LaunchView.CoastStep(ref pos, ref vel, Step);
-                time += Step;
-                if (!fairingSet && time >= plan.fairingJettisonTime) { fairingPos = pos; fairingSet = true; }
-                if ((i % stride == 0 || i == steps) && n < MaxPathPoints) _pathBuf[n++] = pos;
-            }
-            insertion = pos;
-            _path.positionCount = n;
-            for (int i = 0; i < n; i++) _path.SetPosition(i, _pathBuf[i]);
-        }
+            var transfer = sim.TransferOrbit(l);
+            _transfer.positionCount = TransferPoints;
+            for (int i = 0; i < TransferPoints; i++)
+                _transfer.SetPosition(i, WorldSpace.ToUnity(transfer.PositionAt(l.ascentEnd + (l.arrivalTime - l.ascentEnd) * i / (TransferPoints - 1), k)));
 
-        /// <summary>Where the separated first stage goes: one orbit (or until it reenters).</summary>
-        private void BuildStageOrbit(in LaunchView.Plan plan)
-        {
-            Vector2 pos = plan.p3, vel = plan.burnoutVelocity - plan.burnoutVelocity.normalized * LaunchView.StagePush;
-            float a = 1f / (2f / pos.magnitude - vel.sqrMagnitude / OrbitalMechanics.Mu);
-            float period = a > 0 ? 2f * Mathf.PI * Mathf.Sqrt(a * a * a / OrbitalMechanics.Mu) : 20f;
-            int steps = Mathf.CeilToInt(Mathf.Min(period, 30f) / Step);
-            int stride = Mathf.Max(1, Mathf.CeilToInt(steps / (float)(MaxStagePoints - 1)));
-            int n = 0;
-            _stageBuf[n++] = pos;
-            for (int i = 1; i <= steps && n < MaxStagePoints; i++)
+            // Final orbit: circular at the band's ring radius in the transfer plane at arrival.
+            Vec3d apogee = transfer.PositionAt(l.arrivalTime, k);
+            double r = sim.Config.shells[l.shell].ringRadius;
+            double raan = transfer.RaanAt(l.arrivalTime);
+            for (int i = 0; i < OrbitPoints; i++)
+                _buffer[i] = WorldSpace.ToUnity(OrbitMath.PlanePoint(raan, l.inclination, i * System.Math.PI * 2 / OrbitPoints, r));
+            _orbit.positionCount = OrbitPoints;
+            _orbit.SetPositions(_buffer);
+            _marker.localPosition = WorldSpace.ToUnity(apogee.Normalized * r);
+            _marker.localScale = Vector3.one * (width * 5f * (1f + 0.25f * Mathf.Sin(Time.unscaledTime * 6f)));
+
+            if (LaunchMods.Has(l.mods, LaunchMod.ReusableBooster)) _booster.positionCount = 0;
+            else
             {
-                LaunchView.CoastStep(ref pos, ref vel, Step);
-                vel *= 1f - PhysicsBodies.DragAt(pos.magnitude) * Step;
-                if (i % stride == 0) _stageBuf[n++] = pos;
-                if (pos.magnitude < OrbitalMechanics.AtmosphereRadius) break;
+                var booster = sim.BoosterOrbit(l);
+                double span = System.Math.Min(booster.Period, 30);
+                _booster.positionCount = BoosterPoints;
+                for (int i = 0; i < BoosterPoints; i++)
+                {
+                    double tb = l.ascentEnd + span * i / (BoosterPoints - 1);
+                    Vec3d p = booster.PositionAt(tb, k);
+                    if (p.Length < sim.Config.reentryRadius) { _booster.positionCount = i; break; }
+                    _booster.SetPosition(i, WorldSpace.ToUnity(p));
+                }
             }
-            _stageOrbit.positionCount = n;
-            for (int i = 0; i < n; i++) _stageOrbit.SetPosition(i, _stageBuf[i]);
         }
     }
 }

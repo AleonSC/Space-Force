@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Orbital.Core
 {
     /// <summary>
-    /// Builds the whole game at runtime after the first scene loads: camera, simulation, world views and UI.
+    /// Builds the whole game at runtime after the first scene loads: camera, simulation, 3D world views and UI.
     /// Works in any scene (including an empty one), so pressing Play needs no manual wiring.
     /// To opt a scene out, add a GameObject named "NoOrbitalBootstrap".
     /// </summary>
@@ -28,30 +28,15 @@ namespace Orbital.Core
             var controller = root.AddComponent<GameController>();
             controller.Initialize(config);
 
-            CameraRig.Create(config);
+            var camera = OrbitCamera.Create(config);
 
             var world = new GameObject("World");
             world.transform.SetParent(root.transform, false);
-            OrbitRenderer.Create(world.transform, controller);
-            var fx = ParticleFx.Create(world.transform);
-            var bodies = PhysicsBodies.Create(world.transform, fx);
-            AsteroidField.Create(world.transform, fx);
-            var shells = new ShellView[config.shells.Length];
-            for (int i = 0; i < shells.Length; i++)
-            {
-                shells[i] = ShellView.Create(world.transform, controller, i);
-                shells[i].SetEffects(bodies, fx);
-            }
-            var ringRadii = new float[shells.Length];
-            var ringDrag = new float[shells.Length];
-            for (int i = 0; i < shells.Length; i++) { ringRadii[i] = shells[i].Radius; ringDrag[i] = shells[i].DerelictDecay; }
-            PhysicsBodies.SetDragProfile(ringRadii, ringDrag);
-            var launches = LaunchView.Create(world.transform, controller, shells, bodies, fx);
-            LaunchPreview.Create(world.transform, controller, launches);
-            var collisions = CollisionView.Create(world.transform, controller, shells, bodies, fx);
-            launches.SetCollisions(collisions);
-            var beams = CleanupBeams.Create(world.transform, shells, fx, bodies, s => controller.Sim.Mods.cleanupRate[s]);
-            VisualEventRouter.Create(world.transform, controller, shells, launches, collisions, beams, bodies, fx);
+            EarthView.Create(world.transform, controller, camera);
+            var fx = EffectsView.Create(world.transform, controller, camera);
+            ObjectsView.Create(world.transform, controller, camera, fx);
+            DebrisCloudView.Create(world.transform, controller, camera);
+            LaunchPreview.Create(world.transform, controller, camera);
 
             UIController.Create(root.transform, controller);
         }

@@ -50,12 +50,11 @@ namespace Orbital.UI
                 switch (e.type)
                 {
                     case SimEventType.SatelliteDestroyed: _satLost[e.shell]++; break;
-                    case SimEventType.DebrisCollision: _debrisHits[e.shell]++; break;
+                    case SimEventType.DebrisCollision:
+                    case SimEventType.Breakup: _debrisHits[e.shell]++; break;
                     case SimEventType.Dodge: _dodges[e.shell]++; break;
                     case SimEventType.SatelliteExpired: _expired[e.shell]++; break;
                     case SimEventType.SatelliteDeorbited: _deorbited[e.shell]++; break;
-                    case SimEventType.Launch:
-                    case SimEventType.AutoLaunch: if (e.value > 0) _failedLaunches[e.shell]++; break;
                     case SimEventType.LaunchLost: _failedLaunches[e.shell]++; break;
                     case SimEventType.ShieldHit: _shieldSaves[e.shell]++; break;
                     case SimEventType.RunawayStarted:

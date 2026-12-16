@@ -2,33 +2,43 @@ namespace Orbital.Core
 {
     public enum SimEventType
     {
+        /// <summary>Lift-off. id = launch id, flags = mods, value = family.</summary>
         Launch,
         AutoLaunch,
-        /// <summary>Debris hit a satellite and destroyed it.</summary>
+        /// <summary>Main-engine cut-off: the first stage separates (id = launch, id2 = booster object or 0 if it flies home).</summary>
+        StageSeparation,
+        /// <summary>Fairing halves jettisoned (id = launch).</summary>
+        FairingJettison,
+        /// <summary>Circularisation: the payload became satellite id; id2 = spent upper stage (0 if disposed of).</summary>
+        OrbitInsertion,
+        /// <summary>A rocket in flight was destroyed by debris (id = launch).</summary>
+        LaunchLost,
+        /// <summary>Debris destroyed a satellite (id = satellite, id2 = the other tracked object or 0 for small debris).</summary>
         SatelliteDestroyed,
-        /// <summary>Two debris pieces collided.</summary>
+        /// <summary>A tracked debris object broke up (id = object, id2 = other or 0). value = tracked fragments made.</summary>
+        Breakup,
+        /// <summary>Two untracked pieces collided somewhere in the shell (position is representative).</summary>
         DebrisCollision,
-        /// <summary>A satellite avoided a tracked collision.</summary>
+        /// <summary>A satellite manoeuvred around a predicted conjunction (id = satellite).</summary>
         Dodge,
+        /// <summary>A shielded satellite or rocket survived a hit (id).</summary>
+        ShieldHit,
         SatelliteExpired,
         SatelliteDeorbited,
+        /// <summary>A tracked object reentered and burned up (id, position = last position).</summary>
+        Reentry,
+        /// <summary>Cleanup tech pushed a tracked object into a decaying orbit (id).</summary>
+        CleanupDeorbit,
         RunawayStarted,
         RunawayEnded,
         UpgradeBought,
         ManualClean,
-        OfflineProgress,
-        /// <summary>A shielded satellite was hit and survived.</summary>
-        ShieldHit,
-        /// <summary>A rocket in flight was destroyed by a physical debris contact (reported by the view).</summary>
-        LaunchLost
+        OfflineProgress
     }
-
-    /// <summary>Outcome of a physical contact reported to the simulation.</summary>
-    public enum StrikeResult { None, Shielded, Destroyed }
 
     /// <summary>
     /// Something that happened in the simulation, for views and the event log. Value type so the
-    /// ring buffer never allocates. Meaning of <see cref="value"/>: upgrade index, debris removed, seconds, etc.
+    /// ring buffer never allocates. Positions are in the orbital frame (Earth radii, z = north).
     /// </summary>
     public struct SimEvent
     {
@@ -37,7 +47,11 @@ namespace Orbital.Core
         public double time;
         public double value;
         public double value2;
-        /// <summary>Launch events: the <see cref="LaunchMod"/> bitmask of the launch.</summary>
         public int flags;
+        public int id, id2;
+        public double x, y, z;
     }
+
+    /// <summary>Outcome of a hit on a satellite or rocket.</summary>
+    public enum StrikeResult { None, Shielded, Dodged, Destroyed }
 }

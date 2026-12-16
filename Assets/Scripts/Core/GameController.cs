@@ -24,6 +24,12 @@ namespace Orbital.Core
         /// <summary>UI intent: the player is holding Launch, so views show the next launch's trajectory.</summary>
         public bool LaunchPreviewHeld { get; set; }
 
+        /// <summary>
+        /// Smooth time for rendering: sim time plus the part of a tick already elapsed. Views propagate orbits
+        /// to this time, so motion is continuous between 10 Hz ticks.
+        /// </summary>
+        public double RenderTime => State.simTime + System.Math.Min(_accumulator, Sim.TickInterval);
+
         private double _accumulator;
         private float _autosaveTimer;
 
@@ -72,6 +78,8 @@ namespace Orbital.Core
         public bool Clean() => Sim.Clean(State.selectedShell);
         public bool BuyUpgrade(int index) => Sim.BuyUpgrade(index);
         public void SelectShell(int shell) => Sim.SelectShell(shell);
+        public void SelectFamily(int family) => Sim.SelectFamily(family);
+        public void CycleFamily() => Sim.SelectFamily((State.selectedFamily + 1) % Config.FamilyCount);
 
         // ---------------------------------------------------------------- persistence
 

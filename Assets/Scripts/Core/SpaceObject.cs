@@ -1,0 +1,73 @@
+using System;
+using Orbital.Physics;
+
+namespace Orbital.Core
+{
+    public enum ObjectKind
+    {
+        /// <summary>Operational satellite: station-keeps (no drag), earns income.</summary>
+        Satellite,
+        /// <summary>Satellite at end of life: uncontrolled debris.</summary>
+        DeadSatellite,
+        /// <summary>Spent first stage.</summary>
+        Booster,
+        /// <summary>Spent upper stage.</summary>
+        UpperStage,
+        Fairing,
+        Fragment,
+        /// <summary>Upper stage + payload coasting on its transfer orbit.</summary>
+        Rocket
+    }
+
+    /// <summary>
+    /// A tracked object in orbit: anything big enough to follow individually (satellites, stages, fairings,
+    /// large fragments). Its motion is fully described by its elements; collisions with other tracked objects are
+    /// found by conjunction screening, hits by small untracked debris come from the flux of the debris field.
+    /// </summary>
+    [Serializable]
+    public class SpaceObject
+    {
+        public int id;
+        public ObjectKind kind;
+        /// <summary>Shell the object belongs to (by orbit size), refreshed every tick.</summary>
+        public int shell;
+        /// <summary>Nearest inclination family (for flux and debris bookkeeping).</summary>
+        public int family;
+        /// <summary>LaunchMod bitmask (satellites and rockets).</summary>
+        public int mods;
+        public double mass;
+        public double radius;
+        /// <summary>Drag scale (area-to-mass relative to a satellite).</summary>
+        public double ballistic = 1;
+        /// <summary>Fragment characteristic length (m); 0 for intact hardware.</summary>
+        public double size;
+        public OrbitalElements orbit;
+        /// <summary>Satellites: end-of-life time.</summary>
+        public double expiry;
+        public double born;
+        /// <summary>Launch this object came from (rockets), or 0.</summary>
+        public int launchId;
+
+        public bool IsDebris => kind != ObjectKind.Satellite && kind != ObjectKind.Rocket;
+    }
+
+    /// <summary>A launch in progress: ascent, then a Hohmann transfer coast, then circularisation.</summary>
+    [Serializable]
+    public class LaunchRecord
+    {
+        public int id;
+        public int shell;
+        public int family;
+        public int mods;
+        public double t0;
+        /// <summary>Main-engine cut-off: the rocket enters its transfer orbit, the first stage separates.</summary>
+        public double ascentEnd;
+        public double fairingTime;
+        public double arrivalTime;
+        /// <summary>Orbit plane and the argument of latitude of the transfer perigee.</summary>
+        public double raan, inclination, perigeeU;
+        /// <summary>0 = ascent, 1 = coasting with fairing, 2 = coasting, fairing gone.</summary>
+        public int phase;
+        public int rocketId;
+    }
+}

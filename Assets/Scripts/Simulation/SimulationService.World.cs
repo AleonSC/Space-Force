@@ -1,0 +1,844 @@
+using System;
+using System.Collections.Generic;
+using Orbital.Core;
+using Orbital.Physics;
+
+namespace Orbital.Simulation
+{
+    /// <summary>The physical world: tracked objects, launches, the untracked debris field and collisions.</summary>
+    public sealed partial class SimulationService
+    {
+        /// <summary>Separation-spring push on the first stage (velocity units).</summary>
+        public const double StagePush = 0.04;
+        /// <summary>Downrange angle covered by the powered ascent (radians).</summary>
+        public const double AscentDownrange = 0.55;
+        private const double GridCell = 0.15;
+        private const int GridOffset = 64;
+
+        private PhysicsConstants _k;
+        private BreakupParams _bp;
+        private readonly Func<double> _rand;
+        private int _familyCount;
+        private double[,] _relSpeed;   // mean relative-speed factor between inclination families
+        private double _meanRelSpeed;  // average over all family pairs
+
+        private int[] _satellites = Array.Empty<int>(), _inFlight = Array.Empty<int>(), _trackedDebris = Array.Empty<int>();
+        private double[] _shellSpeed = Array.Empty<double>();
+        private double[,] _fluxPerArea;  // [shell, family]: hits per second per unit cross-section, from the untracked field
+
+        // Per-object scratch, aligned with State.objects indices.
+        private Vec3d[] _pos = new Vec3d[256], _prev = new Vec3d[256];
+        private bool[] _dead = new bool[256];
+        private int _deadCount;
+        private readonly Dictionary<int, int> _cellHead = new Dictionary<int, int>(1024);
+        private int[] _cellNext = new int[256];
+
+        public PhysicsConstants Physics => _k;
+
+        // ------------------------------------------------------------------ setup
+
+        private void InitWorld()
+        {
+            _k = Config.Physics;
+            _bp = Config.Breakup;
+            _familyCount = Config.FamilyCount;
+            _relSpeed = new double[_familyCount, _familyCount];
+            double sum = 0;
+            for (int f = 0; f < _familyCount; f++)
+            for (int g = 0; g < _familyCount; g++)
+            {
+                _relSpeed[f, g] = OrbitMath.MeanRelativeSpeedFactor(Config.FamilyInclination(f), Config.FamilyInclination(g), Config.relativeSpeedFloor);
+                sum += _relSpeed[f, g];
+            }
+            _meanRelSpeed = sum / (_familyCount * _familyCount);
+
+            int n = State.shells.Length;
+            _satellites = new int[n];
+            _inFlight = new int[n];
+            _trackedDebris = new int[n];
+            _shellSpeed = new double[n];
+            _fluxPerArea = new double[n, _familyCount];
+            for (int s = 0; s < n; s++) _shellSpeed[s] = OrbitMath.CircularSpeed(Config.shells[s].ringRadius, _k);
+
+            if (State.version < 2) MigrateFromVersion1();
+
+            int maxId = 0;
+            foreach (var o in State.objects) maxId = Math.Max(maxId, o.id);
+            foreach (var l in State.launches) maxId = Math.Max(maxId, Math.Max(l.id, l.rocketId));
+            State.nextId = Math.Max(State.nextId, maxId + 1);
+
+            EnsureCapacity(State.objects.Count);
+            for (int i = 0; i < State.objects.Count; i++)
+            {
+                State.objects[i].orbit.UpdateRates(_k);
+                _pos[i] = _prev[i] = State.objects[i].orbit.PositionAt(State.simTime, _k);
+            }
+            UpdateFlux();
+        }
+
+        /// <summary>Version-1 saves (2D model): satellites become objects on spread orbits, debris becomes untracked.</summary>
+        private void MigrateFromVersion1()
+        {
+            for (int s = 0; s < State.shells.Length; s++)
+            {
+                var sh = State.shells[s];
+                for (int k = 0; k < sh.satelliteExpiry.Count; k++)
+                {
+                    int family = k % _familyCount;
+                    var el = CircularOrbit(Config.shells[s].ringRadius, Config.FamilyInclination(family),
+                        _rand() * Math.PI * 2, _rand() * Math.PI * 2, State.simTime);
+                    var o = NewObject(ObjectKind.Satellite, el, s, family);
+                    o.mods = k < sh.satelliteMods.Count ? sh.satelliteMods[k] : 0;
+                    o.expiry = sh.satelliteExpiry[k];
+                    State.objects.Add(o);
+                }
+                for (int f = 0; f < _familyCount; f++) sh.untracked[f] += sh.debris / _familyCount;
+                sh.debris = 0;
+                sh.satelliteExpiry.Clear();
+                sh.satelliteMods.Clear();
+            }
+            State.version = GameState.CurrentVersion;
+        }
+
+        // ------------------------------------------------------------------ queries used by views
+
+        /// <summary>Shell (altitude band) containing radius r.</summary>
+        public int BandOf(double r)
+        {
+            var shells = Config.shells;
+            for (int s = 0; s < shells.Length; s++)
+                if (r < shells[s].outerRadius) return s;
+            return shells.Length - 1;
+        }
+
+        public int FamilyOf(double inclination)
+        {
+            int best = 0;
+            double bestD = double.MaxValue;
+            for (int f = 0; f < _familyCount; f++)
+            {
+                double d = Math.Abs(Config.FamilyInclination(f) - inclination);
+                if (d < bestD) { bestD = d; best = f; }
+            }
+            return best;
+        }
+
+        public bool TryGetObject(int id, out SpaceObject obj)
+        {
+            var list = State.objects;
+            for (int i = 0; i < list.Count; i++)
+                if (list[i].id == id) { obj = list[i]; return true; }
+            obj = null;
+            return false;
+        }
+
+        /// <summary>
+        /// The flight a launch into <paramref name="shell"/> / <paramref name="family"/> starting at
+        /// <paramref name="t0"/> will take (the preview and the launch itself use this, so they match exactly).
+        /// </summary>
+        public LaunchRecord PlanLaunch(int shell, int family, double t0)
+        {
+            double inc = Config.FamilyInclination(family);
+            double lat = Config.LaunchLatitude;
+            OrbitMath.LaunchPlane(lat, OrbitMath.SiteLongitude(0, t0, _k), inc, out double raan, out double u0);
+            OrbitMath.Hohmann(Config.parkingRadius, Config.shells[shell].ringRadius, _k, out _, out _, out double transfer);
+            double ascentEnd = t0 + Config.ascentTime;
+            return new LaunchRecord
+            {
+                shell = shell, family = family, mods = State.launchMods, t0 = t0, ascentEnd = ascentEnd,
+                fairingTime = ascentEnd + transfer * Config.fairingJettisonAt, arrivalTime = ascentEnd + transfer,
+                raan = raan, inclination = inc, perigeeU = u0 + AscentDownrange
+            };
+        }
+
+        /// <summary>The transfer orbit of a planned or active launch (perigee at main-engine cut-off).</summary>
+        public OrbitalElements TransferOrbit(LaunchRecord l)
+        {
+            double rp = Config.parkingRadius, ra = Config.shells[l.shell].ringRadius;
+            var el = new OrbitalElements
+            {
+                a = 0.5 * (rp + ra), e = (ra - rp) / (ra + rp), i = l.inclination, raan = l.raan,
+                argp = l.perigeeU, m0 = 0, epoch = l.ascentEnd
+            };
+            el.UpdateRates(_k);
+            return el;
+        }
+
+        /// <summary>Launch site position at time t (it rotates with the Earth).</summary>
+        public Vec3d SitePosition(double t) => OrbitMath.SitePosition(Config.LaunchLatitude, 0, t, _k);
+
+        /// <summary>The orbit the first stage of a launch is left on.</summary>
+        public OrbitalElements BoosterOrbit(LaunchRecord l)
+        {
+            TransferOrbit(l).StateAt(l.ascentEnd, _k, out Vec3d p, out Vec3d v);
+            return OrbitalElements.FromState(p, v - v.Normalized * StagePush, l.ascentEnd, _k);
+        }
+
+        // ------------------------------------------------------------------ tick
+
+        private void StepWorld(double dt, bool conjunctions)
+        {
+            double now = State.simTime;
+            var list = State.objects;
+            EnsureCapacity(list.Count);
+            for (int i = 0; i < list.Count; i++)
+            {
+                _prev[i] = _pos[i];
+                _pos[i] = list[i].orbit.PositionAt(now, _k);
+                _dead[i] = false;
+            }
+            _deadCount = 0;
+
+            AdvanceLaunches(now);
+            DragAndLifetimes(now, dt);
+            UpdateFlux();
+            if (conjunctions) Conjunctions(now, dt);
+            FluxHits(now, dt);
+            for (int s = 0; s < State.shells.Length; s++) UntrackedDynamics(s, now, dt);
+            Compact();
+            RefreshCounts();
+            for (int s = 0; s < State.shells.Length; s++) CheckRunaway(s);
+        }
+
+        // ------------------------------------------------------------------ launches
+
+        private void DoLaunch(int shell, SimEventType type)
+        {
+            var s = State.shells[shell];
+            State.money -= GetLaunchCost(shell);
+            var l = PlanLaunch(shell, State.selectedFamily, State.simTime);
+            l.id = State.nextId++;
+            State.launches.Add(l);
+            _inFlight[shell]++;
+            s.totalLaunches++;
+            // Separation hardware: small untracked pieces in the low shell the ascent passes through.
+            AddUntracked(BandOf(Config.parkingRadius), l.family, Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier);
+            Push(type, shell, l.family, 0, l.mods, l.id, 0, SitePosition(l.t0));
+        }
+
+        private void AdvanceLaunches(double now)
+        {
+            var launches = State.launches;
+            for (int k = 0; k < launches.Count; k++)
+            {
+                var l = launches[k];
+                if (l.phase == 0 && now >= l.ascentEnd)
+                {
+                    // Main-engine cut-off at the parking radius: the rocket is on its transfer orbit.
+                    var rocket = NewObject(ObjectKind.Rocket, TransferOrbit(l), l.shell, l.family);
+                    rocket.mods = l.mods;
+                    rocket.launchId = l.id;
+                    rocket.mass = Config.upperStageMass + Config.satelliteMass + 2 * Config.fairingMass;
+                    rocket.radius = Config.stageRadius;
+                    rocket.ballistic = 0;
+                    AddObject(rocket, now);
+                    l.rocketId = rocket.id;
+                    int boosterId = 0;
+                    if (!LaunchMods.Has(l.mods, LaunchMod.ReusableBooster))
+                    {
+                        var booster = NewObject(ObjectKind.Booster, BoosterOrbit(l), BandOf(Config.parkingRadius), l.family);
+                        AddObject(booster, now);
+                        boosterId = booster.id;
+                    }
+                    l.phase = 1;
+                    Push(SimEventType.StageSeparation, l.shell, 0, 0, l.mods, l.id, boosterId, _pos[IndexOf(rocket.id)]);
+                }
+                int ri = l.phase > 0 ? IndexOf(l.rocketId) : -1;
+                if (l.phase > 0 && (ri < 0 || _dead[ri]))
+                {
+                    launches.RemoveAt(k--); // destroyed in flight (LaunchLost already reported)
+                    continue;
+                }
+                if (l.phase == 1 && now >= l.fairingTime)
+                {
+                    var r = State.objects[ri];
+                    r.orbit.StateAt(now, _k, out Vec3d p, out Vec3d v);
+                    Vec3d side = Vec3d.Cross(r.orbit.Normal(now), v.Normalized);
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        Vec3d fv = v + side * (0.03 * s) - v.Normalized * 0.01;
+                        var fairing = NewObject(ObjectKind.Fairing, OrbitalElements.FromState(p + side * (0.004 * s), fv, now, _k),
+                            BandOf(p.Length), l.family);
+                        AddObject(fairing, now);
+                    }
+                    r.mass -= 2 * Config.fairingMass;
+                    l.phase = 2;
+                    Push(SimEventType.FairingJettison, l.shell, 0, 0, l.mods, l.id, 0, p);
+                }
+                if (l.phase >= 1 && now >= l.arrivalTime)
+                {
+                    Arrive(l, ri, now);
+                    launches.RemoveAt(k--);
+                }
+            }
+        }
+
+        /// <summary>Circularisation at apogee: the payload becomes a satellite, the upper stage is left behind.</summary>
+        private void Arrive(LaunchRecord l, int ri, double now)
+        {
+            var r = State.objects[ri];
+            r.orbit.StateAt(now, _k, out Vec3d p, out _);
+            Vec3d normal = r.orbit.Normal(now);
+            double radius = Config.shells[l.shell].ringRadius + (_rand() - 0.5) * 0.04;
+            Vec3d pos = p.Normalized * radius;
+            Vec3d vCirc = Vec3d.Cross(normal, pos.Normalized) * OrbitMath.CircularSpeed(radius, _k);
+
+            r.kind = ObjectKind.Satellite;
+            r.orbit = OrbitalElements.FromState(pos, vCirc, now, _k);
+            r.mass = Config.satelliteMass;
+            r.radius = Config.satelliteRadius;
+            r.ballistic = 1;
+            r.shell = l.shell;
+            r.expiry = now + Config.shells[l.shell].satelliteLifespan * Mods.lifespanMultiplier;
+            r.born = now;
+            _pos[ri] = _prev[ri] = pos;
+
+            int upperId = 0;
+            if (!LaunchMods.Has(l.mods, LaunchMod.StageDisposal))
+            {
+                var upper = NewObject(ObjectKind.UpperStage,
+                    OrbitalElements.FromState(pos, vCirc * 0.985 - pos.Normalized * 0.02, now, _k), l.shell, l.family);
+                AddObject(upper, now);
+                upperId = upper.id;
+            }
+            Push(SimEventType.OrbitInsertion, l.shell, 0, 0, l.mods, r.id, upperId, pos);
+        }
+
+        // ------------------------------------------------------------------ drag, reentry, lifetimes
+
+        private void DragAndLifetimes(double now, double dt)
+        {
+            var list = State.objects;
+            int n = list.Count;
+            for (int i = 0; i < n; i++)
+            {
+                if (_dead[i]) continue;
+                var o = list[i];
+                if (o.kind == ObjectKind.Satellite)
+                {
+                    if (now >= o.expiry) Expire(i, o);
+                    continue; // operational satellites station-keep against drag
+                }
+                if (o.kind == ObjectKind.Rocket) continue;
+                if (o.orbit.Periapsis < 3.2)
+                {
+                    // A periapsis inside the reentry radius means it burns up on its way down to that periapsis,
+                    // not instantly, so the descent stays visible.
+                    if (!OrbitMath.ApplyDrag(ref o.orbit, now, dt, o.ballistic, _k) &&
+                        (o.orbit.Apoapsis < Config.reentryRadius || o.orbit.PositionAt(now + dt, _k).Length < Config.reentryRadius))
+                    {
+                        Kill(i, SimEventType.Reentry);
+                        continue;
+                    }
+                }
+                o.shell = BandOf(o.orbit.a);
+            }
+        }
+
+        private void Expire(int i, SpaceObject o)
+        {
+            if (LaunchMods.Has(o.mods, LaunchMod.DeorbitKit) || Mods.deorbitChance > 0 && _rand() < Mods.deorbitChance)
+            {
+                Push(SimEventType.SatelliteDeorbited, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
+                // Retro-burn: the periapsis drops into the atmosphere and it reenters (visibly) instead of lingering.
+                o.kind = ObjectKind.DeadSatellite;
+                o.orbit.Reset(State.simTime, 0.5 * (o.orbit.a + Config.reentryRadius * 0.9),
+                    (o.orbit.a - Config.reentryRadius * 0.9) / (o.orbit.a + Config.reentryRadius * 0.9), _k);
+                o.ballistic = 3;
+                return;
+            }
+            o.kind = ObjectKind.DeadSatellite;
+            AddUntracked(o.shell, o.family, Config.expiredSatelliteDebris);
+            Push(SimEventType.SatelliteExpired, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
+        }
+
+        // ------------------------------------------------------------------ tracked-tracked conjunctions
+
+        private void Conjunctions(double now, double dt)
+        {
+            var list = State.objects;
+            int n = list.Count;
+            _cellHead.Clear();
+            for (int i = 0; i < n; i++)
+            {
+                _cellNext[i] = -1;
+                if (_dead[i] || now - list[i].born < Config.collisionGrace) continue;
+                int key = CellKey(Mid(i));
+                if (key < 0) continue;
+                if (_cellHead.TryGetValue(key, out int head)) _cellNext[i] = head;
+                _cellHead[key] = i;
+            }
+
+            int hits = 0;
+            for (int i = 0; i < n && hits < Config.maxCollisionsPerTick; i++)
+            {
+                if (_dead[i] || now - list[i].born < Config.collisionGrace) continue;
+                Vec3d m = Mid(i);
+                int cx = Cell(m.x), cy = Cell(m.y), cz = Cell(m.z);
+                for (int dz = -1; dz <= 1 && !_dead[i]; dz++)
+                for (int dy = -1; dy <= 1 && !_dead[i]; dy++)
+                for (int dx = -1; dx <= 1 && !_dead[i]; dx++)
+                {
+                    int key = Key(cx + dx, cy + dy, cz + dz);
+                    if (key < 0 || !_cellHead.TryGetValue(key, out int j)) continue;
+                    for (; j >= 0 && !_dead[i]; j = _cellNext[j])
+                    {
+                        if (j <= i || _dead[j]) continue;
+                        var a = list[i]; var b = list[j];
+                        // Operational satellites are coordinated (and station-keep): they never meet each other.
+                        if (a.kind == ObjectKind.Satellite && b.kind == ObjectKind.Satellite) continue;
+                        double reach = a.radius + b.radius;
+                        double d = OrbitMath.ClosestApproach(_prev[i], _pos[i], _prev[j], _pos[j], dt, out double tMin);
+                        if (d > reach) continue;
+                        double s = dt > 0 ? tMin / dt : 1;
+                        Vec3d where = _prev[i] + (_pos[i] - _prev[i]) * s;
+                        Collide(i, j, now, where);
+                        hits++;
+                    }
+                }
+            }
+        }
+
+        private Vec3d Mid(int i) => (_prev[i] + _pos[i]) * 0.5;
+        private static int Cell(double v) => (int)Math.Floor(v / GridCell);
+        private static int Key(int x, int y, int z)
+        {
+            x += GridOffset; y += GridOffset; z += GridOffset;
+            if (x < 0 || y < 0 || z < 0 || x >= 2 * GridOffset || y >= 2 * GridOffset || z >= 2 * GridOffset) return -1;
+            return x | (y << 8) | (z << 16);
+        }
+        private static int CellKey(Vec3d p) => Key(Cell(p.x), Cell(p.y), Cell(p.z));
+
+        /// <summary>Two tracked objects met. Satellites may dodge (predicted conjunction) or be saved by a shield.</summary>
+        private void Collide(int i, int j, double now, Vec3d where)
+        {
+            var list = State.objects;
+            var a = list[i]; var b = list[j];
+            a.orbit.StateAt(now, _k, out _, out Vec3d va);
+            b.orbit.StateAt(now, _k, out _, out Vec3d vb);
+            double vrel = (va - vb).Length;
+
+            // Protected party: an operational satellite or a rocket (tracked conjunctions are always predicted).
+            int prot = a.kind == ObjectKind.Satellite || a.kind == ObjectKind.Rocket ? i
+                     : b.kind == ObjectKind.Satellite || b.kind == ObjectKind.Rocket ? j : -1;
+            if (prot >= 0)
+            {
+                var p = list[prot];
+                int other = prot == i ? j : i;
+                if (p.kind == ObjectKind.Satellite && Mods.dodgeChance > 0 && _rand() < Mods.dodgeChance)
+                {
+                    Push(SimEventType.Dodge, p.shell, 0, 0, 0, p.id, list[other].id, where);
+                    return;
+                }
+                if (LaunchMods.Has(p.mods, LaunchMod.Shield) && _rand() < Config.shieldSatelliteSaveChance)
+                {
+                    Push(SimEventType.ShieldHit, p.shell, 0, 0, 0, p.id, list[other].id, where);
+                    BreakUp(other, Config.smallDebrisMass * 10, vrel, where, now, p.id);
+                    return;
+                }
+            }
+
+            // Both break up: one breakup event with both masses, debris carries their combined momentum.
+            double m = a.mass + b.mass;
+            Vec3d v = (va * a.mass + vb * b.mass) / m;
+            State.shells[BandOf(where.Length)].totalCollisions++;
+            SpawnFragments(a.mass, b.mass, vrel, where, v, now, a.family, out int made);
+            Lose(i, b.id, where, made);
+            Lose(j, a.id, where, made);
+        }
+
+        // ------------------------------------------------------------------ flux from untracked debris
+
+        private double CrossSection(double radius)
+        {
+            double r = radius + Config.smallDebrisRadius;
+            return Math.PI * r * r;
+        }
+
+        private double ShellSpeed(int shell) => _shellSpeed[shell];
+
+        /// <summary>Hits per second per unit cross-section for an object of family f in a shell.</summary>
+        private double FluxPerArea(int shell, int f) => _fluxPerArea[shell, f];
+
+        private void UpdateFlux()
+        {
+            for (int s = 0; s < State.shells.Length; s++)
+            {
+                var u = State.shells[s].untracked;
+                double k = _shellSpeed[s] / Config.shells[s].Volume;
+                for (int f = 0; f < _familyCount; f++)
+                {
+                    double sum = 0;
+                    for (int g = 0; g < _familyCount; g++) sum += u[g] * _relSpeed[f, g];
+                    _fluxPerArea[s, f] = sum * k;
+                }
+            }
+        }
+
+        private void FluxHits(double now, double dt)
+        {
+            var list = State.objects;
+            int n = list.Count;
+            for (int i = 0; i < n; i++)
+            {
+                if (_dead[i]) continue;
+                var o = list[i];
+                if (o.born >= now) continue;
+                int s = BandOf(_pos[i].Length);
+                double sigma = CrossSection(o.radius);
+                if (o.kind == ObjectKind.Satellite) sigma /= Mods.capacityMultiplier;
+                double lambda = _fluxPerArea[s, o.family] * sigma;
+                if (lambda <= 0 || _rand() >= lambda * dt) continue;
+
+                // Hit: the impactor (one small piece) is consumed in the collision.
+                int g = PickImpactorFamily(s, o.family);
+                var u = State.shells[s].untracked;
+                u[g] = Math.Max(0, u[g] - 1);
+                double vrel = _shellSpeed[s] * _relSpeed[o.family, g];
+
+                if (o.kind == ObjectKind.Satellite || o.kind == ObjectKind.Rocket)
+                {
+                    if (o.kind == ObjectKind.Satellite && Mods.dodgeChance > 0 && _rand() < Mods.dodgeChance * Mods.trackedFraction)
+                    {
+                        Push(SimEventType.Dodge, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
+                        continue;
+                    }
+                    if (LaunchMods.Has(o.mods, LaunchMod.Shield) && _rand() < Config.shieldSatelliteSaveChance)
+                    {
+                        Push(SimEventType.ShieldHit, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
+                        continue;
+                    }
+                }
+                State.shells[s].totalCollisions++;
+                BreakUp(i, Config.smallDebrisMass, vrel, _pos[i], now, 0);
+            }
+        }
+
+        private int PickImpactorFamily(int shell, int f)
+        {
+            var u = State.shells[shell].untracked;
+            double total = 0;
+            for (int g = 0; g < _familyCount; g++) total += u[g] * _relSpeed[f, g];
+            double pick = _rand() * total;
+            for (int g = 0; g < _familyCount; g++)
+            {
+                pick -= u[g] * _relSpeed[f, g];
+                if (pick <= 0) return g;
+            }
+            return _familyCount - 1;
+        }
+
+        // ------------------------------------------------------------------ breakups
+
+        /// <summary>Object i is hit by an impactor of the given mass: it fragments (NASA SBM).</summary>
+        private void BreakUp(int i, double impactorMass, double vrel, Vec3d where, double now, int otherId)
+        {
+            var o = State.objects[i];
+            o.orbit.StateAt(now, _k, out _, out Vec3d v);
+            bool catastrophic = BreakupModel.IsCatastrophic(o.mass, impactorMass, vrel * _k.kmPerSecondPerUnit);
+            SpawnFragments(o.mass, impactorMass, vrel, where, v, now, o.family, out int made);
+            if (catastrophic || o.kind == ObjectKind.Satellite || o.kind == ObjectKind.Rocket) Lose(i, otherId, where, made);
+            else o.mass = Math.Max(1, o.mass - impactorMass); // cratering: the object survives, shedding fragments
+        }
+
+        /// <summary>Removes (or disables) object i after a collision and reports it.</summary>
+        private void Lose(int i, int otherId, Vec3d where, int fragments)
+        {
+            var o = State.objects[i];
+            switch (o.kind)
+            {
+                case ObjectKind.Satellite:
+                    State.shells[o.shell].satellitesLost++;
+                    Push(SimEventType.SatelliteDestroyed, o.shell, fragments, 0, o.mods, o.id, otherId, where);
+                    break;
+                case ObjectKind.Rocket:
+                    State.shells[o.shell].launchFailures++;
+                    Push(SimEventType.LaunchLost, o.shell, fragments, 0, o.mods, o.launchId, o.id, where);
+                    break;
+                default:
+                    Push(SimEventType.Breakup, o.shell, fragments, 0, (int)o.kind, o.id, otherId, where);
+                    break;
+            }
+            MarkDead(i);
+        }
+
+        /// <summary>
+        /// Fragments of a collision (masses m1, m2 at relative speed vrel): tracked pieces become objects on their
+        /// own orbits (parent velocity + SBM ejection speed), the rest join the shell's untracked debris.
+        /// </summary>
+        private void SpawnFragments(double m1, double m2, double vrel, Vec3d where, Vec3d parentVel, double now, int family, out int tracked)
+        {
+            var r = BreakupModel.Collision(m1, m2, vrel, _k, _bp, _rand);
+            int shell = BandOf(where.Length);
+            double budget = 0.8 * Math.Min(r.massInvolved, m1 + m2);
+            tracked = 0;
+            int overflow = 0;
+            double maxSize = Math.Pow(Math.Max(m1, m2) / 48.66, 1 / 2.26);
+            for (int k = 0; k < r.tracked; k++)
+            {
+                double L = BreakupModel.SampleSize(_bp, maxSize, _rand);
+                double mass = BreakupModel.MassFromSize(L);
+                if (mass > budget || State.objects.Count >= Config.maxTrackedObjects) { overflow++; continue; }
+                budget -= mass;
+                Vec3d vel = parentVel + BreakupModel.RandomDirection(_rand) * BreakupModel.SampleDeltaV(L, _k, _bp, _rand);
+                var el = OrbitalElements.FromState(where, vel, now, _k);
+                if (el.e >= 0.95 || el.a <= 0 || el.Periapsis < Config.reentryRadius) { overflow++; continue; }
+                var frag = NewObject(ObjectKind.Fragment, el, BandOf(el.a), FamilyOf(el.i));
+                frag.mass = mass;
+                frag.size = L;
+                frag.radius = Config.fragmentRadius * Math.Min(2, Math.Max(0.7, L / Config.trackedFragmentSize));
+                frag.ballistic = 1.5 + 0.5 / L;
+                AddObject(frag, now);
+                tracked++;
+            }
+            AddUntracked(shell, family, r.untracked + overflow);
+        }
+
+        // ------------------------------------------------------------------ untracked debris field
+
+        private void AddUntracked(int shell, int family, double amount)
+        {
+            if (amount > 0) State.shells[shell].untracked[family] += amount;
+        }
+
+        /// <summary>Removes up to <paramref name="amount"/> untracked debris, proportionally across families.</summary>
+        private double RemoveUntracked(int shell, double amount)
+        {
+            var u = State.shells[shell].untracked;
+            double total = State.shells[shell].UntrackedTotal;
+            if (total <= 0 || amount <= 0) return 0;
+            double take = Math.Min(total, amount);
+            double frac = take / total;
+            for (int f = 0; f < u.Length; f++) u[f] -= u[f] * frac;
+            return take;
+        }
+
+        /// <summary>Collisions per second between untracked pieces: 1/2 sum n_f n_g sigma v w_fg / V.</summary>
+        private double DebrisCollisionRate(int s)
+        {
+            var u = State.shells[s].untracked;
+            double sigma = Math.PI * 4 * Config.smallDebrisRadius * Config.smallDebrisRadius;
+            double k = sigma * _shellSpeed[s] / Config.shells[s].Volume;
+            double sum = 0;
+            for (int f = 0; f < _familyCount; f++)
+            for (int g = 0; g < _familyCount; g++) sum += u[f] * u[g] * _relSpeed[f, g];
+            return 0.5 * sum * k;
+        }
+
+        private double DragRemovalRate(int s) =>
+            OrbitMath.BandDragRemovalRate(Config.shells[s].ringRadius, Config.shells[s].Thickness, 1, _k);
+
+        private void UntrackedDynamics(int s, double now, double dt)
+        {
+            var sh = State.shells[s];
+            var u = sh.untracked;
+
+            // Drag: residence time in the band.
+            double drag = DragRemovalRate(s) * dt;
+            if (drag > 0) for (int f = 0; f < u.Length; f++) u[f] -= u[f] * Math.Min(1, drag);
+
+            // Cleanup tech sweeps small debris and occasionally pushes a tracked object into the atmosphere.
+            double cleanup = Mods.cleanupRate[s];
+            if (cleanup > 0)
+            {
+                RemoveUntracked(s, cleanup * dt);
+                if (_rand() < cleanup * 0.05 * dt) DeorbitTrackedDebris(s);
+            }
+
+            // Collisions among untracked pieces: integer part + Bernoulli remainder of the expected count.
+            double expected = DebrisCollisionRate(s) * dt;
+            if (expected <= 0) return;
+            int count = (int)expected;
+            if (_rand() < expected - count) count++;
+            if (count > Config.maxCollisionsPerTick) count = Config.maxCollisionsPerTick;
+            for (int c = 0; c < count; c++)
+            {
+                PickPair(u, out int f, out int g);
+                if (u[f] < 1 || u[g] < 1) break;
+                u[f] -= 1;
+                u[g] -= 1;
+                double made = Config.fragmentsPerDebrisHit;
+                u[f] += made * 0.5;
+                u[g] += made * 0.5;
+                sh.totalCollisions++;
+                // Representative position: a random point on the shell's orbit sphere in family f's plane.
+                double raan = _rand() * Math.PI * 2, arg = _rand() * Math.PI * 2;
+                Push(SimEventType.DebrisCollision, s, made, 0, f, 0, 0,
+                    OrbitMath.PlanePoint(raan, Config.FamilyInclination(f), arg, Config.shells[s].ringRadius));
+            }
+        }
+
+        private void PickPair(double[] u, out int f, out int g)
+        {
+            double total = 0;
+            for (int a = 0; a < _familyCount; a++)
+            for (int b = 0; b < _familyCount; b++) total += u[a] * u[b] * _relSpeed[a, b];
+            double pick = _rand() * total;
+            for (int a = 0; a < _familyCount; a++)
+            for (int b = 0; b < _familyCount; b++)
+            {
+                pick -= u[a] * u[b] * _relSpeed[a, b];
+                if (pick <= 0) { f = a; g = b; return; }
+            }
+            f = g = _familyCount - 1;
+        }
+
+        /// <summary>
+        /// Kessler criterion: RUNAWAY when net debris growth from collisions outpaces drag + cleanup fast enough
+        /// to double the shell's debris within <see cref="GameConfig.runawayDoublingTime"/>.
+        /// </summary>
+        public double GetDebrisGrowthRate(int s)
+        {
+            double n = GetUntrackedDebris(s);
+            double growth = DebrisCollisionRate(s) * (Config.fragmentsPerDebrisHit - 2);
+            double removal = DragRemovalRate(s) * n + Math.Min(n, Mods.cleanupRate[s]);
+            return growth - removal;
+        }
+
+        private void CheckRunaway(int s)
+        {
+            var sh = State.shells[s];
+            double n = GetDebris(s);
+            double net = GetDebrisGrowthRate(s);
+            const double Ln2 = 0.6931471805599453;
+            if (!sh.runaway && n >= Config.runawayMinimumDebris && net > n * Ln2 / Config.runawayDoublingTime)
+            {
+                sh.runaway = true;
+                if (sh.firstRunawayTime < 0) sh.firstRunawayTime = State.simTime;
+                Push(SimEventType.RunawayStarted, s, GetRisk(s));
+            }
+            else if (sh.runaway && (n < Config.runawayMinimumDebris * 0.5 || net < n * Ln2 / Config.runawayExitDoublingTime))
+            {
+                sh.runaway = false;
+                Push(SimEventType.RunawayEnded, s, GetRisk(s));
+            }
+        }
+
+        /// <summary>Pushes one tracked debris object of the shell into a reentry orbit (cleanup). False if none.</summary>
+        private bool DeorbitTrackedDebris(int shell)
+        {
+            var list = State.objects;
+            int n = list.Count;
+            if (n == 0) return false;
+            int start = (int)(_rand() * n);
+            for (int k = 0; k < n; k++)
+            {
+                int i = (start + k) % n;
+                var o = list[i];
+                if (i < _dead.Length && _dead[i]) continue;
+                if (!o.IsDebris || o.shell != shell) continue;
+                double rp = Config.reentryRadius * 0.95, ra = o.orbit.Apoapsis;
+                o.orbit.Reset(State.simTime, 0.5 * (ra + rp), (ra - rp) / (ra + rp), _k);
+                o.ballistic = Math.Max(o.ballistic, 2);
+                Push(SimEventType.CleanupDeorbit, shell, 0, 0, 0, o.id, 0, i < _pos.Length ? _pos[i] : o.orbit.PositionAt(State.simTime, _k));
+                return true;
+            }
+            return false;
+        }
+
+        // ------------------------------------------------------------------ object bookkeeping
+
+        private static OrbitalElements CircularOrbit(double radius, double inc, double raan, double u, double t)
+        {
+            return new OrbitalElements { a = radius, e = 0, i = inc, raan = raan, argp = 0, m0 = u, epoch = t };
+        }
+
+        private SpaceObject NewObject(ObjectKind kind, OrbitalElements orbit, int shell, int family)
+        {
+            orbit.UpdateRates(_k);
+            var o = new SpaceObject
+            {
+                id = State.nextId++, kind = kind, shell = shell, family = family, orbit = orbit, born = State.simTime
+            };
+            switch (kind)
+            {
+                case ObjectKind.Satellite:
+                case ObjectKind.DeadSatellite: o.mass = Config.satelliteMass; o.radius = Config.satelliteRadius; o.ballistic = 1; break;
+                case ObjectKind.Booster: o.mass = Config.boosterMass; o.radius = Config.stageRadius; o.ballistic = 0.6; break;
+                case ObjectKind.UpperStage: o.mass = Config.upperStageMass; o.radius = Config.stageRadius; o.ballistic = 0.6; break;
+                case ObjectKind.Fairing: o.mass = Config.fairingMass; o.radius = Config.fairingRadius; o.ballistic = 1.5; break;
+                default: o.mass = 50; o.radius = Config.fragmentRadius; o.ballistic = 2; break;
+            }
+            return o;
+        }
+
+        private void AddObject(SpaceObject o, double now)
+        {
+            var list = State.objects;
+            list.Add(o);
+            EnsureCapacity(list.Count);
+            int i = list.Count - 1;
+            _pos[i] = _prev[i] = o.orbit.PositionAt(now, _k);
+            _dead[i] = false;
+            _cellNext[i] = -1;
+        }
+
+        private void MarkDead(int i)
+        {
+            if (_dead[i]) return;
+            _dead[i] = true;
+            _deadCount++;
+        }
+
+        private void Kill(int i, SimEventType type)
+        {
+            var o = State.objects[i];
+            if (o.kind == ObjectKind.Rocket) Lose(i, 0, _pos[i], 0);
+            else
+            {
+                Push(type, o.shell, 0, 0, (int)o.kind, o.id, 0, _pos[i]);
+                MarkDead(i);
+            }
+        }
+
+        private int IndexOf(int id)
+        {
+            var list = State.objects;
+            for (int i = list.Count - 1; i >= 0; i--)
+                if (list[i].id == id) return i;
+            return -1;
+        }
+
+        /// <summary>Removes dead objects, keeping order (determinism) and the per-object scratch aligned.</summary>
+        private void Compact()
+        {
+            if (_deadCount == 0) return;
+            var list = State.objects;
+            int w = 0;
+            for (int r = 0; r < list.Count; r++)
+            {
+                if (_dead[r]) continue;
+                list[w] = list[r];
+                _pos[w] = _pos[r];
+                _prev[w] = _prev[r];
+                _dead[w] = false;
+                w++;
+            }
+            list.RemoveRange(w, list.Count - w);
+            _deadCount = 0;
+        }
+
+        private void EnsureCapacity(int n)
+        {
+            if (n <= _pos.Length) return;
+            int size = Math.Max(n, _pos.Length * 2);
+            Array.Resize(ref _pos, size);
+            Array.Resize(ref _prev, size);
+            Array.Resize(ref _dead, size);
+            Array.Resize(ref _cellNext, size);
+        }
+
+        private void RefreshCounts()
+        {
+            Array.Clear(_satellites, 0, _satellites.Length);
+            Array.Clear(_inFlight, 0, _inFlight.Length);
+            Array.Clear(_trackedDebris, 0, _trackedDebris.Length);
+            foreach (var o in State.objects)
+            {
+                if (o.kind == ObjectKind.Satellite) _satellites[o.shell]++;
+                else if (o.kind != ObjectKind.Rocket) _trackedDebris[o.shell]++;
+            }
+            foreach (var l in State.launches) _inFlight[l.shell]++;
+        }
+    }
+}

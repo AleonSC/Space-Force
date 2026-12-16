@@ -49,17 +49,19 @@ namespace Orbital.UI
             var h = _header.Begin();
             h.Append(selected ? "<color=#7fd4ff>> " : "").Append(cfg.name).Append(selected ? "</color>" : "").Append("   ");
             if (s.runaway) h.Append("<color=#ff4a3a><b>RUNAWAY</b></color>");
-            else if (risk >= sim.Config.runawayRiskThreshold * 0.5) h.Append("<color=#ffd24a>CROWDED</color>");
+            else if (risk >= ViewColors.CrowdedRisk) h.Append("<color=#ffd24a>CROWDED</color>");
             else h.Append("<color=#5cd97a>STABLE</color>");
             _header.Commit();
 
             var st = _stats.Begin();
-            st.Append("Sats ").AppendInt(s.SatelliteCount)
-              .Append("  <color=#9fe8a8>+").AppendNumber(sim.GetShellIncome(_shell) * sim.SustainabilityMultiplier).Append("/s</color>")
+            st.Append("Sats ").AppendInt(sim.GetSatelliteCount(_shell));
+            int inFlight = sim.GetInFlightCount(_shell);
+            if (inFlight > 0) st.Append(" <color=#ffd0b0>(+").AppendInt(inFlight).Append(")</color>");
+            st.Append("  <color=#9fe8a8>+").AppendNumber(sim.GetShellIncome(_shell) * sim.SustainabilityMultiplier).Append("/s</color>")
               .Append("  Lost ").AppendInt(s.satellitesLost).Append('\n');
-            double tracked = sim.Mods.trackedFraction;
-            st.Append("Debris ").AppendNumber(Mathf.Floor((float)s.debris * (float)tracked));
-            if (tracked < 0.999) st.Append(" tracked <color=#8a8a8a>(+").AppendPercent(1 - tracked).Append(" unknown)</color>");
+            // Tracked = big objects with known orbits (stages, dead buses, fragments); small = untracked cloud.
+            st.Append("Debris ").AppendInt(sim.GetTrackedDebris(_shell)).Append(" tracked <color=#8a8a8a>+")
+              .AppendNumber(System.Math.Floor(sim.GetUntrackedDebris(_shell))).Append(" small</color>");
             double cleanup = sim.Mods.cleanupRate[_shell];
             if (cleanup > 0) st.Append("  <color=#7fd4ff>-").AppendFixed1(cleanup).Append("/s</color>");
             _stats.Commit();
@@ -68,7 +70,7 @@ namespace Orbital.UI
             r.AppendPercent(risk);
             _risk.Commit();
 
-            Color riskColor = ViewColors.Risk(risk, sim.Config.runawayRiskThreshold);
+            Color riskColor = ViewColors.Risk(risk);
             _riskFill.fillAmount = Mathf.Max(0.02f, (float)risk);
             if (s.runaway) riskColor = Color.Lerp(riskColor, Color.white, 0.35f * (0.5f + 0.5f * Mathf.Sin(time * 8f)));
             _riskFill.color = riskColor;

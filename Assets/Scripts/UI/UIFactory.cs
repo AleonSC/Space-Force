@@ -1,4 +1,3 @@
-using Orbital.View;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -81,11 +80,29 @@ namespace Orbital.UI
             return rt;
         }
 
+        private static Sprite _white;
+
+        /// <summary>Plain white sprite (Filled images need a sprite to fill).</summary>
+        public static Sprite WhiteSprite
+        {
+            get
+            {
+                if (_white != null) return _white;
+                var tex = new Texture2D(4, 4, TextureFormat.RGBA32, false) { name = "White" };
+                var px = new Color32[16];
+                for (int i = 0; i < px.Length; i++) px[i] = new Color32(255, 255, 255, 255);
+                tex.SetPixels32(px);
+                tex.Apply();
+                _white = Sprite.Create(tex, new Rect(0, 0, 4, 4), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(1, 1, 1, 1));
+                return _white;
+            }
+        }
+
         public static Image Panel(string name, Transform parent, Color color)
         {
             var rt = Rect(name, parent);
             var img = rt.gameObject.AddComponent<Image>();
-            img.sprite = ProceduralSprites.White;
+            img.sprite = WhiteSprite;
             img.color = color;
             return img;
         }
