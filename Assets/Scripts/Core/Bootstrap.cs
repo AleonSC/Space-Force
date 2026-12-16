@@ -35,6 +35,7 @@ namespace Orbital.Core
             OrbitRenderer.Create(world.transform, controller);
             var fx = ParticleFx.Create(world.transform);
             var bodies = PhysicsBodies.Create(world.transform, fx);
+            AsteroidField.Create(world.transform, fx);
             var shells = new ShellView[config.shells.Length];
             for (int i = 0; i < shells.Length; i++)
                 shells[i] = ShellView.Create(world.transform, controller, i);
