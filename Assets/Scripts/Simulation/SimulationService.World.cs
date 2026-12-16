@@ -674,12 +674,17 @@ namespace Orbital.Simulation
             double drag = DragRemovalRate(s) * dt;
             if (drag > 0) for (int f = 0; f < u.Length; f++) u[f] -= u[f] * Math.Min(1, drag);
 
-            // Cleanup tech sweeps small debris and occasionally pushes a tracked object into the atmosphere.
+            // Cleanup tech sweeps small debris (paid per piece, only as far as the money goes) and occasionally
+            // pushes a tracked object into the atmosphere.
             double cleanup = Mods.cleanupRate[s];
             if (cleanup > 0)
             {
-                RemoveUntracked(s, cleanup * dt);
-                if (_rand() < cleanup * 0.05 * dt) DeorbitTrackedDebris(s);
+                double perPiece = Config.shells[s].autoCleanCostPerPiece;
+                double want = cleanup * dt;
+                if (perPiece > 0) want = Math.Min(want, Math.Max(0, State.money) / perPiece);
+                double removed = RemoveUntracked(s, want);
+                State.money -= removed * perPiece;
+                if (removed > 0 && _rand() < cleanup * 0.05 * dt) DeorbitTrackedDebris(s);
             }
 
             // Collisions among untracked pieces: integer part + Bernoulli remainder of the expected count.
@@ -728,7 +733,7 @@ namespace Orbital.Simulation
         {
             double n = GetUntrackedDebris(s);
             double growth = DebrisCollisionRate(s) * (Config.fragmentsPerDebrisHit - 2);
-            double removal = DragRemovalRate(s) * n + Math.Min(n, Mods.cleanupRate[s]);
+            double removal = DragRemovalRate(s) * n + GetEffectiveCleanupRate(s);
             return growth - removal;
         }
 

@@ -19,6 +19,8 @@ namespace Orbital.Core
         public double incomePerSatellite = 1;
         /// <summary>Money spent per manual Clean of this shell (cleanup missions are not free).</summary>
         public double cleanCost = 15;
+        /// <summary>Money spent per small debris piece removed by cleanup tech (auto cleanup stops when broke).</summary>
+        public double autoCleanCostPerPiece = 1;
         /// <summary>Base satellite lifespan in seconds.</summary>
         public double satelliteLifespan = 180;
 

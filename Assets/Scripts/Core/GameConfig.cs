@@ -185,17 +185,17 @@ namespace Orbital.Core
             {
                 new ShellConfig
                 {
-                    name = "LEO", launchCost = 10, launchCostGrowth = 1.085, incomePerSatellite = 1, cleanCost = 15,
+                    name = "LEO", launchCost = 10, launchCostGrowth = 1.085, incomePerSatellite = 1, cleanCost = 15, autoCleanCostPerPiece = 1,
                     satelliteLifespan = 240, launchDebris = 1, ringRadius = 1.12, innerRadius = 1.02, outerRadius = 1.35
                 },
                 new ShellConfig
                 {
-                    name = "MEO", launchCost = 500, launchCostGrowth = 1.09, incomePerSatellite = 12, cleanCost = 600,
+                    name = "MEO", launchCost = 500, launchCostGrowth = 1.09, incomePerSatellite = 12, cleanCost = 600, autoCleanCostPerPiece = 40,
                     satelliteLifespan = 480, launchDebris = 1, ringRadius = 4.17, innerRadius = 1.35, outerRadius = 5.0
                 },
                 new ShellConfig
                 {
-                    name = "GEO", launchCost = 25000, launchCostGrowth = 1.12, incomePerSatellite = 150, cleanCost = 30000,
+                    name = "GEO", launchCost = 25000, launchCostGrowth = 1.12, incomePerSatellite = 150, cleanCost = 30000, autoCleanCostPerPiece = 2000,
                     satelliteLifespan = 900, launchDebris = 1, ringRadius = 6.61, innerRadius = 5.0, outerRadius = 8.0
                 },
             };

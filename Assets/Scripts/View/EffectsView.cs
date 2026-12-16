@@ -231,10 +231,11 @@ namespace Orbital.View
             }
             for (int s = 0; s < rates.Length; s++)
             {
-                if (rates[s] <= 0 || sim.GetUntrackedDebris(s) < 1) { _autoPending[s] = 0; continue; }
+                double rate = sim.GetEffectiveCleanupRate(s); // nothing fires while cleanup goes unpaid
+                if (rate <= 0 || sim.GetUntrackedDebris(s) < 1) { _autoPending[s] = 0; continue; }
                 // Real-time shot budget per shell; removals beyond it (fast-forward, big rates) are not shown.
                 _autoBudget[s] = Mathf.Min(2f, _autoBudget[s] + MaxAutoShotsPerSecond * Time.unscaledDeltaTime);
-                _autoPending[s] = System.Math.Min(_autoPending[s] + rates[s] * dt, 2);
+                _autoPending[s] = System.Math.Min(_autoPending[s] + rate * dt, 2);
                 int shots = Mathf.Min((int)_autoPending[s], (int)_autoBudget[s]);
                 if (shots <= 0) continue;
                 _autoPending[s] -= shots;

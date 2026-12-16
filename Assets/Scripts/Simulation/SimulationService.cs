@@ -162,6 +162,22 @@ namespace Orbital.Simulation
         /// <summary>Money spent per manual Clean of <paramref name="shell"/>.</summary>
         public double GetCleanCost(int shell) => Config.shells[shell].cleanCost;
 
+        /// <summary>Money per small debris piece removed by cleanup tech in <paramref name="shell"/>.</summary>
+        public double GetAutoCleanCostPerPiece(int shell) => Config.shells[shell].autoCleanCostPerPiece;
+
+        /// <summary>
+        /// Debris per second cleanup tech actually removes in <paramref name="shell"/>: zero once there is no money
+        /// to pay for it (or nothing to remove).
+        /// </summary>
+        public double GetEffectiveCleanupRate(int shell)
+        {
+            double rate = Math.Min(Mods.cleanupRate[shell], GetUntrackedDebris(shell));
+            return rate > 0 && State.money >= GetAutoCleanCostPerPiece(shell) ? rate : 0;
+        }
+
+        /// <summary>Money per second cleanup tech is costing in <paramref name="shell"/> right now.</summary>
+        public double GetAutoCleanSpendRate(int shell) => GetEffectiveCleanupRate(shell) * GetAutoCleanCostPerPiece(shell);
+
         public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier;
 
         // ------------------------------------------------------------------ commands
