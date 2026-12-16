@@ -30,6 +30,8 @@ namespace Orbital.Core
         SatelliteIncome,
         /// <summary>Chance (v * level) that an expiring satellite deorbits instead of becoming debris.</summary>
         DeorbitChance,
+        /// <summary>Level 1: satellites that die afterwards feel drag (decay). Without it, dead satellites hold their orbit.</summary>
+        DeorbitThrusters,
         /// <summary>Shell capacity x (1 + v * level) (formation flying / better traffic management).</summary>
         ShellCapacity,
         /// <summary>Tracked debris share = base + v * level (max 1).</summary>

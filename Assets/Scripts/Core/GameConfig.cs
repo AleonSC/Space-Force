@@ -20,6 +20,8 @@ namespace Orbital.Core
         public double offlineCapSeconds = 3600;
         public float autosaveIntervalSeconds = 30f;
         public double startingMoney = 25;
+        [Tooltip("In-game calendar pace: calendar days per game second. The date starts at Sputnik 1 (4 Oct 1957) and stops when a band goes into Kessler runaway.")]
+        public double calendarDaysPerSecond = 20;
 
         [Header("Shells (index 0 = LEO, 1 = MEO, 2 = GEO)")]
         public ShellConfig[] shells = CreateDefaultShells();
@@ -219,10 +221,14 @@ namespace Orbital.Core
                 // Satellites
                 new UpgradeDefinition("sat_lifespan", "Hardened Buses", "Satellite lifespan +25% per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.SatelliteLifespan, 100, 2.5, 4, 0.25),
+                new UpgradeDefinition("solar_arrays", "Solar Arrays", "Satellite lifespan +100% per level.",
+                    UpgradeCategory.Satellites, UpgradeEffect.SatelliteLifespan, 500, 3, 3, 1.0),
                 new UpgradeDefinition("sat_income", "Better Transponders", "Satellite income +25% per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.SatelliteIncome, 80, 2.5, 5, 0.25),
                 new UpgradeDefinition("sat_deorbit", "Onboard Deorbit", "25% per level: expired satellites deorbit instead of becoming debris.",
                     UpgradeCategory.Satellites, UpgradeEffect.DeorbitChance, 200, 2.5, 4, 0.25),
+                new UpgradeDefinition("deorbit_thrusters", "Deorbit Thrusters", "Satellites that die afterwards lose altitude to drag instead of holding their orbit.",
+                    UpgradeCategory.Satellites, UpgradeEffect.DeorbitThrusters, 150, 1, 1, 1),
                 new UpgradeDefinition("formation_flying", "Compact Buses", "Satellite collision cross-section -13% per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.ShellCapacity, 400, 3, 4, 0.15),
 
