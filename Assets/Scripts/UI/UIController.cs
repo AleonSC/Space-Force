@@ -52,7 +52,8 @@ namespace Orbital.UI
         private int _tab = -1;
         private ScrollRect _upgradeScroll;
         private EventLogView _log;
-        private BufferedText _target;
+        private BufferedText _target, _date;
+        private Image _dateBg;
 
         // Dock
         private BufferedText _launchLabel, _cleanLabel, _autoStatus;
@@ -92,7 +93,9 @@ namespace Orbital.UI
             BuildUpgradePanel(root);
             BuildCenter(root);
             BuildDock(root);
+            BuildDate(root);
             _followDebug = new FollowDebugPanel(root, (LeftWidth - RightWidth) * 0.5f);
+            HoverInfo.Create(root, controller, () => _menu != null && _menu.IsOpen);
             _menu = new PauseMenu(root, controller); // last: drawn above everything
             SelectTab(0);
             RefreshTexts();
@@ -318,7 +321,7 @@ namespace Orbital.UI
             var trt = _target.Target.rectTransform;
             trt.anchorMin = trt.anchorMax = trt.pivot = new Vector2(0, 1);
             trt.anchoredPosition = new Vector2(LeftWidth + CenterPad, -(TopBarHeight + 18));
-            trt.sizeDelta = new Vector2(600, 20);
+            trt.sizeDelta = new Vector2(360, 20);
 
             var feed = UIFactory.Panel("EventFeed", root, UIFactory.Hex(0x0B111C, 0.8f));
             UIFactory.Border(feed, UIFactory.LineColor);
@@ -329,6 +332,22 @@ namespace Orbital.UI
             frt.sizeDelta = new Vector2(440, 150);
             feed.gameObject.AddComponent<RectMask2D>(); // oldest lines scroll off the top
             _log = new EventLogView(frt, Sim);
+        }
+
+        /// <summary>Calendar strip, top-centre of the orbit view, just under the top bar.</summary>
+        private void BuildDate(RectTransform root)
+        {
+            _dateBg = UIFactory.Panel("Date", root, UIFactory.Hex(0x0B111C, 0.8f));
+            _dateBg.raycastTarget = false;
+            UIFactory.Border(_dateBg, UIFactory.LineColor);
+            var rt = _dateBg.rectTransform;
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1);
+            rt.pivot = new Vector2(0.5f, 1);
+            rt.anchoredPosition = new Vector2((LeftWidth - RightWidth) * 0.5f, -(TopBarHeight + 12));
+            rt.sizeDelta = new Vector2(360, 48);
+            var t = UIFactory.Text("Label", rt, 20, UIFactory.TextColor, TextAlignmentOptions.Center);
+            UIFactory.Stretch(t.rectTransform, 4, 2, 4, 2);
+            _date = new BufferedText(t);
         }
 
         private void BuildDock(RectTransform root)
@@ -606,6 +625,17 @@ namespace Orbital.UI
             var cfg = sim.Config;
             float time = Time.unscaledTime;
             int shell = state.selectedShell;
+
+            // --- calendar
+            bool controlLost = GameCalendar.ControlLostTime(state) >= 0;
+            var d = _date.Begin();
+            d.Append(controlLost ? "<color=#FF6B6B><b>" : "<b>");
+            GameCalendar.Append(d, GameCalendar.Now(state, cfg.calendarDaysPerSecond));
+            d.Append("</b>");
+            if (controlLost) d.Append("\n<size=12>KESSLER CASCADE: CONTROL LOST</size></color>");
+            _date.Commit();
+            Color dateBg = UIFactory.Hex(0x0B111C, 0.8f);
+            _dateBg.color = controlLost ? Color.Lerp(dateBg, new Color(0.45f, 0.08f, 0.08f, 0.95f), 0.5f + 0.5f * Mathf.Sin(time * 3f)) : dateBg;
 
             // --- top bar
             _money.Begin().Append("<b>$").AppendNumber(state.money).Append("</b>  <size=17><color=#5BE0A0>+$")

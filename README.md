@@ -15,6 +15,7 @@ Controls:
 - **T** (or the speed button): game speed x1, x2, x4, x8.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
+- **Date** (top centre): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
 - **Drag**: tilt and rotate the camera. **Scroll**: zoom. **R**: reset the view.
 
 ### Manual editor steps
@@ -45,7 +46,7 @@ Units: Earth radii and game seconds. Distances are real proportions; time is com
 - **Scale on screen**: objects are drawn a few pixels wide wherever they are, like a tracking map, so the real gaps between them show at every zoom. Only the launch cam's target is drawn as a big model.
 - **Collision cross-sections** are still enlarged (about 20 km for a satellite). With true sizes of a few metres, collisions would take decades of real time. This is the one deliberate fudge, and it lives in `GameConfig` (Objects section).
 - **Orbits**: two-body Kepler propagation plus secular J2 (planes precess, apsides rotate).
-- **Drag**: exponential atmosphere up to the top of LEO. The apoapsis drops first, then the whole orbit sinks, and the object reenters. LEO debris decays in minutes. MEO and GEO debris stays forever, as in real life. Spent first stages reenter within seconds; real ones don't reach orbit.
+- **Drag**: exponential atmosphere up to the top of LEO. The apoapsis drops first, then the whole orbit sinks, and the object reenters. LEO debris decays in minutes. MEO and GEO debris stays forever, as in real life. Spent first stages reenter within seconds; real ones don't reach orbit. Dead satellites hold the orbit they died on (no drag) unless the *Deorbit Thrusters* upgrade was owned when they died; cleanup tech (Clean, nets, tugs, ...) can still push them into reentry.
 - **Planes**: three inclination families: 28°, 53° and polar 98°.
 - **Tracked objects**: satellites, dead satellites, boosters, upper stages, fairings, fragments and rockets in flight, up to 2500.
 - **Conjunctions**: a 3D grid hash finds tracked-tracked approaches. Contact happens at the closest approach within each tick.
