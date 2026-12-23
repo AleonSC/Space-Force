@@ -54,7 +54,7 @@ namespace Orbital.UI
             _newGameLabel = AddButton("New Game", 208, NewGameColor, UIFactory.Red, OnNewGame, out _newGameBg);
             AddButton("Quit", 280, UIFactory.RowColor, UIFactory.StrongLineColor, Quit, out _);
 
-            var hint = UIFactory.Text("Hint", _panel, 14, UIFactory.LabelColor, TextAlignmentOptions.Center, "[Esc] to resume  ·  progress saves by itself");
+            var hint = UIFactory.Text("Hint", _panel, 14, UIFactory.LabelColor, TextAlignmentOptions.Center, "[Esc] to resume  ·  [H] hides the panels  ·  saves by itself");
             UIFactory.Place(hint.rectTransform, 0, 354, Width, 26);
 
             _root.SetActive(false);

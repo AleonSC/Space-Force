@@ -57,7 +57,7 @@ namespace Orbital.Core
             TrailsView.Create(world.transform, controller, camera);
             GameAudio.Create(world.transform, controller, camera.Camera);
 
-            UIController.Create(root.transform, controller);
+            UIController.Create(root.transform, controller, camera);
         }
     }
 }

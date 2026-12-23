@@ -6,7 +6,7 @@ using UnityEngine;
 namespace Orbital.UI
 {
     /// <summary>
-    /// Small feed of recent events in the corner of the orbit view. Collisions, dodges and expiries are coalesced per shell over a short
+    /// Small feed of recent events in the corner of the screen. Collisions, dodges and expiries are coalesced per shell over a short
     /// window ("LEO: 3 collisions, 1 satellite lost") so a cascade does not flood the log. Strings are only
     /// built when a line is added, never per frame.
     /// </summary>
@@ -33,11 +33,12 @@ namespace Orbital.UI
             _satLost = new int[n]; _debrisHits = new int[n]; _dodges = new int[n]; _expired = new int[n]; _deorbited = new int[n]; _failedLaunches = new int[n]; _shieldSaves = new int[n];
             _cursor = sim.Events.ClampCursor(0); // include events from startup (e.g. offline progress)
 
-            _text = UIFactory.Text("Log", parent, 14, UIFactory.DimTextColor, TextAlignmentOptions.BottomLeft);
+            _text = UIFactory.Text("Log", parent, 13, UIFactory.DimTextColor, TextAlignmentOptions.BottomLeft);
             UIFactory.Stretch(_text.rectTransform);
-            _text.lineSpacing = 14;
+            _text.lineSpacing = 12;
             _text.textWrappingMode = TextWrappingModes.Normal;
             AddLine("Welcome, operator. Launch satellites to earn money - but watch the debris.");
+            AddLine("<color=#8AA0C0>Tabs slide panels away. [H] hides them all.</color>");
         }
 
         public void Update(float dt)
@@ -108,7 +109,13 @@ namespace Orbital.UI
             if (_dirty)
             {
                 _dirty = false;
-                _text.text = string.Join("\n", _lines, 0, _lineCount);
+                // As many of the latest lines as fit whole.
+                var room = _text.rectTransform.rect;
+                string s;
+                int first = 0;
+                do s = string.Join("\n", _lines, first, _lineCount - first);
+                while (++first < _lineCount && _text.GetPreferredValues(s, room.width, 0).y > room.height);
+                _text.text = s;
             }
         }
 

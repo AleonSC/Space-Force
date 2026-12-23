@@ -6,7 +6,7 @@ namespace Orbital.UI
     public enum Icon
     {
         Rocket, Satellite, Debris, Orbit, Camera, Asteroid, Menu, Coin, Shield, Sweep, Auto, Target, Radar, Warning,
-        Lost, Booster, Disposal, Parachute, Rideshare, Clock, Thruster, Formation, List, Laser, Net, Tug, Recycle, Gauge, Star, Check
+        Lost, Booster, Disposal, Parachute, Rideshare, Clock, Thruster, Formation, List, Laser, Net, Tug, Recycle, Gauge, Star, Check, Chevron
     }
 
     /// <summary>The interface's line icons, drawn once at runtime from distance fields (no image files).</summary>
@@ -61,6 +61,7 @@ namespace Orbital.UI
                     float rock = Poly(p, -0.8f, 0.1f, -0.45f, 0.65f, 0.15f, 0.8f, 0.7f, 0.45f, 0.8f, -0.2f, 0.35f, -0.75f, -0.4f, -0.68f);
                     return Mathf.Max(rock, -Min(Disc(p, -0.22f, 0.2f, 0.2f), Disc(p, 0.36f, -0.12f, 0.15f), Disc(p, -0.2f, -0.35f, 0.11f)));
                 }
+                case Icon.Chevron: return Min(Line(p, -0.3f, 0.68f, 0.38f, 0f, 0.13f), Line(p, 0.38f, 0f, -0.3f, -0.68f, 0.13f));
                 case Icon.Menu: return Min(Line(p, -0.6f, 0.45f, 0.6f, 0.45f), Line(p, -0.6f, 0f, 0.6f, 0f), Line(p, -0.6f, -0.45f, 0.6f, -0.45f));
                 case Icon.Coin:
                     return Min(Circle(p, 0f, 0f, 0.8f), Arc(p, 0f, 0.17f, 0.2f, -20f, 270f), Arc(p, 0f, -0.17f, 0.2f, 160f, 450f), Line(p, 0f, 0.36f, 0f, 0.55f), Line(p, 0f, -0.36f, 0f, -0.55f));

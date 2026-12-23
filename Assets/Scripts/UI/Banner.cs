@@ -27,7 +27,7 @@ namespace Orbital.UI
         private readonly Image _border, _glow, _wash, _icon, _halo;
         private readonly TextMeshProUGUI _kicker, _body;
         private readonly Queue<Message> _queue = new Queue<Message>();
-        private readonly Vector2 _home;
+        private Vector2 _home;
         private float _t = -1f;
 
         public Banner(RectTransform root, float centerX, float top)
@@ -53,6 +53,9 @@ namespace Orbital.UI
             UIFactory.Stretch(_body.rectTransform, 92, 34, 16, 8);
             glass.gameObject.SetActive(false);
         }
+
+        /// <summary>Horizontal centre, from the middle of the screen.</summary>
+        public float CentreX { set => _home.x = value; }
 
         public void Show(string kicker, string body, Color color, Icon icon, Sfx? sound)
         {

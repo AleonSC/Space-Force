@@ -9,9 +9,10 @@ The world is 3D with real orbital mechanics: every tracked object flies its own 
 2. Press **Play** in any scene, including the default empty one. `Bootstrap` builds the camera, simulation, views and UI at runtime.
 
 Controls:
+- **H**: slide every panel off its edge for a clear view, or bring them all back. Click a panel's tab to move just that one. Remembered between sessions.
 - **Space**: Launch. Hold it (or hold the button) to preview the flight; release to launch, Esc or drag off to cancel.
 - **C** (hold, or hold the SWEEP button): sweep small debris from the selected band, paid per second; every 2 s of sweeping also pushes one tracked object into reentry. **1–3**: select the band. **P**: cycle the orbit plane. **A** (or the AUTO button): switch the auto-launcher on/off once unlocked.
-- **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. A debug overlay shows its orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
+- **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. A telemetry panel (bottom right) shows its orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
 - **T** (or the speed button): game speed x1, x2, x4, x8.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
 - **M** (or RECOVERY): asteroid recovery planner. Asteroids fall in every minute or so and stay in orbit for a few minutes. Pick one (**Tab**), then shape your recovery ship's flight until the preview's gap turns green (the ship passes inside the capture bubble), and launch (**Enter**). A hit pays the asteroid's reward times the income multiplier (a dirty sky cuts it like all income) and sweeps 25% of the small debris in the asteroid's band; a miss deorbits the ship. Settings (**Shift** = big steps, hold to repeat):
@@ -21,7 +22,7 @@ Controls:
   - **- =** apogee: the top of the transfer orbit.
   - **N** (FIND WINDOW): sets the launch time to the best one in the next Earth turn, for your other settings.
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
-- **Date** (top centre): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
+- **Date** (top bar): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
 - **V**: mute or unmute sound (remembered).
 - **Drag**: orbit the camera freely around the planet (any direction, over the poles). **Scroll**: zoom. **R**: reset the view.
 
@@ -31,7 +32,7 @@ Controls:
 - **Money counter**: rolls towards the real figure, punches on income, flashes red on spends. A launch you can't afford shakes the button.
 - **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, asteroid catches and runaway.
 - **Danger**: as a band nears runaway, its ring throbs, the edges of the view pulse red and a heartbeat speeds up. Banners warn when a band becomes crowded and again when it nears a cascade.
-- **Milestones**: a "next goal" strip under the date (satellite counts, new bands, money earned, asteroids, clean busy bands). Reaching one plays a fanfare banner. They are cosmetic, with no rewards, so balance is unchanged.
+- **Milestones**: a "next goal" strip above the mission log (satellite counts, new bands, money earned, asteroids, clean busy bands). Reaching one plays a fanfare banner. They are cosmetic, with no rewards, so balance is unchanged.
 
 ### Manual editor steps
 - If you made `Assets/Resources/GameConfig.asset` with an earlier version, delete or recreate it (**Tools > Orbital > Create GameConfig Asset**). An old asset keeps the old compressed distances and gravity, which overrides the real-scale defaults.
@@ -40,6 +41,7 @@ Controls:
 ### Look
 - **Scene**: day and night Earth with city lights, clouds and scattering atmosphere, Milky Way sky, satellite trails, and a post stack (HDR bloom, tone mapping, vignette, grain) in `Assets/Resources/Orbital/Shaders`.
 - **Interface**: frosted-glass panels over the live scene. The canvas is 1920x1080 at 16:9 and grows on wider or taller screens, so panels never overlap.
+- **Panels** (`Drawer`): all docked to an edge, leaving the middle clear. A hidden panel leaves a tab with its key figure (money, worst risk, affordable upgrades, launch cost), and the planet recentres and grows into the space. Hover a dock button for its full effect (`Tip`).
 - **Fonts**: Chakra Petch and Saira Semi Condensed, both under the SIL Open Font License (texts next to the fonts in `Assets/Resources/Orbital/Fonts`).
 - **Render pipeline**: Unity 6.7 still supports the built-in pipeline but marks it deprecated. Moving to URP would mean porting the shaders and `PostFx`.
 
@@ -55,7 +57,7 @@ Assets/Scripts/
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
                LaunchPreview, RecoveryPreview, AsteroidView, Trajectory, WorldSpace, ViewColors
-  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
+  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, Drawer (panels that slide off their edge), Tip (tooltips), PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
                FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings)
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space)
   Tests/       PhysicsTests, SimulationTests, SaveSystemTests, GameCalendarTests (EditMode)

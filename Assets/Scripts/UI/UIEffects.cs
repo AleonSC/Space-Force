@@ -64,43 +64,6 @@ namespace Orbital.UI
         }
     }
 
-    /// <summary>Slides and fades a panel into place when the game opens, then removes itself.</summary>
-    public sealed class SlideIn : MonoBehaviour
-    {
-        private const float Duration = 0.7f;
-
-        private RectTransform _rt;
-        private CanvasGroup _group;
-        private Vector2 _home, _from;
-        private float _t;
-
-        public static void Play(RectTransform rt, Vector2 from, float delay)
-        {
-            var s = rt.gameObject.AddComponent<SlideIn>();
-            s._rt = rt;
-            s._home = rt.anchoredPosition;
-            s._from = from;
-            s._t = -delay;
-            s._group = rt.GetComponent<CanvasGroup>();
-            if (s._group == null) s._group = rt.gameObject.AddComponent<CanvasGroup>();
-            s.Apply(0f);
-        }
-
-        private void Update()
-        {
-            _t += Mathf.Min(Time.unscaledDeltaTime, 0.05f); // a slow first frame does not skip it
-            float k = Mathf.Clamp01(_t / Duration);
-            Apply(1f - (1f - k) * (1f - k) * (1f - k));
-            if (k >= 1f) Destroy(this);
-        }
-
-        private void Apply(float k)
-        {
-            _rt.anchoredPosition = _home + _from * (1f - k);
-            _group.alpha = k;
-        }
-    }
-
     /// <summary>A bright band that sweeps across a plate now and then. Its parent needs a <see cref="RectMask2D"/>.</summary>
     public sealed class Sheen : MonoBehaviour
     {

@@ -14,9 +14,8 @@ namespace Orbital.View
     /// </summary>
     public sealed class OrbitCamera : MonoBehaviour
     {
-        // Edges covered by the interface, in canvas units (UIController's layout). The canvas is 1920x1080 at 16:9 and
-        // grows sideways on wider screens, upwards on narrower ones.
-        private const float LeftPanel = 320f, RightPanel = 380f, TopBar = 72f, BottomDock = 188f;
+        // Insets are in canvas units. The canvas is 1920x1080 at 16:9 and grows sideways on wider screens, upwards on
+        // narrower ones.
         private const float CanvasWidth = 1920f, CanvasHeight = 1080f, CanvasAspect = CanvasWidth / CanvasHeight;
 
         private const float DefaultPitch = 30f, DefaultYaw = -90f;
@@ -36,6 +35,8 @@ namespace Orbital.View
         private Quaternion _rotation = DefaultRotation;
         private float _distance, _targetDistance, _defaultDistance, _maxDistance;
         private float _lastAspect = -1, _intro;
+        private float _left, _right, _top, _bottom; // edges covered by the interface
+        private bool _insetsChanged;
         private bool _dragging;
         private Vector2 _lastMouse;
         private PostFx _post;
@@ -75,11 +76,30 @@ namespace Orbital.View
         /// <summary>Zooms the overview so a sphere of this radius fills the usable area.</summary>
         public void FrameRadius(float radius)
         {
-            float usableHalfHeight = Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * UsableHeightFraction;
+            float usableHalfHeight = Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * UsableHeight;
             _targetDistance = Mathf.Clamp(radius * FrameMargin / usableHalfHeight, MinDistance, _maxDistance);
             _defaultDistance = _targetDistance;
         }
 
+        /// <summary>
+        /// Tells the camera how much of each edge the interface covers (canvas units). The view centres on what is left
+        /// and zooms with its height, so putting panels away makes the planet bigger.
+        /// </summary>
+        public void SetInsets(float left, float right, float top, float bottom)
+        {
+            if (Mathf.Abs(left - _left) + Mathf.Abs(right - _right) + Mathf.Abs(top - _top) + Mathf.Abs(bottom - _bottom) < 0.05f) return;
+            float before = UsableHeight;
+            _left = left;
+            _right = right;
+            _top = top;
+            _bottom = bottom;
+            _insetsChanged = true;
+            float k = before / UsableHeight;
+            _distance = Mathf.Max(MinDistance, _distance * k);
+            _targetDistance = Mathf.Max(MinDistance, _targetDistance * k);
+            _defaultDistance = Mathf.Max(MinDistance, _defaultDistance * k);
+            _overviewDistance = Mathf.Max(MinDistance, _overviewDistance * k);
+        }
 
         public static OrbitCamera Create(GameConfig config)
         {
@@ -109,8 +129,7 @@ namespace Orbital.View
             float outer = 0;
             foreach (var s in config.shells) outer = Mathf.Max(outer, (float)s.outerRadius);
             // Allow zooming out to well past the outermost band; start framed on LEO (EarthView reframes on band change).
-            float usableHalfHeight = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * UsableHeightFraction;
-            rig._maxDistance = outer * FrameMargin / usableHalfHeight * 1.6f;
+            rig._maxDistance = outer * FrameMargin / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 2.1f;
             rig.FrameRadius((float)config.shells[0].outerRadius);
             rig._distance = rig._targetDistance;
             rig.Apply(true);
@@ -251,8 +270,9 @@ namespace Orbital.View
                     shake * 0.6f * (Mathf.PerlinNoise(t, 5.7f) * 2f - 1f));
             }
 
-            if (snap || !Mathf.Approximately(_camera.aspect, _lastAspect))
+            if (snap || _insetsChanged || !Mathf.Approximately(_camera.aspect, _lastAspect))
             {
+                _insetsChanged = false;
                 _lastAspect = _camera.aspect;
                 Vector2 offset = ViewOffset(_lastAspect);
                 _post.ViewCentre = new Vector2(0.5f, 0.5f) + offset;
@@ -266,14 +286,14 @@ namespace Orbital.View
         }
 
         /// <summary>Middle of the area between the panels, relative to the middle of the screen (viewport units).</summary>
-        private static Vector2 ViewOffset(float aspect)
+        private Vector2 ViewOffset(float aspect)
         {
             float width = CanvasWidth * Mathf.Max(1f, aspect / CanvasAspect), height = CanvasHeight * Mathf.Max(1f, CanvasAspect / aspect);
-            return new Vector2((LeftPanel - RightPanel) * 0.5f / width, (BottomDock - TopBar) * 0.5f / height);
+            return new Vector2((_left - _right) * 0.5f / width, (_bottom - _top) * 0.5f / height);
         }
 
         /// <summary>Part of the screen's height left free by the bars. Narrow screens count as 16:9: there the width limits the view.</summary>
-        private const float UsableHeightFraction = 1f - (TopBar + BottomDock) / CanvasHeight;
+        private float UsableHeight => 1f - (_top + _bottom) / CanvasHeight;
 
         private static float Smooth(float x) => x * x * (3f - 2f * x);
     }
