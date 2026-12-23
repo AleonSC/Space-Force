@@ -31,7 +31,12 @@ namespace Orbital.Tests
             state.money = 5000;
             var sim = new SimulationService(_config, state);
             sim.Launch(0);
-            sim.Advance(5);
+            sim.Advance(9);
+            // A satellite with a shield that is switched off again.
+            var sat = state.objects.Find(o => o.kind == ObjectKind.Satellite);
+            Assert.IsTrue(sim.UseModule(sat.id, LaunchMod.Shield));
+            Assert.IsTrue(sim.UseModule(sat.id, LaunchMod.Shield));
+            Assert.IsTrue(sat.shieldOff);
             sim.SelectFamily(2);
             sim.ToggleLaunchMod(LaunchMod.Shield);
             sim.ToggleLaunchMod(LaunchMod.DeorbitKit);
@@ -133,6 +138,8 @@ namespace Orbital.Tests
                 Assert.AreEqual(x.orbit.m0, y.orbit.m0);
                 Assert.AreEqual(x.orbit.raan, y.orbit.raan);
                 Assert.AreEqual(x.expiry, y.expiry);
+                Assert.AreEqual(x.lifespan, y.lifespan);
+                Assert.AreEqual(x.shieldOff, y.shieldOff);
             }
             Assert.AreEqual(a.launches.Count, b.launches.Count);
             for (int k = 0; k < a.launches.Count; k++)

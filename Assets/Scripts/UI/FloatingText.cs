@@ -175,6 +175,7 @@ namespace Orbital.UI
                         if (MoneyAnchor != null && e.value2 > 0) Spend(e.value2);
                         break;
                     case SimEventType.RecoveryLaunch:
+                    case SimEventType.ModuleFitted:
                         if (MoneyAnchor != null && e.value > 0) Spend(e.value);
                         break;
                     case SimEventType.UpgradeBought:

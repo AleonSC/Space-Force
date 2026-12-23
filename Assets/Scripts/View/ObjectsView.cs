@@ -16,6 +16,10 @@ namespace Orbital.View
         private const int Batch = 1023;
         /// <summary>Pixels per unit of mesh scale: a satellite (panels ~2 units wide) is ~6 px across.</summary>
         private const float PixelsPerUnitScale = 3.2f;
+        /// <summary>Shield bubble: wide enough for the solar panels in the close-up, never smaller than this on the map.</summary>
+        private const float ShieldScale = 2.9f, ShieldMinPixels = 13f;
+        /// <summary>Satellite looks: bit 0 = extra solar panels, bit 1 = ion drive.</summary>
+        private const int Looks = 4;
 
         private sealed class Kind
         {
@@ -63,8 +67,6 @@ namespace Orbital.View
             Color foil = new Color(0.86f, 0.62f, 0.26f), cell = new Color(0.10f, 0.20f, 0.52f), engine = new Color(0.30f, 0.29f, 0.30f);
             Color paint = new Color(0.90f, 0.36f, 0.14f), scorch = new Color(0.36f, 0.33f, 0.31f);
 
-            Mesh satellite = WorldSpace.Combine("Satellite", SatelliteParts(cube, cyl, sph, foil, white, cell, grey, true));
-            Mesh deadSatellite = WorldSpace.Combine("DeadSatellite", SatelliteParts(cube, cyl, sph, scorch, grey, dark, engine, false));
             Mesh rocket = WorldSpace.Combine("Rocket",
                 Box(cyl, 0, 0, 0, 0.22f, 0.55f, 0.22f, white),
                 Box(sph, 0, 0.55f, 0, 0.22f, 0.46f, 0.22f, paint),
@@ -97,10 +99,19 @@ namespace Orbital.View
 
             _quad = WorldSpace.Quad;
             var count = System.Enum.GetValues(typeof(ObjectKind)).Length;
-            _kinds = new Kind[count];
-            _kinds[(int)ObjectKind.Satellite] = new Kind { mesh = satellite, scale = 1f,
-                material = WorldSpace.Lit(Color.white, 0.7f, new Color(0.10f, 0.9f, 1.4f)), glint = Glint(new Color(0.35f, 0.85f, 1f), 0.95f), glintPixels = 11f };
-            _kinds[(int)ObjectKind.DeadSatellite] = new Kind { mesh = deadSatellite, scale = 1f, material = WorldSpace.Lit(Color.white, 0.25f) };
+            // The plain satellites sit at their ObjectKind; the looks with modules follow at the end (see KindOf).
+            _kinds = new Kind[count + 2 * (Looks - 1)];
+            _lookBase = count;
+            Material live = WorldSpace.Lit(Color.white, 0.7f, new Color(0.10f, 0.9f, 1.4f)), dead = WorldSpace.Lit(Color.white, 0.25f);
+            Material sparkle = Glint(new Color(0.35f, 0.85f, 1f), 0.95f);
+            for (int look = 0; look < Looks; look++)
+            {
+                bool solar = (look & 1) != 0, ion = (look & 2) != 0;
+                _kinds[LookIndex(ObjectKind.Satellite, look)] = new Kind { scale = 1f, material = live, glint = sparkle, glintPixels = 11f,
+                    mesh = WorldSpace.Combine("Satellite" + look, SatelliteParts(cube, cyl, sph, foil, white, cell, grey, true, solar, ion)) };
+                _kinds[LookIndex(ObjectKind.DeadSatellite, look)] = new Kind { scale = 1f, material = dead,
+                    mesh = WorldSpace.Combine("DeadSatellite" + look, SatelliteParts(cube, cyl, sph, scorch, grey, dark, engine, false, solar, ion)) };
+            }
             _kinds[(int)ObjectKind.Booster] = new Kind { mesh = booster, scale = 1.1f, material = WorldSpace.Lit(Color.white, 0.4f) };
             _kinds[(int)ObjectKind.UpperStage] = new Kind { mesh = stage, scale = 0.9f, material = WorldSpace.Lit(Color.white, 0.5f) };
             _kinds[(int)ObjectKind.Fairing] = new Kind { mesh = fairing, scale = 1.2f, material = WorldSpace.Lit(Color.white, 0.35f) };
@@ -112,8 +123,24 @@ namespace Orbital.View
             _ascent = new Kind { mesh = rocket, scale = 1.5f, material = rocketMat, glint = flame, glintPixels = 20f };
             _returning = new Kind { mesh = booster, scale = 1.1f, material = _kinds[(int)ObjectKind.Booster].material };
             _shieldMaterial = WorldSpace.Bubble(ShieldColor, 0.10f, 2.2f);
-            _shield = new Kind { mesh = sph, scale = 2.1f, material = _shieldMaterial };
+            _shield = new Kind { mesh = sph, scale = 1f, material = _shieldMaterial };
         }
+
+        private int _lookBase;
+
+        private int LookIndex(ObjectKind kind, int look) =>
+            look == 0 ? (int)kind : _lookBase + (kind == ObjectKind.Satellite ? 0 : Looks - 1) + look - 1;
+
+        /// <summary>How an object is drawn: satellites (also dead ones) show the modules fitted to them.</summary>
+        private Kind KindOf(SpaceObject o)
+        {
+            if (o.kind != ObjectKind.Satellite && o.kind != ObjectKind.DeadSatellite) return _kinds[(int)o.kind];
+            int look = (LaunchMods.Has(o.mods, LaunchMod.SolarPanels) ? 1 : 0) | (LaunchMods.Has(o.mods, LaunchMod.IonDrive) ? 2 : 0);
+            return _kinds[LookIndex(o.kind, look)];
+        }
+
+        private void AddShield(Vector3 p, float size, float distance) =>
+            _shield.Add(Matrix4x4.TRS(p, Quaternion.identity, Vector3.one * Mathf.Max(size * ShieldScale, distance * _camera.PixelAngle * ShieldMinPixels)));
 
         private static readonly Color ShieldColor = new Color(0.30f, 0.80f, 1f);
 
@@ -122,8 +149,13 @@ namespace Orbital.View
         private static WorldSpace.Part Box(Mesh mesh, float x, float y, float z, float sx, float sy, float sz, Color color, float glow = 0f) =>
             new WorldSpace.Part(mesh, WorldSpace.TRS(new Vector3(x, y, z), Vector3.zero, new Vector3(sx, sy, sz)), color, glow);
 
-        /// <summary>Foil-wrapped body, two solar wings with frame and cell gaps, a dish towards the ground, an antenna, a beacon.</summary>
-        private static WorldSpace.Part[] SatelliteParts(Mesh cube, Mesh cyl, Mesh sph, Color body, Color dish, Color cells, Color frame, bool alive)
+        /// <summary>
+        /// Foil-wrapped body, two solar wings with frame and cell gaps, a dish towards the ground, an antenna, a beacon.
+        /// <paramref name="solar"/> adds a brighter pair of wings in front of and behind the first; <paramref name="ion"/>
+        /// adds fuel tanks and a glowing engine at the back.
+        /// </summary>
+        private static WorldSpace.Part[] SatelliteParts(Mesh cube, Mesh cyl, Mesh sph, Color body, Color dish, Color cells, Color frame,
+            bool alive, bool solar, bool ion)
         {
             var parts = new System.Collections.Generic.List<WorldSpace.Part>
             {
@@ -140,6 +172,29 @@ namespace Orbital.View
                 parts.Add(Box(cube, side * 0.72f, 0, 0, 0.78f, 0.016f, 0.36f, frame));
                 for (int c = 0; c < 4; c++)
                     parts.Add(Box(cube, side * (0.42f + c * 0.19f), 0, 0, 0.165f, 0.026f, 0.33f, cells, alive ? 0.05f : 0f));
+                if (!solar) continue;
+                Color bright = alive ? new Color(0.16f, 0.38f, 0.86f) : cells, trim = alive ? new Color(0.92f, 0.72f, 0.34f) : frame;
+                parts.Add(Box(cube, side * 0.52f, 0, 0, 0.03f, 0.03f, 1.16f, trim));
+                parts.Add(Box(cube, side * 0.92f, 0, 0, 0.03f, 0.03f, 1.16f, trim));
+                for (int row = -1; row <= 1; row += 2)
+                {
+                    parts.Add(Box(cube, side * 0.72f, 0, row * 0.42f, 0.78f, 0.016f, 0.36f, trim));
+                    for (int c = 0; c < 4; c++)
+                        parts.Add(Box(cube, side * (0.42f + c * 0.19f), 0, row * 0.42f, 0.165f, 0.026f, 0.33f, bright, alive ? 0.16f : 0f));
+                }
+            }
+            if (ion)
+            {
+                var back = new Vector3(90, 0, 0); // cylinders lie along the flight direction
+                for (int side = -1; side <= 1; side += 2)
+                    parts.Add(Box(sph, side * 0.20f, 0.08f, -0.12f, 0.20f, 0.20f, 0.26f, dish));
+                parts.Add(new WorldSpace.Part(cyl, WorldSpace.TRS(new Vector3(0, 0, -0.31f), back, new Vector3(0.26f, 0.09f, 0.26f)), frame));
+                parts.Add(new WorldSpace.Part(cyl, WorldSpace.TRS(new Vector3(0, 0, -0.43f), back, new Vector3(0.19f, 0.05f, 0.19f)), dish));
+                if (alive)
+                {
+                    parts.Add(new WorldSpace.Part(cyl, WorldSpace.TRS(new Vector3(0, 0, -0.485f), back, new Vector3(0.15f, 0.01f, 0.15f)), Color.white, 1f));
+                    parts.Add(Box(sph, 0, 0, -0.70f, 0.10f, 0.10f, 0.46f, new Color(0.25f, 0.65f, 0.95f), 0.9f));
+                }
             }
             return parts.ToArray();
         }
@@ -168,22 +223,22 @@ namespace Orbital.View
             for (int i = 0; i < list.Count; i++)
             {
                 var o = list[i];
-                var kind = _kinds[(int)o.kind];
+                var kind = KindOf(o);
                 if (kind == null) continue;
                 o.orbit.StateAt(t, k, out Vec3d pd, out Vec3d vd);
                 Vector3 p = WorldSpace.ToUnity(pd), v = WorldSpace.ToUnity(vd);
-                float size = (p - camPos).magnitude * pixel;
+                float distance = (p - camPos).magnitude, size = distance * pixel;
                 if (o.id == heroId) size = Mathf.Max(size, hero);
                 Quaternion rot;
                 switch (o.kind)
                 {
                     case ObjectKind.Satellite:
                         rot = Quaternion.LookRotation(v, p); // panels along the orbit normal, dish to nadir
-                        if (LaunchMods.Has(o.mods, LaunchMod.Shield))
-                            _shield.Add(Matrix4x4.TRS(p, Quaternion.identity, Vector3.one * (size * _shield.scale * 0.35f)));
+                        if (o.ShieldOn) AddShield(p, size, distance);
                         break;
                     case ObjectKind.Rocket:
                         rot = Quaternion.FromToRotation(Vector3.up, v);
+                        if (o.ShieldOn) AddShield(p, size, distance);
                         if (emit && t - o.born < 0.6) _fx.Exhaust(p - v.normalized * size * 0.8f, -v.normalized, size);
                         break;
                     default:
@@ -202,12 +257,11 @@ namespace Orbital.View
                 if (l.phase == 0 && t >= l.t0)
                 {
                     Vector3 p = Trajectory.Ascent(sim, l, t, out Vector3 dir);
-                    float size = (p - camPos).magnitude * pixel;
+                    float distance = (p - camPos).magnitude, size = distance * pixel;
                     if (l.id == heroLaunch) size = Mathf.Max(size, hero);
                     _ascent.Add(Matrix4x4.TRS(p, Quaternion.FromToRotation(Vector3.up, dir), Vector3.one * (size * _ascent.scale)));
                     if (emit && t < l.ascentEnd - l.coast) _fx.Exhaust(p - dir * size * 1.2f, -dir, size * 1.6f); // engines off while coasting
-                    if (LaunchMods.Has(l.mods, LaunchMod.Shield))
-                        _shield.Add(Matrix4x4.TRS(p, Quaternion.identity, Vector3.one * (size * _shield.scale * 0.45f)));
+                    if (LaunchMods.Has(l.mods, LaunchMod.Shield)) AddShield(p, size, distance);
                 }
                 if (l.phase > 0 && LaunchMods.Has(l.mods, LaunchMod.ReusableBooster) && t - l.ascentEnd < Trajectory.BoosterReturnTime)
                 {
@@ -245,7 +299,7 @@ namespace Orbital.View
             }
         }
 
-        /// <summary>Shield bubbles: bright rims, gently pulsing.</summary>
+        /// <summary>Energy shields: bright rims, gently pulsing.</summary>
         private void DrawShields()
         {
             if (_shield.count == 0) return;

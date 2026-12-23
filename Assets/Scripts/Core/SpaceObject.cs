@@ -42,13 +42,21 @@ namespace Orbital.Core
         /// <summary>Fragment characteristic length (m); 0 for intact hardware.</summary>
         public double size;
         public OrbitalElements orbit;
-        /// <summary>Satellites: end-of-life time.</summary>
+        /// <summary>Satellites: end-of-life time at the normal drain rate. Modules that change the drain move it every
+        /// tick, so the real time left is <c>SimulationService.GetLifeLeft</c>.</summary>
         public double expiry;
+        /// <summary>Satellites: full lifespan at launch, normal drain (0 in older saves).</summary>
+        public double lifespan;
+        /// <summary>The player switched this satellite's shield off (it stays fitted).</summary>
+        public bool shieldOff;
         public double born;
         /// <summary>Launch this object came from (rockets), or 0.</summary>
         public int launchId;
 
         public bool IsDebris => kind != ObjectKind.Satellite && kind != ObjectKind.Rocket;
+
+        /// <summary>Carries an energy shield that is switched on.</summary>
+        public bool ShieldOn => !shieldOff && LaunchMods.Has(mods, LaunchMod.Shield);
     }
 
     /// <summary>

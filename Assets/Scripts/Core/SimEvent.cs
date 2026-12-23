@@ -32,6 +32,9 @@ namespace Orbital.Core
         RunawayStarted,
         RunawayEnded,
         UpgradeBought,
+        /// <summary>Satellite modules were fitted in the tracker (value = total cost, value2 = satellites, flags = the
+        /// LaunchMod, id = the satellite when it is a single one, otherwise 0).</summary>
+        ModuleFitted,
         /// <summary>Clean swept a shell (value = debris removed since the last one; pushed about twice a second while held).</summary>
         ManualClean,
         OfflineProgress,

@@ -222,9 +222,13 @@ namespace Orbital.UI
                     _sb.Append("Mass ").Append(o.mass.ToString("0")).Append(" kg");
                     if (o.kind == ObjectKind.Satellite)
                     {
-                        _sb.Append("\nLife left ").Append(Duration(o.expiry - sim.State.simTime));
+                        _sb.Append("\nLife left ").Append(Duration(sim.GetLifeLeft(o)));
                         for (int m = 0; m < LaunchMods.Count; m++)
-                            if (LaunchMods.Has(o.mods, LaunchMods.At(m))) _sb.Append(" · ").Append(LaunchMods.Name(LaunchMods.At(m)));
+                            if (LaunchMods.Has(o.mods, LaunchMods.At(m)))
+                            {
+                                _sb.Append(" · ").Append(LaunchMods.Name(LaunchMods.At(m)));
+                                if (LaunchMods.At(m) == LaunchMod.Shield && !o.ShieldOn) _sb.Append(" (off)");
+                            }
                     }
                     if (o.IsDebris) _sb.Append("\n<color=#FF8A7A>Debris: a collision hazard</color>");
                     break;

@@ -157,7 +157,8 @@ namespace Orbital.View
                     case SimEventType.RecoveryMissed: Limited(Sfx.Denied, 0.6f); break;
                     case SimEventType.RunawayStarted: Limited(Sfx.Alarm, 0.9f); break;
                     case SimEventType.RunawayEnded: Limited(Sfx.Chime, 0.7f, 0.75f); break;
-                    case SimEventType.UpgradeBought: Limited(Sfx.Cash, 0.7f); break;
+                    case SimEventType.UpgradeBought:
+                    case SimEventType.ModuleFitted: Limited(Sfx.Cash, 0.7f); break;
                     case SimEventType.CleanupRevealed: Limited(Sfx.Warning, 0.7f); break;
                 }
             }

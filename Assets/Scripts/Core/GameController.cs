@@ -24,8 +24,28 @@ namespace Orbital.Core
         /// <summary>UI intent: the player is holding Launch, so views show the next launch's trajectory.</summary>
         public bool LaunchPreviewHeld { get; set; }
 
-        /// <summary>UI intent: close-up camera chasing the newest launch (views clear it when there is nothing to show).</summary>
-        public bool LaunchCamOn { get; set; }
+        /// <summary>UI intent: close-up camera chasing the newest launch, or <see cref="WatchedSatellite"/> if one is
+        /// picked (views clear it when there is nothing to show).</summary>
+        public bool LaunchCamOn
+        {
+            get => _launchCamOn;
+            set { _launchCamOn = value; if (!value) WatchedSatellite = -1; }
+        }
+        private bool _launchCamOn;
+
+        /// <summary>UI intent: the satellite tracker is open.</summary>
+        public bool TrackerOpen { get; set; }
+
+        /// <summary>Satellite picked in the tracker for the close-up camera, or -1.</summary>
+        public int WatchedSatellite { get; private set; } = -1;
+
+        /// <summary>Points the close-up camera at a satellite; picking the watched one again goes back to the overview.</summary>
+        public void WatchSatellite(int id)
+        {
+            if (id == WatchedSatellite) { LaunchCamOn = false; return; }
+            _launchCamOn = true;
+            WatchedSatellite = id;
+        }
 
         /// <summary>What the launch cam is watching (for the debug overlay): object id, or the launch id during ascent; -1 if none.</summary>
         public int FollowedObjectId { get; set; } = -1;
@@ -198,6 +218,11 @@ namespace Orbital.Core
         /// <summary>Hold Clean: sweep the selected shell while on.</summary>
         public void SetSweeping(bool on) => Sim.SetSweeping(on);
         public bool BuyUpgrade(int index) => Sim.BuyUpgrade(index);
+        /// <summary>Fits a module to a satellite in orbit, or switches its fitted shield on or off.</summary>
+        public bool UseModule(int satelliteId, LaunchMod mod) => Sim.UseModule(satelliteId, mod);
+        /// <summary>Fits a module to every satellite in a band (-1 = all bands) that lacks it.</summary>
+        public bool FitFleet(int shell, LaunchMod mod) => Sim.FitFleet(shell, mod);
+        public void SetFleetShields(int shell, bool on) => Sim.SetFleetShields(shell, on);
         public void SelectShell(int shell) => Sim.SelectShell(shell);
         public void SelectFamily(int family) => Sim.SelectFamily(family);
         /// <summary>Wipes the save and starts a fresh game (rebuilds the scene objects).</summary>

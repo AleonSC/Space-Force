@@ -99,12 +99,14 @@ namespace Orbital.Core
         public double autoLaunchBaseInterval = 6;
 
         [Header("Launch mods (cost = fraction of the base launch cost)")]
-        public double shieldCost = 0.5;
+        public double shieldCost = 0.25;
         [Tooltip("Chance a shielded satellite or rocket survives a debris hit.")]
         public double shieldSatelliteSaveChance = 0.6;
         public double reusableBoosterCost = 0.25;
         public double stageDisposalCost = 0.15;
         public double deorbitKitCost = 0.2;
+        public double solarPanelsCost = 0.3;
+        public double ionDriveCost = 0.2;
         [Tooltip("Rideshare: satellites carried by one launch.")]
         public int rideshareSatellites = 3;
         public double rideshareCost = 0.8;
@@ -112,6 +114,14 @@ namespace Orbital.Core
         public double rideshareLifespan = 0.6;
         [Tooltip("Small untracked debris a rideshare dispenser sheds at deployment (springs, adapters, covers).")]
         public double rideshareDebris = 2;
+
+        [Header("Satellite modules (how fast lifespan runs down; the factors multiply)")]
+        [Tooltip("Lifespan drain while the energy shield is on.")]
+        public double shieldDrain = 1.5;
+        [Tooltip("Lifespan drain with extra solar panels.")]
+        public double solarPanelsDrain = 0.7;
+        [Tooltip("Lifespan drain with an ion drive.")]
+        public double ionDriveDrain = 0.8;
 
         [Header("Satellites")]
         [Tooltip("Small untracked debris shed when a satellite dies without deorbit tech (the dead bus itself stays tracked).")]
@@ -209,6 +219,8 @@ namespace Orbital.Core
                 case LaunchMod.StageDisposal: return stageDisposalCost;
                 case LaunchMod.DeorbitKit: return deorbitKitCost;
                 case LaunchMod.Rideshare: return rideshareCost;
+                case LaunchMod.SolarPanels: return solarPanelsCost;
+                case LaunchMod.IonDrive: return ionDriveCost;
                 default: return 0;
             }
         }

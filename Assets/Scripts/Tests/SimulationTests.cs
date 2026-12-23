@@ -744,5 +744,139 @@ namespace Orbital.Tests
                 Assert.AreEqual(o.born + cfg.shells[0].satelliteLifespan * cfg.rideshareLifespan, o.expiry, 1.0, "smallsats die young");
             }
         }
+
+        // ------------------------------------------------------------------ satellite modules
+
+        /// <summary>One MEO satellite (no drag, no debris) with the given modules.</summary>
+        private static void OneSatellite(GameState s, int mods, double life = 100)
+        {
+            var el = new OrbitalElements { a = 4.17, e = 0, i = 0.5, raan = 0, argp = 0, m0 = 0, epoch = 0 };
+            s.objects.Add(new SpaceObject { id = 1, kind = ObjectKind.Satellite, orbit = el, shell = 1, mass = 500,
+                radius = 0.003, lifespan = life, expiry = life, born = -10, mods = mods });
+            s.nextId = 100;
+        }
+
+        [Test]
+        public void Shield_BurnsLifeFaster_SolarAndIonOffsetIt()
+        {
+            const int Shield = (int)LaunchMod.Shield, Solar = (int)LaunchMod.SolarPanels, Ion = (int)LaunchMod.IonDrive;
+            double Lifetime(int mods)
+            {
+                var sim = NewSim(TestConfigs.Default(), s => OneSatellite(s, mods));
+                double promised = sim.GetLifeLeft(sim.State.objects[0]);
+                while (sim.GetSatelliteCount(1) > 0 && sim.State.simTime < 1000) sim.Tick();
+                Assert.AreEqual(promised, sim.State.simTime, 0.3, "the life shown is the life it gets");
+                return sim.State.simTime;
+            }
+            var cfg = TestConfigs.Default();
+            double plain = Lifetime(0);
+            Assert.AreEqual(100, plain, 0.3);
+            Assert.AreEqual(100 / cfg.shieldDrain, Lifetime(Shield), 0.3);
+            Assert.Greater(Lifetime(Solar), plain, "solar panels on their own extend life");
+            Assert.Greater(Lifetime(Shield | Solar), Lifetime(Shield), "solar panels offset part of the shield");
+            Assert.GreaterOrEqual(Lifetime(Shield | Solar | Ion), plain, "with the ion drive too, the shield is fully offset");
+            UnityEngine.Object.DestroyImmediate(cfg);
+        }
+
+        [Test]
+        public void UseModule_FitsForMoney_ThenSwitchesTheShieldForFree()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => OneSatellite(s, 0));
+            var sat = sim.State.objects[0];
+            double cost = sim.GetModuleCost(sat, LaunchMod.Shield);
+            Assert.Greater(cost, 0);
+
+            sim.State.money = cost * 0.5;
+            Assert.IsFalse(sim.UseModule(1, LaunchMod.Shield), "not enough money");
+            Assert.AreEqual(0, sat.mods);
+
+            sim.State.money = 1e6;
+            Assert.IsTrue(sim.UseModule(1, LaunchMod.Shield));
+            Assert.AreEqual(1e6 - cost, sim.State.money, 1e-6);
+            Assert.IsTrue(sat.ShieldOn);
+            Assert.AreEqual(_config.shieldDrain, sim.GetDrain(sat), 1e-12);
+
+            Assert.IsTrue(sim.UseModule(1, LaunchMod.Shield), "off");
+            Assert.IsFalse(sat.ShieldOn);
+            Assert.AreEqual(1, sim.GetDrain(sat), 1e-12, "a shield that is off costs no life");
+            Assert.IsTrue(sim.UseModule(1, LaunchMod.Shield), "on again");
+            Assert.AreEqual(1e6 - cost, sim.State.money, 1e-6, "switching is free");
+
+            Assert.IsTrue(sim.UseModule(1, LaunchMod.SolarPanels));
+            double money = sim.State.money;
+            Assert.IsFalse(sim.UseModule(1, LaunchMod.SolarPanels), "solar panels are fitted once");
+            Assert.AreEqual(money, sim.State.money);
+            Assert.IsFalse(sim.UseModule(1, LaunchMod.ReusableBooster), "not a satellite module");
+            Assert.IsFalse(sim.UseModule(77, LaunchMod.Shield), "no such satellite");
+        }
+
+        [Test]
+        public void ShieldSwitchedOff_StopsNothing()
+        {
+            var cfg = TestConfigs.Default();
+            cfg.shieldSatelliteSaveChance = 1;
+            var sim = NewSim(cfg, s =>
+            {
+                s.shells[0].untracked[0] = s.shells[0].untracked[2] = 4000;
+                for (int i = 0; i < 100; i++)
+                    s.objects.Add(new SpaceObject { id = i + 1, kind = ObjectKind.Satellite, shell = 0, mass = 500, radius = 0.008, expiry = 1e9, born = -10,
+                        mods = (int)LaunchMod.Shield, shieldOff = i < 50,
+                        orbit = new OrbitalElements { a = 1.12, e = 0, i = 0.5, raan = i * 0.3, argp = 0, m0 = i, epoch = 0 } });
+                s.nextId = 200;
+            });
+            sim.Advance(20);
+            int off = 0, on = 0;
+            foreach (var o in sim.State.objects)
+                if (o.kind == ObjectKind.Satellite) { if (o.shieldOff) off++; else on++; }
+            Assert.AreEqual(50, on, "every shield that is on holds");
+            Assert.Less(off, 50, "the others are lost to debris");
+        }
+
+        [Test]
+        public void Fleet_FitsEverySatelliteInTheBand_AndSwitchesAllShields()
+        {
+            var sim = NewSim(TestConfigs.Default());
+            sim.Launch(0);
+            sim.Advance(10);
+            sim.ToggleLaunchMod(LaunchMod.Rideshare);
+            sim.Launch(0);
+            sim.Advance(10);
+            int sats = sim.GetSatelliteCount(0);
+            Assert.AreEqual(1 + _config.rideshareSatellites, sats);
+
+            double cost = sim.GetFleetModuleCost(0, LaunchMod.Shield, out int missing), sum = 0;
+            foreach (var o in sim.State.objects) if (o.kind == ObjectKind.Satellite) sum += sim.GetModuleCost(o, LaunchMod.Shield);
+            Assert.AreEqual(sats, missing);
+            Assert.AreEqual(sum, cost, 1e-6, "the fleet price is the sum of the single prices");
+            Assert.IsFalse(sim.FitFleet(1, LaunchMod.Shield), "nothing to fit in an empty band");
+
+            double money = sim.State.money;
+            Assert.IsTrue(sim.FitFleet(-1, LaunchMod.Shield));
+            Assert.AreEqual(money - cost, sim.State.money, 1e-3);
+            Assert.AreEqual(sats, sim.CountShields(-1, out int on));
+            Assert.AreEqual(sats, on);
+            sim.SetFleetShields(0, false);
+            sim.CountShields(0, out on);
+            Assert.AreEqual(0, on);
+            Assert.IsFalse(sim.FitFleet(0, LaunchMod.Shield), "all fitted already");
+        }
+
+        [Test]
+        public void NewLaunches_CarryTheChosenModules()
+        {
+            var sim = NewSim(TestConfigs.Default());
+            double cost = sim.GetLaunchCost(0);
+            sim.ToggleLaunchMod(LaunchMod.Shield);
+            sim.ToggleLaunchMod(LaunchMod.SolarPanels);
+            Assert.AreEqual(cost * (1 + _config.shieldCost + _config.solarPanelsCost), sim.GetLaunchCost(0), 1e-9);
+            sim.Launch(0);
+            sim.Advance(10);
+            SpaceObject sat = null;
+            foreach (var o in sim.State.objects) if (o.kind == ObjectKind.Satellite) sat = o;
+            Assert.IsTrue(sat.ShieldOn);
+            Assert.IsTrue(LaunchMods.Has(sat.mods, LaunchMod.SolarPanels));
+            Assert.Greater(sim.GetLifeFraction(sat), 0.9);
+            Assert.LessOrEqual(sim.GetLifeFraction(sat), 1);
+        }
     }
 }

@@ -6,7 +6,7 @@ namespace Orbital.UI
     public enum Icon
     {
         Rocket, Satellite, Debris, Orbit, Camera, Asteroid, Menu, Coin, Shield, Sweep, Auto, Target, Radar, Warning,
-        Lost, Booster, Disposal, Parachute, Rideshare, Clock, Thruster, Formation, List, Laser, Net, Tug, Recycle, Gauge, Star, Check
+        Lost, Booster, Disposal, Parachute, Rideshare, Clock, Thruster, Formation, List, Laser, Net, Tug, Recycle, Gauge, Star, Check, Solar
     }
 
     /// <summary>The interface's line icons, drawn once at runtime from distance fields (no image files).</summary>
@@ -121,6 +121,11 @@ namespace Orbital.UI
                     return ((q.x - tip.x) * -e.y + (q.y - tip.y) * e.x) / e.magnitude;
                 }
                 case Icon.Check: return Min(Line(p, -0.6f, 0f, -0.16f, -0.44f, 0.12f), Line(p, -0.16f, -0.44f, 0.62f, 0.48f, 0.12f));
+                case Icon.Solar: // a panel of cells under the sun
+                {
+                    float cells = Min(Line(p, -0.86f, -0.1f, 0.86f, -0.1f, 0.05f), Line(p, -0.29f, 0.3f, -0.29f, -0.5f, 0.05f), Line(p, 0.29f, 0.3f, 0.29f, -0.5f, 0.05f));
+                    return Min(Frame(p, 0f, -0.1f, 0.8f, 0.42f), cells, Line(p, 0f, -0.52f, 0f, -0.86f), Disc(p, 0f, 0.74f, 0.14f));
+                }
                 default: return Disc(p, 0f, 0f, 0.5f);
             }
         }
