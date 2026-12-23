@@ -13,9 +13,11 @@ namespace Orbital.UI
     /// </summary>
     public sealed class RecoveryPanel
     {
-        public const float Width = 520f, Height = 282f;
-        private const float Pad = 16f, Inner = Width - Pad * 2, CardH = 78f, BarW = Inner - 8;
+        /// <summary>Height of the whole panel; the caller provides the heading in the top <see cref="Top"/> units.</summary>
+        public const float Height = 280f;
+        private const float Top = 56f, Pad = 16f, FlightTop = Top + 68f, CardH = 78f;
 
+        private readonly float _barWidth;
         private readonly GameController _controller;
         private readonly RectTransform _root;
         private readonly BufferedText _target, _status, _sendLabel;
@@ -29,39 +31,33 @@ namespace Orbital.UI
 
         private SimulationService Sim => _controller.Sim;
 
-        /// <summary>Anchored to the bottom-right of the screen, <paramref name="right"/> px in and <paramref name="bottom"/> px up.</summary>
-        public RecoveryPanel(RectTransform parent, GameController controller, float right, float bottom)
+        /// <summary>Fills <paramref name="panel"/> (<paramref name="width"/> wide) below its heading.</summary>
+        public RecoveryPanel(RectTransform panel, float width, GameController controller)
         {
             _controller = controller;
-            _root = UIFactory.Glass("RecoveryPanel", parent).rectTransform;
-            UIFactory.Pin(_root, new Vector2(1, 0), -right, bottom, Width, Height);
-
-            UIFactory.Place(UIFactory.Glyph("Icon", _root, Icon.Asteroid, UIFactory.Gold).rectTransform, 18, 13, 20, 20);
-            var title = UIFactory.Label("Title", _root, "ASTEROID MINING", 14);
-            title.color = UIFactory.TextColor;
-            UIFactory.Place(title.rectTransform, 48, 14, 220, 20);
-            var hint = UIFactory.Text("Hint", _root, 13, UIFactory.LabelColor, TextAlignmentOptions.TopRight, "[M] closes");
-            UIFactory.Place(hint.rectTransform, Width - 176, 15, 160, 20);
+            _root = panel;
+            float inner = width - Pad * 2;
+            _barWidth = inner - 8;
 
             // The asteroid (arrows appear when there is more than one).
             var strip = UIFactory.Plate("Target", _root, UIFactory.SegmentColor);
-            UIFactory.Place(strip.rectTransform, Pad, 42, Inner, 58);
-            _target = new BufferedText(UIFactory.Text("Text", strip.transform, 16, UIFactory.TextColor, TextAlignmentOptions.Center), 384);
+            UIFactory.Place(strip.rectTransform, Pad, Top, inner, 58);
+            _target = new BufferedText(UIFactory.Text("Text", strip.transform, 15.5f, UIFactory.TextColor, TextAlignmentOptions.Center), 384);
             UIFactory.Stretch(_target.Target.rectTransform, 44, 2, 44, 2);
             var arrows = UIFactory.Rect("Arrows", strip.transform);
             UIFactory.Stretch(arrows);
             _arrows = arrows.gameObject;
             Arrow(arrows, "<", 8, -1);
-            Arrow(arrows, ">", Inner - 41, 1);
+            Arrow(arrows, ">", inner - 41, 1);
 
             _status = new BufferedText(UIFactory.Text("Status", _root, 15, UIFactory.DimTextColor, TextAlignmentOptions.Center), 256);
-            UIFactory.Place(_status.Target.rectTransform, Pad, 110, Inner, 100);
+            UIFactory.Place(_status.Target.rectTransform, Pad, FlightTop, inner, 100);
 
             // Pick a flight.
             var pick = UIFactory.Rect("Pick", _root);
-            UIFactory.Place(pick, Pad, 110, Inner, Height - 110);
+            UIFactory.Place(pick, Pad, FlightTop, inner, Height - FlightTop);
             _pickGroup = pick.gameObject;
-            float cardW = (Inner - 10) / 2;
+            float cardW = (inner - 10) / 2;
             for (int i = 0; i < 2; i++)
             {
                 var priority = (MissionPriority)i;
@@ -69,13 +65,13 @@ namespace Orbital.UI
                 UIFactory.Place(_cards[i].rectTransform, i * (cardW + 10), 0, cardW, CardH);
                 _cardBorders[i] = UIFactory.Border(_cards[i], UIFactory.LineColor);
                 var text = UIFactory.Text("Text", _cards[i].transform, 14, UIFactory.TextColor, TextAlignmentOptions.MidlineLeft);
-                UIFactory.Stretch(text.rectTransform, 14, 4, 8, 4);
+                UIFactory.Stretch(text.rectTransform, 11, 4, 2, 4);
                 _cardText[i] = new BufferedText(text, 256);
             }
 
             _send = UIFactory.Button("SendShip", pick, UIFactory.Amber, () => _controller.LaunchRecovery(), out var bg);
             UIFactory.Shade(bg, new Color(1.25f, 1.25f, 1.25f), new Color(0.88f, 0.7f, 0.55f));
-            UIFactory.Place(bg.rectTransform, 0, CardH + 12, Inner, 52);
+            UIFactory.Place(bg.rectTransform, 0, CardH + 10, inner, 50);
             _sendCooldown = UIFactory.Cover(bg.transform, UIFactory.Hex(0x1A0D04, 0.72f));
             UIFactory.Border(bg, UIFactory.Hex(0xFFE0A8, 0.8f));
             var label = UIFactory.Display("Label", bg.transform, 18, UIFactory.Ink, TextAlignmentOptions.Center);
@@ -84,16 +80,14 @@ namespace Orbital.UI
 
             // Follow the ship.
             var track = UIFactory.Rect("Track", _root);
-            UIFactory.Place(track, Pad, 110, Inner, Height - 110);
+            UIFactory.Place(track, Pad, FlightTop, inner, Height - FlightTop);
             _trackGroup = track.gameObject;
             _trackText = new BufferedText(UIFactory.Text("Text", track, 17, UIFactory.TextColor, TextAlignmentOptions.Center), 256);
-            UIFactory.Place(_trackText.Target.rectTransform, 0, 10, Inner, 70);
+            UIFactory.Place(_trackText.Target.rectTransform, 0, 10, inner, 70);
             var bar = UIFactory.Panel("Bar", track, UIFactory.TrackColor, UITheme.Pill);
-            UIFactory.Place(bar.rectTransform, 4, 96, BarW, 8);
+            UIFactory.Place(bar.rectTransform, 4, 96, _barWidth, 8);
             _progress = UIFactory.Panel("Fill", bar.transform, UIFactory.Gold, UITheme.Pill).rectTransform;
             UIFactory.Place(_progress, 0, 0, 8, 8);
-
-            _root.gameObject.SetActive(false);
         }
 
         private void Arrow(RectTransform parent, string text, float x, int dir)
@@ -107,15 +101,11 @@ namespace Orbital.UI
 
         private static void GameAudioClick() => View.GameAudio.Play(View.Sfx.Click, 0.5f);
 
-        public bool Visible => _root.gameObject.activeSelf;
-
         // ------------------------------------------------------------------ per frame
 
         public void Update(float dt)
         {
-            bool open = _controller.RecoveryMode;
-            if (Visible != open) _root.gameObject.SetActive(open);
-            if (!open) return;
+            if (!_controller.RecoveryMode) return;
             if (GameInput.Down(KeyCode.Tab)) _controller.CycleRecoveryTarget(1);
             if (GameInput.Down(KeyCode.N))
                 _controller.RecoveryPriority = _controller.RecoveryPriority == MissionPriority.Cheapest ? MissionPriority.Fastest : MissionPriority.Cheapest;
@@ -132,7 +122,7 @@ namespace Orbital.UI
 
         public void Refresh()
         {
-            if (!Visible) return;
+            if (!_controller.RecoveryMode) return;
             var sim = Sim;
             var state = sim.State;
             double now = state.simTime;
@@ -219,7 +209,7 @@ namespace Orbital.UI
             s.Append("</color></size>");
             _trackText.Commit();
             double from = System.Math.Min(l.t0, now), done = (now - from) / System.Math.Max(1, l.landTime - from);
-            _progress.sizeDelta = new Vector2(Mathf.Lerp(8f, BarW, Mathf.Clamp01((float)done)), 8);
+            _progress.sizeDelta = new Vector2(Mathf.Lerp(8f, _barWidth, Mathf.Clamp01((float)done)), 8);
         }
 
         /// <summary>"450 m" or "2.3 km".</summary>

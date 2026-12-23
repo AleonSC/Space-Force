@@ -9,15 +9,16 @@ The world is 3D with real orbital mechanics: every tracked object flies its own 
 2. Press **Play** in any scene, including the default empty one. `Bootstrap` builds the camera, simulation, views and UI at runtime.
 
 Controls:
+- **H**: slide every panel off its edge for a clear view, or bring them all back. Click a panel's tab to move just that one. Remembered between sessions.
 - **Space**: Launch. Hold it (or hold the button) to preview the flight; release to launch, Esc or drag off to cancel.
 - **C** (hold, or hold the SWEEP button): sweep small debris from the selected band, paid per second; every 2 s of sweeping also pushes one tracked object into reentry. **1–3**: select the band. **P**: cycle the orbit plane. **A** (or the AUTO button): switch the auto-launcher on/off once unlocked.
-- **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. During the climb an overlay shows time, altitude, speed and g-force; after it, the orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
+- **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. During the climb a telemetry panel (bottom right) shows time, altitude, speed and g-force; after it, the orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
 - **T** (or the speed button): game speed x1, x2, x4, x8.
 - **S** (or TRACKER): satellite tracker, in place of the upgrades panel. Lists every working satellite with the lifespan it has left, and fits or switches its modules (see *Satellite modules*). Click a satellite to watch it up close; click it again (or Esc) to go back.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
 - **M** (or MINING): asteroid mining. Shows the asteroid (**Tab** for the next one) and two ready-made flights to it, the cheapest and the fastest (**N** swaps). **Enter** (or SEND SHIP) sends the ship. It waits for its launch window, flies there, loads ore and lands with the money; the panel follows it all the way.
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
-- **Date** (top centre): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
+- **Date** (top bar): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
 - **V**: mute or unmute sound (remembered).
 - **Drag**: orbit the camera freely around the planet (any direction, over the poles). **Scroll**: zoom. **R**: reset the view.
 
@@ -27,7 +28,7 @@ Controls:
 - **Money counter**: rolls towards the real figure, punches on income, flashes red on spends. A launch you can't afford shakes the button.
 - **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, ore landings and runaway.
 - **Danger**: as a band nears runaway, its ring throbs, the edges of the view pulse red and a heartbeat speeds up. Banners warn when a band becomes crowded and again when it nears a cascade.
-- **Milestones**: a "next goal" strip under the date (satellite counts, new bands, money earned, asteroids, clean busy bands). Reaching one plays a fanfare banner. They are cosmetic, with no rewards, so balance is unchanged.
+- **Milestones**: a "next goal" strip above the mission log (satellite counts, new bands, money earned, asteroids, clean busy bands). Reaching one plays a fanfare banner. They are cosmetic, with no rewards, so balance is unchanged.
 
 ### Manual editor steps
 - If you made `Assets/Resources/GameConfig.asset` with an earlier version, delete or recreate it (**Tools > Orbital > Create GameConfig Asset**). An old asset keeps the old balance values, which override the new defaults.
@@ -36,6 +37,7 @@ Controls:
 ### Look
 - **Scene**: day and night Earth with city lights, clouds and scattering atmosphere, Milky Way sky, satellite trails, and a post stack (HDR bloom, tone mapping, vignette, grain) in `Assets/Resources/Orbital/Shaders`.
 - **Interface**: frosted-glass panels over the live scene. The canvas is 1920x1080 at 16:9 and grows on wider or taller screens, so panels never overlap.
+- **Panels** (`Drawer`): all docked to an edge, leaving the middle clear. A hidden panel leaves a tab with its key figure (money, worst risk, affordable upgrades, launch cost), and the planet recentres and grows into the space. Hover a dock button for its full effect (`Tip`).
 - **Fonts**: Chakra Petch and Saira Semi Condensed, both under the SIL Open Font License (texts next to the fonts in `Assets/Resources/Orbital/Fonts`).
 - **Render pipeline**: Unity 6.7 still supports the built-in pipeline but marks it deprecated. Moving to URP would mean porting the shaders and `PostFx`.
 
@@ -51,7 +53,7 @@ Assets/Scripts/
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
                LaunchPreview, RecoveryPreview, AsteroidView, Trajectory, WorldSpace, ViewColors
-  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
+  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, Drawer (panels that slide off their edge), Tip (tooltips), PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
                FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings)
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space)
   Tests/       PhysicsTests, SimulationTests, SaveSystemTests, GameCalendarTests (EditMode)
@@ -91,7 +93,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
   - *Deorbit Kit*: the satellite burns into the atmosphere at end of life.
   - *Rideshare*: three smallsats per launch for +80%, so each satellite costs about 40% less. The catch: they live 0.6× as long and the dispenser leaves 2 extra small debris.
 
-  Each add-on button shows its live effect on the selected band (debris per launch, without → with).
+  Hover an add-on button for its live effect on the selected band (debris per launch, without → with).
 - **Satellite modules** (in the satellite tracker, per satellite, for a whole band, or for new launches). They change the satellite's model, and how fast its lifespan runs down; the factors multiply (`GameConfig`, Satellite modules section):
   - *Debris Shield*: an energy bubble that stops 80% of debris hits, but burns lifespan 1.25x as fast while it is on. Once fitted it switches on and off for free.
   - *Solar Panels*: two more pairs of wings, lifespan x0.7 as fast, +25% income.
@@ -100,7 +102,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
   Fitting costs what the module adds to a launch at that moment (+15%, +30%, +20%). A shield picked for new launches also protects the rocket on its way up.
 - **Asteroids**: 300 m to 10 km wide, one every 7–14 minutes, and they stay 10–15 minutes. Nearly all orbit far beyond GEO (at least 57,000 km up); about 1 in 20 swings down among the satellites. Small ones are the most common, as in space.
 - **Mining missions**: the planner tries every meeting time and flies the real thing: lift-off when the pad is under the right plane, a coast, half a transfer orbit that ends exactly at the asteroid, a burn to match its speed, and a burn home. The price follows the rocket equation. Ore pays by asteroid size and by your income at launch, so missions stay worth it all game. Only debris can stop a ship.
-- **Auto-launcher**: skips launches that would not earn back at least twice their price, and shows "full: low profit".
+- **Auto-launcher**: skips launches that would not earn back at least twice their price, and shows "waiting".
 - **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. *Clean Separation* cuts launch debris and catches fairings for reuse. *Salvage Contracts* refund 25% of all cleanup spending per level and pay a bounty for every object cleanup pulls down (bigger in hot bands).
 - **Risk**: `1 - exp(-hit rate × lifespan)`, the chance that a satellite is lost before it expires.
 - **The core tension: greed vs. sustainability.**

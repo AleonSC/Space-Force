@@ -19,7 +19,6 @@ namespace Orbital.UI
     {
         private const double IntegratorStep = 0.005;
 
-        private readonly GameObject _root;
         private readonly BufferedText _text;
 
         // Baselines for the followed object; reset when it changes or is re-orbited (burn, insertion, drag).
@@ -31,15 +30,14 @@ namespace Orbital.UI
         private OrbitalElements _kepler; // pure two-body elements from the same start
         private double _maxDeviation;
 
-        public FollowDebugPanel(RectTransform canvas, float xOffset)
+        /// <summary>Whether there is something to show: the launch cam has a target.</summary>
+        public bool Active { get; private set; }
+
+        public FollowDebugPanel(RectTransform panel)
         {
-            var panel = UIFactory.Glass("FollowDebug", canvas, UITheme.Cut.Large, false).rectTransform;
-            UIFactory.Pin(panel, new Vector2(0.5f, 1), xOffset, -186, 470, 150); // below the top bar and the date plate
-            var t = UIFactory.Text("Text", panel, 15, UIFactory.TextColor);
-            UIFactory.Stretch(t.rectTransform, 20, 14, 14, 10);
+            var t = UIFactory.Text("Text", panel, 14, UIFactory.TextColor);
+            UIFactory.Stretch(t.rectTransform, 18, 14, 12, 8);
             _text = new BufferedText(t, 1024);
-            _root = panel.gameObject;
-            _root.SetActive(false);
         }
 
         /// <summary>10 Hz.</summary>
@@ -47,7 +45,7 @@ namespace Orbital.UI
         {
             // Watching a satellite from the tracker: its row has what matters, so keep the view clear.
             bool show = controller.LaunchCamOn && controller.WatchedSatellite < 0 && (controller.FollowedObjectId >= 0 || controller.FollowedLaunchId >= 0);
-            if (_root.activeSelf != show) _root.SetActive(show);
+            Active = show;
             if (!show) { _id = -1; return; }
 
             var sim = controller.Sim;

@@ -37,6 +37,7 @@ namespace Orbital.UI
         private readonly HashSet<int> _listed = new HashSet<int>();
         private readonly Dictionary<int, SpaceObject> _live = new Dictionary<int, SpaceObject>();
         private int _band = -1; // -1 = every band
+        private bool _wasOpen;
 
         private SimulationService Sim => _controller.Sim;
 
@@ -116,7 +117,6 @@ namespace Orbital.UI
 
             _empty = UIFactory.Text("Empty", _viewport, 14, UIFactory.LabelColor, TextAlignmentOptions.Center, "No working satellites here.\nLaunch one to see it on the tracker.");
             UIFactory.Stretch(_empty.rectTransform);
-            _panel.gameObject.SetActive(false);
         }
 
         // ------------------------------------------------------------------ commands
@@ -150,16 +150,13 @@ namespace Orbital.UI
 
         // ------------------------------------------------------------------ per frame
 
-        /// <summary>Follows the open state, sizes the panel to its list and keeps the rows under the scroll position.
+        /// <summary>Sizes the panel to its list and keeps the rows under the scroll position.
         /// <paramref name="space"/> is the tallest it may be.</summary>
         public void Update(float dt, float space)
         {
             bool open = _controller.TrackerOpen;
-            if (_panel.gameObject.activeSelf != open)
-            {
-                _panel.gameObject.SetActive(open);
-                if (open) { _ids.Clear(); Refresh(); }
-            }
+            if (open && !_wasOpen) { _ids.Clear(); Refresh(); }
+            _wasOpen = open;
             if (!open) return;
 
             float list = _ids.Count == 0 ? 70f : _ids.Count * RowStep - (RowStep - RowHeight);
@@ -176,7 +173,7 @@ namespace Orbital.UI
         /// <summary>10 Hz: the list and every figure.</summary>
         public void Refresh()
         {
-            if (!_panel.gameObject.activeSelf) return;
+            if (!_controller.TrackerOpen) return;
             var sim = Sim;
             var state = sim.State;
 

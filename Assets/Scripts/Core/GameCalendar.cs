@@ -32,11 +32,14 @@ namespace Orbital.Core
         }
 
         /// <summary>Writes e.g. "04 OCT 1957  19:28 UTC".</summary>
-        public static CharBuffer Append(CharBuffer b, DateTime d)
-        {
-            Two(b, d.Day).Append(' ').Append(Months[d.Month - 1]).Append(' ').AppendInt(d.Year).Append("  ");
-            return Two(Two(b, d.Hour).Append(':'), d.Minute).Append(" UTC");
-        }
+        public static CharBuffer Append(CharBuffer b, DateTime d) => AppendTime(AppendDay(b, d).Append("  "), d);
+
+        /// <summary>Writes e.g. "04 OCT 1957".</summary>
+        public static CharBuffer AppendDay(CharBuffer b, DateTime d) =>
+            Two(b, d.Day).Append(' ').Append(Months[d.Month - 1]).Append(' ').AppendInt(d.Year);
+
+        /// <summary>Writes e.g. "19:28 UTC".</summary>
+        public static CharBuffer AppendTime(CharBuffer b, DateTime d) => Two(Two(b, d.Hour).Append(':'), d.Minute).Append(" UTC");
 
         private static CharBuffer Two(CharBuffer b, int v) => b.Append((char)('0' + v / 10)).Append((char)('0' + v % 10));
     }
