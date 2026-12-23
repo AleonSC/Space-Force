@@ -137,10 +137,20 @@ namespace Orbital.Simulation
             return l;
         }
 
-        private LaunchRecord FlightThrough(Vec3d burn, double apogee, double meet, int way, LaunchRecord previous)
+        /// <summary>
+        /// A flight with its transfer burn in direction <paramref name="burn"/>, at its apogee at time <paramref name="meet"/>. With a
+        /// <paramref name="meetRadius"/> it is there on the way up instead, opposite <paramref name="burn"/>, and burns earlier.
+        /// </summary>
+        private LaunchRecord FlightThrough(Vec3d burn, double apogee, double meet, int way, LaunchRecord previous, double meetRadius = 0)
         {
             double parkingRate = 2 * Math.PI / ParkingPeriod;
-            double climb = OrbitMath.Period(0.5 * (Config.parkingRadius + apogee), _k) * 0.5;
+            double a = 0.5 * (Config.parkingRadius + apogee), climb = OrbitMath.Period(a, _k) * 0.5, early = 0;
+            if (meetRadius > 0)
+            {
+                var path = new OrbitalElements { a = a, e = apogee / a - 1, meanMotion = Math.PI / climb };
+                climb -= OrbitMath.TimeFromApoapsis(path, meetRadius);
+                early = Math.PI - OrbitMath.TrueAnomaly(path.a, path.e, meetRadius);
+            }
             if (previous != null)
             {
                 climb = previous.arrivalTime - previous.ascentEnd;
@@ -159,7 +169,7 @@ namespace Orbital.Simulation
                 if (sin < 0.02) return null; // straight above or below the pad: any plane would do
                 normal = cross * (way / sin);
                 downrange = AscentDownrange(Math.Acos(Math.Max(-1, Math.Min(1, normal.z))));
-                double turn = Math.Atan2(sin * way, Vec3d.Dot(site, burn)) - downrange;
+                double turn = Math.Atan2(sin * way, Vec3d.Dot(site, burn)) + early - downrange;
                 if (it == 0) angle = turn < 0 ? turn + 2 * Math.PI : turn;
                 else angle += Kepler.Wrap(turn - angle); // the same revolution as before
                 double next = burnTime - Config.ascentTime - angle / parkingRate;
@@ -173,7 +183,7 @@ namespace Orbital.Simulation
             double u0 = Math.Atan2(Vec3d.Dot(site, Vec3d.Cross(normal, node)), Vec3d.Dot(site, node));
             var l = new LaunchRecord
             {
-                t0 = t0, raan = raan, inclination = inc, perigeeU = u0 + downrange, apogeeRadius = apogee,
+                t0 = t0, raan = raan, inclination = inc, perigeeU = u0 + downrange, apogeeRadius = apogee, meetRadius = meetRadius,
                 shell = BandOf(apogee), family = FamilyOf(0, inc), mods = State.launchMods & MissionMods
             };
             CoastTo(l, l.perigeeU + angle);

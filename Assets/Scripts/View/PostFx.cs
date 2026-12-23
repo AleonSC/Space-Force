@@ -75,7 +75,7 @@ namespace Orbital.View
             var mat = Mat;
             mat.SetFloat(Fade, _fade * _fade * (3f - 2f * _fade));
             mat.SetFloat(Defocus, _defocus);
-            mat.SetFloat(Fringe, 0.004f + 0.05f * Kick * Kick);
+            mat.SetFloat(Fringe, 0.0022f + 0.05f * Kick * Kick);
             mat.SetVector(Sun, SunOnScreen());
             mat.SetVector(Centre, ViewCentre);
             mat.SetVector(Alarm, AlarmTint);

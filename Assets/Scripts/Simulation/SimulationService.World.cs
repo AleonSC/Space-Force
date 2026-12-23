@@ -46,6 +46,7 @@ namespace Orbital.Simulation
         private void InitWorld()
         {
             _k = Config.Physics;
+            Moon = new MoonOrbit(_k);
             _bp = Config.Breakup;
             _familyCount = Config.FamilyCount;
             int n = State.shells.Length;
@@ -271,7 +272,9 @@ namespace Orbital.Simulation
         private void Schedule(LaunchRecord l)
         {
             l.ascentEnd = l.t0 + Config.ascentTime + l.coast;
-            double transfer = Math.PI / TransferOrbit(l).meanMotion;
+            var orbit = TransferOrbit(l);
+            double transfer = Math.PI / orbit.meanMotion;
+            if (l.meetRadius > 0) transfer -= OrbitMath.TimeFromApoapsis(orbit, l.meetRadius);
             l.fairingTime = l.ascentEnd + transfer * Config.fairingJettisonAt;
             l.arrivalTime = l.ascentEnd + transfer;
         }
@@ -324,10 +327,11 @@ namespace Orbital.Simulation
         /// <summary>Launch site position at time t (it rotates with the Earth).</summary>
         public Vec3d SitePosition(double t) => OrbitMath.SitePosition(Config.LaunchLatitude, 0, t, _k);
 
-        /// <summary>The orbit the first stage of a launch is left on.</summary>
+        /// <summary>The orbit the first stage of a launch is left on: the transfer orbit, or the parking orbit if the upper stage
+        /// does the burn (to the Moon).</summary>
         public OrbitalElements BoosterOrbit(LaunchRecord l)
         {
-            TransferOrbit(l).StateAt(l.ascentEnd, _k, out Vec3d p, out Vec3d v);
+            (l.IsLunar ? ParkingOrbit(l) : TransferOrbit(l)).StateAt(l.ascentEnd, _k, out Vec3d p, out Vec3d v);
             return OrbitalElements.FromState(p, v - v.Normalized * StagePush, l.ascentEnd, _k);
         }
 
@@ -405,9 +409,15 @@ namespace Orbital.Simulation
                     Push(SimEventType.StageSeparation, l.shell, 0, 0, l.mods, l.id, boosterId, _pos[IndexOf(rocket.id)]);
                 }
                 int ri = l.phase > 0 ? IndexOf(l.rocketId) : -1;
-                if (l.phase > 0 && (ri < 0 || _dead[ri]))
+                if (l.phase > 0 && !(l.IsLunar && l.phase == 3) && (ri < 0 || _dead[ri]))
                 {
                     launches.RemoveAt(k--); // destroyed in flight (LaunchLost already reported)
+                    continue;
+                }
+                if (l.IsLunar)
+                {
+                    // Its fairing fell back to the Earth during the climb: nothing more to drop on the way.
+                    if (l.phase >= 1 && StepMoonFlight(l, ri, now)) launches.RemoveAt(k--);
                     continue;
                 }
                 if (l.phase == 1 && now >= l.fairingTime)
@@ -630,7 +640,7 @@ namespace Orbital.Simulation
             {
                 var p = list[prot];
                 int other = prot == i ? j : i;
-                if (p.kind == ObjectKind.Satellite && Mods.dodgeChance > 0 && _rand() < Mods.dodgeChance)
+                if (p.kind == ObjectKind.Satellite && Mods.AvoidChance > 0 && _rand() < Mods.AvoidChance)
                 {
                     Push(SimEventType.Dodge, p.shell, 0, 0, 0, p.id, list[other].id, where);
                     return;
@@ -696,7 +706,7 @@ namespace Orbital.Simulation
                 int s = BandOf(r);
                 if (r < Config.shells[s].DebrisInner || r > Config.shells[s].DebrisOuter) continue; // clear of the band's debris
                 double sigma = CrossSection(o.radius);
-                if (o.kind == ObjectKind.Satellite) sigma *= Mods.hitMultiplier;
+                if (o.kind == ObjectKind.Satellite) sigma *= Mods.sizeMultiplier;
                 double lambda = _fluxPerArea[s, o.family] * sigma;
                 if (o.kind == ObjectKind.Satellite && lambda > 0)
                 {
@@ -719,7 +729,7 @@ namespace Orbital.Simulation
 
                 if (o.kind == ObjectKind.Satellite || o.kind == ObjectKind.Rocket)
                 {
-                    if (o.kind == ObjectKind.Satellite && Mods.dodgeChance > 0 && _rand() < Mods.dodgeChance)
+                    if (o.kind == ObjectKind.Satellite && Mods.AvoidChance > 0 && _rand() < Mods.AvoidChance)
                     {
                         Push(SimEventType.Dodge, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
                         continue;
@@ -792,6 +802,11 @@ namespace Orbital.Simulation
                         // Its ore goes down with it, so the asteroid can be tried again.
                         if (TryGetAsteroid(flight.targetAsteroid, out var rock)) rock.mined = false;
                         Push(SimEventType.RecoveryMissed, BandOf(where.Length), fragments, 0, o.mods, flight.targetAsteroid, o.launchId, where);
+                        break;
+                    }
+                    if (flight != null && flight.IsLunar)
+                    {
+                        Push(SimEventType.MoonCargoLost, BandOf(where.Length), fragments, FindMoonBuilding(flight.moonCargo), o.mods, o.launchId, 0, where);
                         break;
                     }
                     State.shells[o.shell].launchFailures++;
@@ -1138,7 +1153,7 @@ namespace Orbital.Simulation
                 }
             }
             foreach (var l in State.launches)
-                if (!l.IsRecovery) _inFlight[l.shell] += SatellitesPerLaunch(l.mods);
+                if (!l.IsRecovery && !l.IsLunar) _inFlight[l.shell] += SatellitesPerLaunch(l.mods);
         }
     }
 }

@@ -29,12 +29,17 @@ namespace Orbital.Core
         public bool LaunchCamOn
         {
             get => _launchCamOn;
-            set { _launchCamOn = value; if (!value) WatchedSatellite = -1; }
+            set { _launchCamOn = value; if (!value) WatchedSatellite = WatchedLaunch = -1; }
         }
         private bool _launchCamOn;
 
-        /// <summary>UI intent: the satellite tracker is open.</summary>
-        public bool TrackerOpen { get; set; }
+        /// <summary>UI intent: the satellite tracker is open. It shares its place with the Moon base.</summary>
+        public bool TrackerOpen
+        {
+            get => _trackerOpen;
+            set { _trackerOpen = value; if (value) MoonMode = false; }
+        }
+        private bool _trackerOpen;
 
         /// <summary>Satellite picked in the tracker for the close-up camera, or -1.</summary>
         public int WatchedSatellite { get; private set; } = -1;
@@ -45,6 +50,19 @@ namespace Orbital.Core
             if (id == WatchedSatellite) { LaunchCamOn = false; return; }
             _launchCamOn = true;
             WatchedSatellite = id;
+            WatchedLaunch = -1;
+        }
+
+        /// <summary>Cargo ship to the Moon picked for the close-up camera (its launch id), or -1.</summary>
+        public int WatchedLaunch { get; private set; } = -1;
+
+        /// <summary>Points the close-up camera at a cargo ship, all the way to its landing; again goes back.</summary>
+        public void WatchShip(int launchId)
+        {
+            if (_launchCamOn && launchId == WatchedLaunch) { LaunchCamOn = false; return; }
+            _launchCamOn = true;
+            WatchedLaunch = launchId;
+            WatchedSatellite = -1;
         }
 
         /// <summary>What the launch cam is watching (for the debug overlay): object id, or the launch id during ascent; -1 if none.</summary>
@@ -74,7 +92,12 @@ namespace Orbital.Core
         // ---------------------------------------------------------------- asteroid mining planner (UI intents)
 
         /// <summary>The mining planner is open: views draw the flight to the target asteroid and frame its orbit.</summary>
-        public bool RecoveryMode { get; set; }
+        public bool RecoveryMode
+        {
+            get => _recoveryMode;
+            set { _recoveryMode = value; if (value) MoonMode = false; }
+        }
+        private bool _recoveryMode;
         /// <summary>Target asteroid id, or -1.</summary>
         public int RecoveryTarget { get; private set; } = -1;
         /// <summary>Which of the two planned flights is picked.</summary>
@@ -132,6 +155,67 @@ namespace Orbital.Core
             if (changed || State.simTime >= _planRetryAt) _planRetryAt = State.simTime + 1; // no way there yet: look again soon
         }
 
+        // ---------------------------------------------------------------- Moon base (UI intents)
+
+        /// <summary>The Moon base is open: the camera is at the Moon, and views draw the flight to the picked site.</summary>
+        public bool MoonMode
+        {
+            get => _moonMode;
+            set { _moonMode = value; if (value) _trackerOpen = _recoveryMode = false; } // both are about the Earth's orbits
+        }
+        private bool _moonMode;
+        /// <summary>Building picked in the base's panel (index in the config).</summary>
+        public int MoonBuilding { get; private set; }
+        public MissionPriority MoonPriority { get; set; } = MissionPriority.Cheapest;
+
+        private readonly MoonPlan[] _moonPlans = new MoonPlan[2];
+        private int _moonPlanFor = -1, _moonPlanMods, _moonPlanLevel;
+        private double _moonRetryAt;
+
+        /// <summary>The planned flight to the picked site, or null if none can be sent now.</summary>
+        public MoonPlan GetMoonPlan(MissionPriority priority) => _moonPlans[(int)priority];
+        public MoonPlan MoonPlan => _moonPlans[(int)MoonPriority];
+
+        public void SelectMoonBuilding(int building)
+        {
+            int n = Config.moonBuildings.Length;
+            MoonBuilding = (building % n + n) % n;
+        }
+
+        /// <summary>Sends a cargo ship on the picked flight.</summary>
+        public bool SendMoonCargo() => Sim.SendMoonCargo(MoonPlan);
+
+        /// <summary>The cargo ship to the Moon that the launch cam is on, or null.</summary>
+        public LaunchRecord FollowedMoonShip
+        {
+            get
+            {
+                if (LaunchCamOn && FollowedLaunchId >= 0)
+                    foreach (var l in State.launches)
+                        if (l.id == FollowedLaunchId) return l.IsLunar ? l : null;
+                return null;
+            }
+        }
+
+        /// <summary>Keeps the flights to the Moon current while its panel is open, as <see cref="UpdatePlans"/> does for mining.</summary>
+        private void UpdateMoonPlans()
+        {
+            if (!MoonMode) return;
+            bool possible = Sim.CanBuildOnMoon(MoonBuilding);
+            int level = Sim.GetMoonLevel(MoonBuilding);
+            bool changed = _moonPlanFor != MoonBuilding || _moonPlanMods != State.launchMods || _moonPlanLevel != level;
+            _moonPlanFor = MoonBuilding;
+            _moonPlanMods = State.launchMods;
+            _moonPlanLevel = level;
+            for (int i = 0; i < _moonPlans.Length; i++)
+            {
+                if (!possible) { _moonPlans[i] = null; continue; }
+                bool stale = _moonPlans[i] == null ? State.simTime >= _moonRetryAt : _moonPlans[i].flight.t0 <= State.simTime;
+                if (changed || stale) _moonPlans[i] = Sim.PlanMoonFlight(MoonBuilding, (MissionPriority)i);
+            }
+            if (changed || State.simTime >= _moonRetryAt) _moonRetryAt = State.simTime + 1;
+        }
+
         /// <summary>Pause menu open: no ticks, no autosave.</summary>
         public bool Paused { get; set; }
 
@@ -175,6 +259,7 @@ namespace Orbital.Core
             }
             if (ticks == MaxTicksPerFrame && _accumulator > dt) _accumulator = 0; // drop the backlog
             UpdatePlans();
+            UpdateMoonPlans();
 
             _autosaveTimer += Time.unscaledDeltaTime;
             if (_autosaveTimer >= Config.autosaveIntervalSeconds)

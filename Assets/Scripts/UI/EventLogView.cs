@@ -98,6 +98,21 @@ namespace Orbital.UI
                     case SimEventType.RecoveryMissed:
                         AddLine(Stamp(e.time) + "<color=#FF9C6B>Debris destroyed the mining ship. You can send another</color>");
                         break;
+                    case SimEventType.MoonOpened:
+                        AddLine(Stamp(e.time) + "<color=#FFD27A><b>The Moon is within reach.</b> [B] to build a base there</color>");
+                        break;
+                    case SimEventType.MoonCargoSent:
+                        AddLine(Stamp(e.time) + "<color=#FFD27A>" + MoonBuilding((int)e.value2) + " ordered: it lifts off when its launch window opens</color>");
+                        break;
+                    case SimEventType.MoonReached:
+                        AddLine(Stamp(e.time) + "<color=#9AABC4>" + MoonBuilding((int)e.value) + ": the cargo ship has reached the Moon</color>");
+                        break;
+                    case SimEventType.MoonLanding:
+                        AddLine(Stamp(e.time) + "<color=#5CF0AE><b>Touchdown on the Moon!</b> " + MoonBuilding((int)e.value) + " Lv " + (int)e.value2 + "</color>");
+                        break;
+                    case SimEventType.MoonCargoLost:
+                        AddLine(Stamp(e.time) + "<color=#FF5F5F>Debris destroyed the cargo ship with the " + MoonBuilding((int)e.value2) + ". You can send another</color>");
+                        break;
                     case SimEventType.CleanupRevealed:
                         AddLine(Stamp(e.time) + "<color=#FFD27A><b>Debris is becoming a problem in " + ShellName(e.shell) +
                                 ".</b> Cleanup upgrades unlocked.</color>");
@@ -127,6 +142,8 @@ namespace Orbital.UI
                 _text.text = s;
             }
         }
+
+        private string MoonBuilding(int index) => index >= 0 ? _sim.Config.moonBuildings[index].displayName : "Cargo";
 
         private static string Metres(double m) => m < 1000 ? (int)m + " m" : (m / 1000).ToString("0.0") + " km";
 

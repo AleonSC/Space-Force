@@ -8,6 +8,7 @@ Shader "Orbital/Object"
         [HDR] _Emission ("Self light", Color) = (0, 0, 0, 1)
         _Gloss ("Gloss", Range(0, 1)) = 0.5
         _Ambient ("Ambient", Range(0, 1)) = 0.16
+        _Sun ("Sunlight that reaches it", Range(0, 1)) = 1
     }
     SubShader
     {
@@ -22,7 +23,7 @@ Shader "Orbital/Object"
             #include "OrbitalCommon.cginc"
 
             float4 _Color, _Emission;
-            float _Gloss, _Ambient;
+            float _Gloss, _Ambient, _Sun;
 
             struct appdata
             {
@@ -49,7 +50,7 @@ Shader "Orbital/Object"
                 float3 N = normalize(i.normal), L = _OrbitalSunDir.xyz;
                 float3 V = normalize(_WorldSpaceCameraPos - i.world);
                 float3 albedo = i.color.rgb * _Color.rgb;
-                float lit = lerp(0.12, 1.0, SunVisibility(i.world));
+                float lit = lerp(0.12, 1.0, SunVisibility(i.world)) * _Sun;
                 float ndl = saturate(dot(N, L));
                 float ndh = saturate(dot(N, normalize(L + V)));
                 float power = exp2(3.0 + 7.0 * _Gloss);

@@ -79,7 +79,7 @@ namespace Orbital.View
                     for (int i = 0; i < show; i++)
                     {
                         Vector3 p = WorldSpace.ToUnity(slots[i].PositionAt(t, k));
-                        _matrices[total++] = Matrix4x4.TRS(p, _spins[i & 63], Vector3.one * ((p - camPos).magnitude * pixel));
+                        _matrices[total++] = Matrix4x4.TRS(p, _spins[i & 63], Vector3.one * (OrbitCamera.SizeDistance(p, (p - camPos).magnitude) * pixel));
                     }
                 }
             }

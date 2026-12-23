@@ -34,8 +34,8 @@ namespace Orbital.Core
         /// <summary>Chance (v * level) that an expiring satellite deorbits instead of becoming debris. From level 1 the
         /// ones that do not unfold a drag sail, so drag brings them down much faster.</summary>
         DeorbitChance,
-        /// <summary>Debris hits on satellites x (1 - v * level) (a smaller bus is a smaller target).</summary>
-        HitReduction,
+        /// <summary>Cross-section satellites show to debris x (1 - v * level) (a smaller bus is a smaller target).</summary>
+        SatelliteSize,
         /// <summary>Chance (v * level) that a satellite dodges a debris hit.</summary>
         DodgeChance,
         /// <summary>Manual Clean amount x (1 + v * level).</summary>
@@ -49,6 +49,8 @@ namespace Orbital.Core
         /// <summary>Cleanup spending refunded at v * level; each tracked object cleanup pulls down pays a bounty per level.</summary>
         Salvage,
         /// <summary>Ore a mining ship brings home from an asteroid x (1 + v * level).</summary>
-        AsteroidIncome
+        AsteroidIncome,
+        /// <summary>Debris hits on satellites that are not dodged x (1 - v)^level.</summary>
+        HitReduction
     }
 }

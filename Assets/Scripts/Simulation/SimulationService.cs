@@ -59,13 +59,13 @@ namespace Orbital.Simulation
         /// </summary>
         public double GetSatelliteHitRate(int shell)
         {
-            double sigma = CrossSection(Config.satelliteRadius) * Mods.hitMultiplier;
+            double sigma = CrossSection(Config.satelliteRadius) * Mods.sizeMultiplier;
             double rate = 0;
             for (int f = 0; f < _familyCount; f++) rate += FluxPerArea(shell, f) * sigma;
             rate /= _familyCount;
-            double trackedSigma = CrossSection(Config.satelliteRadius + Config.fragmentRadius) * Mods.hitMultiplier;
+            double trackedSigma = CrossSection(Config.satelliteRadius + Config.fragmentRadius) * Mods.sizeMultiplier;
             rate += _trackedDebris[shell] * trackedSigma * ShellSpeed(shell) * _meanRelSpeed[shell] / Config.shells[shell].DebrisVolume;
-            return rate * (1 - Mods.dodgeChance);
+            return rate * (1 - Mods.AvoidChance);
         }
 
         /// <summary>Risk shown to the player: the chance a satellite is destroyed by debris before its end of life.</summary>
@@ -456,6 +456,7 @@ namespace Orbital.Simulation
 
             RefreshDerived();
             CheckCleanupReveal();
+            CheckMoonOpen();
             double earned = IncomePerSecond * dt;
             State.money += earned;
             State.totalEarned += earned;

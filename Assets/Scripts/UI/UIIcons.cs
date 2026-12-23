@@ -6,7 +6,8 @@ namespace Orbital.UI
     public enum Icon
     {
         Rocket, Satellite, Debris, Orbit, Camera, Asteroid, Menu, Coin, Shield, Sweep, Auto, Target, Radar, Warning,
-        Lost, Booster, Disposal, Parachute, Rideshare, Clock, Thruster, Formation, List, Laser, Net, Tug, Recycle, Gauge, Star, Check, Solar, Chevron
+        Lost, Booster, Disposal, Parachute, Rideshare, Clock, Thruster, Formation, List, Laser, Net, Tug, Recycle, Gauge, Star, Check, Solar, Chevron,
+        Moon, Ice
     }
 
     /// <summary>The interface's line icons, drawn once at runtime from distance fields (no image files).</summary>
@@ -126,6 +127,20 @@ namespace Orbital.UI
                 {
                     float cells = Min(Line(p, -0.86f, -0.1f, 0.86f, -0.1f, 0.05f), Line(p, -0.29f, 0.3f, -0.29f, -0.5f, 0.05f), Line(p, 0.29f, 0.3f, 0.29f, -0.5f, 0.05f));
                     return Min(Frame(p, 0f, -0.1f, 0.8f, 0.42f), cells, Line(p, 0f, -0.52f, 0f, -0.86f), Disc(p, 0f, 0.74f, 0.14f));
+                }
+                case Icon.Moon:
+                    return Min(Mathf.Max(Disc(p, -0.08f, 0f, 0.82f), -Disc(p, 0.36f, 0.2f, 0.68f)), Disc(p, 0.46f, 0.3f, 0.12f));
+                case Icon.Ice: // a snowflake
+                {
+                    float flake = 1f;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var q = Turn(p, i * 60f);
+                        q.y = Mathf.Abs(q.y);
+                        q.x = Mathf.Abs(q.x);
+                        flake = Min(flake, Line(q, 0f, 0f, 0f, 0.84f, 0.07f), Line(q, 0f, 0.42f, 0.24f, 0.66f, 0.06f));
+                    }
+                    return flake;
                 }
                 default: return Disc(p, 0f, 0f, 0.5f);
             }

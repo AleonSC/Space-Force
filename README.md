@@ -17,6 +17,7 @@ Controls:
 - **S** (or TRACKER): satellite tracker, in place of the upgrades panel. Lists every working satellite with the lifespan it has left, and fits or switches its modules (see *Satellite modules*). Click a satellite to watch it up close; click it again (or Esc) to go back.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
 - **M** (or MINING): asteroid mining. Shows the asteroid (**Tab** for the next one) and two ready-made flights to it, the cheapest and the fastest (**N** swaps). **Enter** (or SEND SHIP) sends the ship. It waits for its launch window, flies there, loads ore and lands with the money; the panel follows it all the way.
+- **B** (or MOON): the Moon base. Pick a building (**Tab** for the next one) and a flight, the cheapest or the fastest (**N** swaps). **Enter** (or BUILD) sends the cargo ship; **W** follows it down to its landing. Zoom out to see the whole way there.
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
 - **Date** (top bar): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
 - **V**: mute or unmute sound (remembered).
@@ -26,7 +27,7 @@ Controls:
 - **Sound**: every sound is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
 - **Popups**: `+$x/s` where a satellite starts earning, `-$x/s` where one is lost, `+$x` for an asteroid, `-N debris` while sweeping, and `-$cost` beside the money counter for each spend.
 - **Money counter**: rolls towards the real figure, punches on income, flashes red on spends. A launch you can't afford shakes the button.
-- **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, ore landings and runaway.
+- **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, ore landings and runaway. In orbit, an explosion always means a collision; reentering debris vanishes without a flash or a sound.
 - **Danger**: as a band nears runaway, its ring throbs, the edges of the view pulse red and a heartbeat speeds up. Banners warn when a band becomes crowded and again when it nears a cascade.
 - **Milestones**: a "next goal" strip above the mission log (satellite counts, new bands, money earned, asteroids, clean busy bands). Reaching one plays a fanfare banner. They are cosmetic, with no rewards, so balance is unchanged.
 
@@ -45,15 +46,15 @@ Controls:
 ```
 Assets/Scripts/
   Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach), AscentProfile (the climb to orbit), ReturnProfile (a reusable stage's flight home), Atmosphere,
-               BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
+               MoonOrbit, LunarPath (the last part of a flight to the Moon), BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
   Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, GameInput, GameState, ShellState,
-               SimEvent(Buffer), UpgradeDefinition, SaveSystem, GameController, Bootstrap, ...
+               SimEvent(Buffer), UpgradeDefinition, MoonBuildingDefinition, SaveSystem, GameController, Bootstrap, ...
   Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Ascent: the climb in slow motion, the booster's return; + .Recovery: asteroids,
-               mining missions; + .Modules: satellite modules, lifespan drain), Modifiers,
+               mining missions; + .Moon: cargo flights and the Moon base; + .Modules: satellite modules, lifespan drain), Modifiers,
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
-               LaunchPreview, RecoveryPreview, AsteroidView, Trajectory, WorldSpace, ViewColors
-  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, Drawer (panels that slide off their edge), Tip (tooltips), PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
+               LaunchPreview, RecoveryPreview, AsteroidView, MoonView (+ MoonSurface, MoonBaseModels), MoonFlightView, Trajectory, WorldSpace, ViewColors
+  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, Drawer (panels that slide off their edge), Tip (tooltips), PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, MoonPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
                FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings)
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space)
   Tests/       PhysicsTests, SimulationTests, SaveSystemTests, GameCalendarTests (EditMode)
@@ -69,7 +70,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 - *Collision sizes* are enlarged (about 20 km for a satellite). With true sizes, collisions would take decades.
 - *Satellite lifespans, the calendar and debris counts* are game values.
 - *The climb to orbit* plays in slow motion: nine real minutes take 7 s on screen (`ascentTime`) instead of 0.9. It speeds up to game speed as the engine stops.
-- *Left out*: the pull of the Moon and Sun. Real asteroids are not captured this easily: the braking burn at the start of their orbit is a stand-in.
+- *Left out*: the pull of the Sun, and of the Moon on everything but the ships that go there. Real asteroids are not captured this easily: the braking burn at the start of their orbit is a stand-in.
 
 - **Bands** (real altitudes): LEO 130–2,200 km, traffic near 765 km; MEO up to 25,000 km, ring at the GPS altitude of 20,200 km; GEO at 35,790 km, over the equator for the lowest plane: those satellites hover over one spot. The camera frames whichever band is selected.
 - **Scale on screen**: objects are drawn a few pixels wide wherever they are, like a tracking map, so the real gaps between them show at every zoom. Only the launch cam's target is drawn as a big model.
@@ -102,6 +103,12 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
   Fitting costs what the module adds to a launch at that moment (+15%, +30%, +20%). A shield picked for new launches also protects the rocket on its way up.
 - **Asteroids**: 300 m to 10 km wide, one every 7–14 minutes, and they stay 10–15 minutes. Nearly all orbit far beyond GEO (at least 57,000 km up); about 1 in 20 swings down among the satellites. Small ones are the most common, as in space.
 - **Mining missions**: the planner tries every meeting time and flies the real thing: lift-off when the pad is under the right plane, a coast, half a transfer orbit that ends exactly at the asteroid, a burn to match its speed, and a burn home. The price follows the rocket equation. Ore pays by asteroid size and by your income at launch, so missions stay worth it all game. Only debris can stop a ship.
+- **Moon base**: the Moon opens once you have earned $10M and have a satellite in GEO. Each cargo ship that lands adds a level to its building, and its bonus starts at touchdown (`GameConfig.moonBuildings`; 5 levels each, every level costs 3x the last):
+  - *Ice Mine* (south pole): launches cost 10% less per level.
+  - *Solar Field* (Sea of Tranquility): satellites earn 10% more per level.
+  - *Far-side Radar*: debris hits satellites 15% less per level.
+
+  The Moon has its real size, distance and orbit. A ship climbs from the parking orbit to where the Moon will be, falls in once the Moon's pull takes over, brakes into an orbit 110 km up, drops to 15 km and lands at its site, like Apollo. The cheapest flight lands in 11 to 15 minutes, the fastest in about 6 for some 10 to 25% more. On its way up through the bands debris can destroy it.
 - **Auto-launcher**: skips launches that would not earn back at least twice their price, and shows "waiting".
 - **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. Each of the 19 upgrades has its own job:
   - *Launch*: *Bulk Contracts* cut every launch price, *Heavy Lifters* slow the price climb as a band fills up. *Pad Turnaround* speeds up launches by hand and by the *Auto-Launcher*. *Clean Separation* catches fairings and small pieces; boosters and upper stages need the add-ons above.
@@ -115,7 +122,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
   - *Near misses*: small debris passing close to a satellite blinks amber and shows as near misses per minute on the band card. About 12 per real hit. Display only: they run on their own random stream and never change the simulation.
 - **Runaway**: Kessler criterion. A band is in runaway when debris-debris collisions alone would double its debris faster than drag and cleanup remove it.
 - **Offline progress**: coarse 1 s steps without tracked conjunctions.
-- **Saves**: version 4. Older saves lose asteroids and the ships sent to them; everything else carries over. Version 2 saves (compressed space) have their orbits moved to the same relative place in the real-scale bands; flights in progress are dropped. Version 1 saves migrate too.
+- **Saves**: version 4. Saves from before the Moon base start with an empty Moon. Older saves lose asteroids and the ships sent to them; everything else carries over. Version 2 saves (compressed space) have their orbits moved to the same relative place in the real-scale bands; flights in progress are dropped. Version 1 saves migrate too.
 
 ## Tools menu
 - **Tools > Orbital > Run Balance Sim**: runs the three scripted strategies (ignore cleanup, clean early, ride the hot zone) headlessly and logs money, debris, risk and runaway timing at 2/5/15/30 minutes, plus PASS/FAIL for each balance target.
@@ -128,6 +135,7 @@ Window > General > Test Runner > EditMode > Run All.
 - The climb: reaching orbit in every direction, obeying Newton's laws, matching the launch price, leaving the pad and joining the orbit without a jump.
 - The reusable booster's flight home: landing softly on the pad from every orbit, with only gravity and air acting on it after the braking burn.
 - Geostationary satellites hovering, launches without jumps, mining missions meeting their asteroid.
+- Flights to the Moon: one unbroken path from the pad down to the site, cheapest and fastest, cargo lost to debris, bonuses starting at touchdown.
 - Launch lifecycle and mods, plane costs, n² collision scaling and inclination-dependent flux.
 - Conjunctions, shields, expiry, v1 migration, save/load and determinism, offline cap.
 - Balance targets: early income, crowding at 5 minutes, dirty LEO runaway at 10–20 minutes, the clean strategy never running away, clean out-earning dirty, and riding the hot zone staying out of runaway within 15% of clean earnings.

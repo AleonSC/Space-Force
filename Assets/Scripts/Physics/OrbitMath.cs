@@ -182,6 +182,27 @@ namespace Orbital.Physics
             return half - (E - el.e * Math.Sin(E)) / el.meanMotion;
         }
 
+        /// <summary>Angle from the periapsis at which an orbit, on its way out, crosses radius <paramref name="r"/>.</summary>
+        public static double TrueAnomaly(double a, double e, double r) =>
+            Math.Acos(Math.Max(-1, Math.Min(1, (a * (1 - e * e) / r - 1) / e)));
+
+        /// <summary>
+        /// Apogee of the orbit that climbs from its perigee <paramref name="perigee"/> to radius <paramref name="r"/> in
+        /// <paramref name="time"/> seconds: r itself for the slowest way there, ever further out for quicker ones.
+        /// </summary>
+        public static double ApogeeFor(double perigee, double r, double time, in PhysicsConstants k)
+        {
+            double low = r, high = r * 200; // beyond that it hardly gets any quicker
+            for (int i = 0; i < 80; i++)
+            {
+                double mid = 0.5 * (low + high);
+                var el = new OrbitalElements { a = 0.5 * (perigee + mid), e = (mid - perigee) / (mid + perigee) };
+                el.meanMotion = Math.Sqrt(k.mu / (el.a * el.a * el.a));
+                if (Math.PI / el.meanMotion - TimeFromApoapsis(el, r) > time) low = mid; else high = mid;
+            }
+            return 0.5 * (low + high);
+        }
+
         // ------------------------------------------------------------------ conjunctions
 
         /// <summary>

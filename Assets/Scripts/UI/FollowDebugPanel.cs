@@ -64,6 +64,7 @@ namespace Orbital.UI
             {
                 if (l.id != launchId) continue;
                 double t = sim.State.simTime;
+                if (l.IsLunar && l.phase == 3) { Landing(b, sim, l, t); return; }
                 if (t < l.t0) { b.Append("On the pad, waiting for its launch window."); return; }
                 if (t > l.ascentEnd - l.coast)
                 {
@@ -80,6 +81,19 @@ namespace Orbital.UI
                 return;
             }
             b.Append("<color=#8AA0C0>Staging...</color>");
+        }
+
+        /// <summary>A cargo ship in the Moon's gravity. <see cref="Ascent"/> has written the heading already.</summary>
+        private static void Landing(CharBuffer b, SimulationService sim, LaunchRecord l, double t)
+        {
+            var path = sim.GetLunarPath(l);
+            sim.MoonShipAt(l, t, out _, out Vec3d v, out _);
+            b.Clear();
+            b.Append("<b><color=#ffd0b0>MOON FLIGHT</color></b>  launch #").AppendInt(l.id).Append('\n')
+             .Append(t < path.CaptureTime ? "Falling towards the Moon" : t < path.DropTime ? "In orbit round the Moon" : t < path.BrakingTime ? "Dropping to 15 km" : "Landing burn")
+             .Append("\nHeight ").AppendFixed1(Math.Max(0, path.HeightAt(t)) * PhysicsConstants.EarthRadiusKm).Append(" km   speed ")
+             .AppendFixed2(v.Length * sim.Physics.kmPerSecondPerUnit).Append(" km/s\nTouchdown in ").AppendInt((long)Math.Max(0, l.landTime - t))
+             .Append(" s\n<color=#8AA0C0>Two-body motion in the Moon's gravity, joined to the Earth orbit where the Moon's pull takes over.</color>");
         }
 
         private void Orbit(CharBuffer b, SimulationService sim, SpaceObject o)

@@ -4,7 +4,7 @@ using Orbital.Core;
 namespace Orbital.Simulation
 {
     /// <summary>
-    /// Derived stats computed from upgrade levels. Recomputed only when upgrades change,
+    /// Derived stats computed from the levels of upgrades and Moon buildings. Recomputed only when those change,
     /// so the tick loop reads plain fields. Defaults (all levels 0) are neutral.
     /// </summary>
     public sealed class Modifiers
@@ -24,8 +24,8 @@ namespace Orbital.Simulation
         public double networkIncomePerBand;
         public double deorbitChance;
         public bool dragSails;
-        /// <summary>Multiplier on debris hits on satellites (their cross-section).</summary>
-        public double hitMultiplier = 1;
+        /// <summary>Multiplier on the cross-section satellites show to debris (Compact Buses).</summary>
+        public double sizeMultiplier = 1;
         public double dodgeChance;
         public double manualCleanMultiplier = 1;
         public double cleanupEfficiency = 1;
@@ -39,11 +39,16 @@ namespace Orbital.Simulation
         public double[] cleanupRate = Array.Empty<double>();
         /// <summary>Large objects pulled down per second per shell by cleanup tech (already includes efficiency).</summary>
         public double[] captureRate = Array.Empty<double>();
+        /// <summary>Hits that still get through to satellites (far-side radar on the Moon).</summary>
+        public double hitMultiplier = 1;
+
+        /// <summary>Chance a satellite avoids debris on a collision course, large or small.</summary>
+        public double AvoidChance => 1 - (1 - dodgeChance) * hitMultiplier;
 
         public void Recompute(GameConfig config, GameState state)
         {
             launchCostMultiplier = launchCostGrowthMultiplier = launchCooldownMultiplier = launchDebrisMultiplier = 1;
-            lifespanMultiplier = incomeMultiplier = hitMultiplier = manualCleanMultiplier = cleanupEfficiency = asteroidMultiplier = 1;
+            lifespanMultiplier = incomeMultiplier = sizeMultiplier = manualCleanMultiplier = cleanupEfficiency = asteroidMultiplier = hitMultiplier = 1;
             deorbitChance = dodgeChance = salvageRefund = networkIncomePerBand = 0;
             salvageLevel = 0;
             dragSails = false;
@@ -60,31 +65,10 @@ namespace Orbital.Simulation
             {
                 int level = state.GetUpgradeLevel(i);
                 if (level <= 0) continue;
-                double v = defs[i].valuePerLevel;
-                switch (defs[i].effect)
-                {
-                    case UpgradeEffect.LaunchCostMultiplier: launchCostMultiplier *= Math.Pow(1 - v, level); break;
-                    case UpgradeEffect.LaunchCostGrowth: launchCostGrowthMultiplier *= Math.Max(0, 1 - v * level); break;
-                    case UpgradeEffect.LaunchCooldownMultiplier: launchCooldownMultiplier *= Math.Pow(1 - v, level); break;
-                    case UpgradeEffect.LaunchDebrisReduction: launchDebrisMultiplier *= Math.Max(0, 1 - v * level); break;
-                    case UpgradeEffect.AutoLauncher:
-                        autoLauncherUnlocked = true;
-                        autoLaunchInterval = config.autoLaunchBaseInterval * Math.Pow(1 - v, level - 1);
-                        break;
-                    case UpgradeEffect.SatelliteLifespan: lifespanMultiplier *= 1 + v * level; break;
-                    case UpgradeEffect.SatelliteIncome: incomeMultiplier *= 1 + v * level; break;
-                    case UpgradeEffect.NetworkIncome: networkIncomePerBand += v * level; break;
-                    case UpgradeEffect.DeorbitChance: deorbitChance += v * level; dragSails = true; break;
-                    case UpgradeEffect.HitReduction: hitMultiplier *= Math.Max(0, 1 - v * level); break;
-                    case UpgradeEffect.DodgeChance: dodgeChance += v * level; break;
-                    case UpgradeEffect.ManualCleanPower: manualCleanMultiplier *= 1 + v * level; break;
-                    case UpgradeEffect.CleanupEfficiency: cleanupEfficiency *= 1 + v * level; break;
-                    case UpgradeEffect.Salvage: salvageRefund += v * level; salvageLevel += level; break;
-                    case UpgradeEffect.AsteroidIncome: asteroidMultiplier *= 1 + v * level; break;
-                    case UpgradeEffect.CleanupRate:
-                    case UpgradeEffect.CaptureRate: break; // pass 2
-                }
+                Apply(config, defs[i].effect, defs[i].valuePerLevel, level);
             }
+            for (int i = 0; i < config.moonBuildings.Length; i++)
+                if (state.moonBase[i].level > 0) Apply(config, config.moonBuildings[i].effect, config.moonBuildings[i].valuePerLevel, state.moonBase[i].level);
             // Pass 2: cleanup rates scaled by efficiency.
             for (int i = 0; i < defs.Length; i++)
             {
@@ -101,6 +85,34 @@ namespace Orbital.Simulation
             deorbitChance = Math.Min(1, deorbitChance);
             salvageRefund = Math.Min(0.9, salvageRefund); // cleaning stays a cost, never a money printer
             dodgeChance = Math.Min(config.maxDodgeChance, dodgeChance);
+        }
+
+        private void Apply(GameConfig config, UpgradeEffect effect, double v, int level)
+        {
+            switch (effect)
+            {
+                case UpgradeEffect.LaunchCostMultiplier: launchCostMultiplier *= Math.Pow(1 - v, level); break;
+                case UpgradeEffect.LaunchCostGrowth: launchCostGrowthMultiplier *= Math.Max(0, 1 - v * level); break;
+                case UpgradeEffect.LaunchCooldownMultiplier: launchCooldownMultiplier *= Math.Pow(1 - v, level); break;
+                case UpgradeEffect.LaunchDebrisReduction: launchDebrisMultiplier *= Math.Max(0, 1 - v * level); break;
+                case UpgradeEffect.AutoLauncher:
+                    autoLauncherUnlocked = true;
+                    autoLaunchInterval = config.autoLaunchBaseInterval * Math.Pow(1 - v, level - 1);
+                    break;
+                case UpgradeEffect.SatelliteLifespan: lifespanMultiplier *= 1 + v * level; break;
+                case UpgradeEffect.SatelliteIncome: incomeMultiplier *= 1 + v * level; break;
+                case UpgradeEffect.NetworkIncome: networkIncomePerBand += v * level; break;
+                case UpgradeEffect.DeorbitChance: deorbitChance += v * level; dragSails = true; break;
+                case UpgradeEffect.SatelliteSize: sizeMultiplier *= Math.Max(0, 1 - v * level); break;
+                case UpgradeEffect.DodgeChance: dodgeChance += v * level; break;
+                case UpgradeEffect.ManualCleanPower: manualCleanMultiplier *= 1 + v * level; break;
+                case UpgradeEffect.CleanupEfficiency: cleanupEfficiency *= 1 + v * level; break;
+                case UpgradeEffect.Salvage: salvageRefund += v * level; salvageLevel += level; break;
+                case UpgradeEffect.AsteroidIncome: asteroidMultiplier *= 1 + v * level; break;
+                case UpgradeEffect.HitReduction: hitMultiplier *= Math.Pow(1 - v, level); break;
+                case UpgradeEffect.CleanupRate:
+                case UpgradeEffect.CaptureRate: break; // pass 2
+            }
         }
     }
 }

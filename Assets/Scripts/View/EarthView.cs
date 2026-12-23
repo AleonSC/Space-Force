@@ -136,17 +136,18 @@ namespace Orbital.View
             Vector3 up = site.normalized;
             _site.localPosition = site * 1.004f;
             _site.rotation = Quaternion.LookRotation(-up, Mathf.Abs(up.y) < 0.99f ? Vector3.up : Vector3.right);
-            _site.localScale = Vector3.one * _camera.PixelsAt(site, 24f);
+            float distance = (_camera.transform.position - site).magnitude, far = OrbitCamera.SizeDistance(site, distance) / distance;
+            _site.localScale = Vector3.one * _camera.PixelsAt(site, 24f * far);
 
             float phase = Mathf.Repeat(Time.unscaledTime / 2.2f, 1f);
-            float radius = _camera.PixelsAt(site, Mathf.Lerp(4f, 26f, 1f - (1f - phase) * (1f - phase)));
+            float radius = _camera.PixelsAt(site, far * Mathf.Lerp(4f, 26f, 1f - (1f - phase) * (1f - phase)));
             Vector3 east = Vector3.Cross(Vector3.up, up).normalized, north = Vector3.Cross(up, east);
             for (int i = 0; i < BeaconSegments; i++)
             {
                 float a = i * Mathf.PI * 2f / BeaconSegments;
                 _beacon.SetPosition(i, site * 1.004f + (east * Mathf.Cos(a) + north * Mathf.Sin(a)) * radius);
             }
-            _beacon.widthMultiplier = _camera.PixelsAt(site, 1.6f * WorldSpace.GlowWidth);
+            _beacon.widthMultiplier = _camera.PixelsAt(site, far * 1.6f * WorldSpace.GlowWidth);
             var c = BeaconColor;
             c.a = 0.55f * (1f - phase) * (1f - phase);
             _beacon.startColor = _beacon.endColor = c;
@@ -194,7 +195,8 @@ namespace Orbital.View
             _textures = new Texture[] { albedo, normal, water, clouds };
         }
 
-        private static Texture2D Map(string name, int width, int height, TextureFormat format, bool linear, byte[] pixels)
+        /// <summary>Uploads a generated map.</summary>
+        internal static Texture2D Map(string name, int width, int height, TextureFormat format, bool linear, byte[] pixels)
         {
             var tex = new Texture2D(width, height, format, true, linear)
             {

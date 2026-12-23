@@ -225,7 +225,7 @@ namespace Orbital.Simulation
                 case UpgradeEffect.DodgeChance:
                 case UpgradeEffect.DeorbitChance:
                 case UpgradeEffect.LaunchDebrisReduction:
-                case UpgradeEffect.HitReduction:
+                case UpgradeEffect.SatelliteSize:
                     return false;
                 default:
                     return true;
