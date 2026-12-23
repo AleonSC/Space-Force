@@ -11,7 +11,7 @@ The world is 3D with real orbital mechanics: every tracked object flies its own 
 Controls:
 - **H**: slide every panel off its edge for a clear view, or bring them all back. Click a panel's tab to move just that one. Remembered between sessions.
 - **Space**: Launch. Hold it (or hold the button) to preview the flight; release to launch, Esc or drag off to cancel.
-- **C** (hold, or hold the SWEEP button): sweep small debris from the selected band, paid per second; every 2 s of sweeping also pushes one tracked object into reentry. **1–3**: select the band. **P**: cycle the orbit plane. **A** (or the AUTO button): switch the auto-launcher on/off once unlocked.
+- **C** (hold, or hold the SWEEP button): sweep small debris from the selected band, paid per second; every 2 s of sweeping also pushes one tracked object into reentry. **1–3**: select the band. **P**: cycle the orbit plane. **A** (or the AUTO button): switch the auto-launcher on/off once unlocked. **Shift+A** (or the band button beside it): choose the band it launches to.
 - **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. During the climb a telemetry panel (bottom right) shows time, altitude, speed and g-force; after it, the orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
 - **T** (or the speed button): game speed x1, x2, x4, x8.
 - **S** (or TRACKER): satellite tracker, in place of the upgrades panel. Lists every working satellite with the lifespan it has left, and fits or switches its modules (see *Satellite modules*). Click a satellite to watch it up close; click it again (or Esc) to go back.
@@ -110,7 +110,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
   - *Far-side Radar*: debris hits satellites 15% less per level.
 
   The Moon has its real size, distance and orbit. A ship climbs from the parking orbit to where the Moon will be, falls in once the Moon's pull takes over, brakes into an orbit 110 km up, drops to 15 km and lands at its site, like Apollo. The cheapest flight lands in 11 to 15 minutes, the fastest in about 6 for some 10 to 25% more. On its way up through the bands debris can destroy it.
-- **Auto-launcher**: skips launches that would not earn back at least twice their price, and shows "waiting".
+- **Auto-launcher**: has its own target band, so selecting another band does not redirect it. It skips launches that would not earn back at least twice their price, and says why it waits: "needs $25K", "band full" or "too much debris".
 - **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. Each of the 19 upgrades has its own job:
   - *Launch*: *Bulk Contracts* cut every launch price, *Traffic Control* cuts crowding fees by 5% per level. *Pad Turnaround* speeds up launches by hand and by the *Auto-Launcher*. *Clean Separation* catches fairings and small pieces; boosters and upper stages need the add-ons above.
   - *Satellites*: *Better Transponders* raise all income, *Global Network* pays per band with satellites in it, so losing a band to a cascade costs that share too. *Compact Buses* get hit less, *Collision Avoidance* dodges hits.

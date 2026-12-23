@@ -352,7 +352,7 @@ namespace Orbital.Core
                     UpgradeCategory.Launch, UpgradeEffect.LaunchCooldownMultiplier, 40, 2.5, 4, 0.15),
                 new UpgradeDefinition("reusable_boosters", "Clean Separation", "20% fewer fairings and small pieces left by a launch, per level. Boosters and upper stages need the launch add-ons.",
                     UpgradeCategory.Launch, UpgradeEffect.LaunchDebrisReduction, 90, 2, 4, 0.20),
-                new UpgradeDefinition("auto_launcher", "Auto-Launcher", "Launches to the selected shell automatically. Extra levels: 20% sooner.",
+                new UpgradeDefinition("auto_launcher", "Auto-Launcher", "Launches by itself to a band you choose. Extra levels: 20% sooner.",
                     UpgradeCategory.Launch, UpgradeEffect.AutoLauncher, 250, 3, 5, 0.20),
                 new UpgradeDefinition("heavy_lift", "Traffic Control", "Crowding fees are 5% lower per level.",
                     UpgradeCategory.Launch, UpgradeEffect.CrowdingFee, 60000, 2.2, 15, 0.05),

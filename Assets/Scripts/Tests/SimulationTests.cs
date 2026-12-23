@@ -749,6 +749,97 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void AutoLauncher_KeepsItsOwnTarget()
+        {
+            var cfg = TestConfigs.Default();
+            var sim = NewSim(cfg);
+            sim.SelectShell(1);
+            Assert.IsTrue(sim.BuyUpgrade(cfg.FindUpgradeIndex("auto_launcher")));
+            Assert.AreEqual(1, sim.State.autoLaunchShell, "starts with the band selected when it was bought");
+            sim.SelectShell(2);
+            sim.Advance(cfg.autoLaunchBaseInterval + 0.5);
+            Assert.AreEqual(1, sim.State.shells[1].totalLaunches, "selecting another band does not redirect it");
+            Assert.AreEqual(0, sim.State.shells[2].totalLaunches);
+            sim.SetAutoLaunchShell(0);
+            sim.Advance(cfg.autoLaunchBaseInterval + 0.5);
+            Assert.AreEqual(1, sim.State.shells[0].totalLaunches);
+            sim.SetAutoLaunchShell(99);
+            Assert.AreEqual(0, sim.State.autoLaunchShell, "no such band");
+
+            // Saves from before it had its own target go on with the selected band.
+            sim.State.autoLaunchShell = -1;
+            sim.State.Normalize(cfg);
+            Assert.AreEqual(2, sim.State.autoLaunchShell);
+        }
+
+        [Test]
+        public void AutoLauncher_SaysWhyItWaits()
+        {
+            var cfg = TestConfigs.Default();
+            var sim = NewSim(cfg);
+            Assert.AreEqual(AutoLaunchStatus.Locked, sim.GetAutoLaunchStatus());
+            Assert.IsTrue(sim.BuyUpgrade(cfg.FindUpgradeIndex("auto_launcher")));
+            Assert.AreEqual(AutoLaunchStatus.Counting, sim.GetAutoLaunchStatus());
+            sim.SetAutoLaunch(false);
+            Assert.AreEqual(AutoLaunchStatus.Off, sim.GetAutoLaunchStatus());
+            sim.SetAutoLaunch(true);
+            sim.State.autoLaunchTimer = 0;
+            Assert.AreEqual(AutoLaunchStatus.Ready, sim.GetAutoLaunchStatus());
+
+            sim.SetAutoLaunchShell(2);
+            sim.State.money = sim.GetLaunchCost(2) * 0.9;
+            Assert.AreEqual(AutoLaunchStatus.NeedsMoney, sim.GetAutoLaunchStatus());
+            sim.Advance(5);
+            Assert.AreEqual(0, sim.State.shells[2].totalLaunches);
+            sim.State.money = sim.GetLaunchCost(2) * 1.1;
+            sim.Tick();
+            Assert.AreEqual(1, sim.State.shells[2].totalLaunches, "goes as soon as the money is there");
+
+            // A clean band with more satellites than pay: full, also when there is no money either.
+            var full = NewSim(cfg, s => { AddSatellites(s, 45); s.upgrades[cfg.FindUpgradeIndex("auto_launcher")].level = 1; s.autoLaunchTimer = 0; s.money = 0; });
+            Assert.AreEqual(AutoLaunchStatus.BandFull, full.GetAutoLaunchStatus());
+
+            // Few satellites, but debris eats the earnings; it goes on once that is gone.
+            var dirty = NewSim(cfg, s => { AddSatellites(s, 20); s.upgrades[cfg.FindUpgradeIndex("auto_launcher")].level = 1; s.autoLaunchTimer = 5; s.shells[0].untracked[0] = 3000; });
+            dirty.Tick();
+            dirty.State.autoLaunchTimer = 0;
+            Assert.AreEqual(AutoLaunchStatus.TooMuchDebris, dirty.GetAutoLaunchStatus());
+            Assert.AreEqual(0, dirty.GetBandToSweep(0));
+            Assert.Less(dirty.GetExpectedEarnings(0), dirty.GetCleanEarnings(0));
+            Assert.Greater(dirty.GetLaunchCost(0), dirty.GetCleanLaunchCost(0));
+            for (int f = 0; f < cfg.FamilyCount; f++) dirty.State.shells[0].untracked[f] = 0;
+            dirty.State.objects.RemoveAll(o => o.IsDebris);
+            dirty.State.autoLaunchTimer = 1;
+            dirty.Tick();
+            dirty.State.autoLaunchTimer = 0;
+            Assert.AreEqual(AutoLaunchStatus.Ready, dirty.GetAutoLaunchStatus());
+        }
+
+        [Test]
+        public void BandToSweep_IsTheOneThatHelpsTheLaunchMost()
+        {
+            // For several mixes of debris: sweep each band in turn and see which makes the launch pay best for its price.
+            var cfg = TestConfigs.Default();
+            double[][] mixes = { new double[] { 1500, 0, 0 }, new double[] { 0, 9000, 0 }, new double[] { 400, 9000, 0 }, new double[] { 1500, 9000, 9000 } };
+            foreach (var mix in mixes)
+                for (int target = 0; target < 3; target++)
+                {
+                    int best = -1;
+                    double most = 0;
+                    for (int swept = 0; swept < 3; swept++)
+                    {
+                        var after = NewSim(cfg, s => { for (int b = 0; b < 3; b++) s.shells[b].untracked[0] = b == swept ? 0 : mix[b]; });
+                        double earns = after.GetExpectedEarnings(target) / (1 - after.GetLaunchFailureChance(target)) / after.GetLaunchCost(target);
+                        if (earns > most * (1 + 1e-9)) { most = earns; best = swept; }
+                    }
+                    var sim = NewSim(cfg, s => { for (int b = 0; b < 3; b++) s.shells[b].untracked[0] = mix[b]; });
+                    int advised = sim.GetBandToSweep(target);
+                    Assert.Greater(mix[advised], 0, "never sends the player to a clean band");
+                    Assert.AreEqual(best, advised, $"debris {mix[0]}/{mix[1]}/{mix[2]}, launching to {target}");
+                }
+        }
+
+        [Test]
         public void AutoLauncher_DoesNotBuySatellitesThatCannotPay()
         {
             var cfg = TestConfigs.Default();
@@ -761,7 +852,7 @@ namespace Orbital.Tests
             for (int s = 0; s < 300; s++)
             {
                 sim.Advance(1);
-                if (sim.AutoLaunchHolding || !sim.IsLaunchWorthIt(0)) holding++;
+                if (sim.GetAutoLaunchStatus() > AutoLaunchStatus.NeedsMoney || !sim.IsLaunchWorthIt(0)) holding++;
             }
             Assert.Greater(holding, 60, "it stops once the band is full");
             int sats = sim.GetSatelliteCount(0) + sim.GetInFlightCount(0);

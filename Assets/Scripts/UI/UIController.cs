@@ -72,7 +72,8 @@ namespace Orbital.UI
         private int _familyNamesFor = -1;
         private BufferedText[] _familyCost;
         private readonly CharBuffer _tip = new CharBuffer(512);
-        private Image _autoTrack, _autoKnobImage;
+        private Image _autoTrack, _autoKnobImage, _autoTarget;
+        private BufferedText _autoTargetName;
         private RectTransform _autoKnob;
 
         // Panels that slide off their edge.
@@ -470,7 +471,7 @@ namespace Orbital.UI
         private void BuildDock(RectTransform root)
         {
             const float pad = 10, h = DockHeight - pad * 2, gap = 4, split = 21;
-            const float planeW = 92, modW = 72, cleanW = 138, launchW = 232, autoW = 84;
+            const float planeW = 92, modW = 72, cleanW = 138, launchW = 230, autoW = 92;
             int families = _controller.Config.FamilyCount;
             float width = pad * 2 + families * (planeW + gap) - gap + (LaunchMods.Mission.Length + 1) * (modW + gap) - gap + cleanW + launchW + autoW + split * 2 + gap * 5;
 
@@ -635,13 +636,29 @@ namespace Orbital.UI
             UIFactory.Place(bg.rectTransform, x, y, w, h);
 
             _autoTrack = UIFactory.Panel("Track", bg.transform, UIFactory.TrackColor, UITheme.Pill);
-            UIFactory.Pin(_autoTrack.rectTransform, new Vector2(0.5f, 1), 0, -6, 44, 20);
+            UIFactory.Pin(_autoTrack.rectTransform, new Vector2(1, 1), -2, -6, 44, 20);
             _autoKnobImage = UIFactory.Panel("Knob", _autoTrack.transform, UIFactory.Hex(0x7F92B0), UITheme.Pill);
             _autoKnob = UIFactory.Pin(_autoKnobImage.rectTransform, new Vector2(0, 0.5f), KnobOff, 0, 14, 14);
 
             _autoStatus = new BufferedText(UIFactory.Text("Status", bg.transform, 12.5f, UIFactory.DimTextColor, TextAlignmentOptions.Top));
-            UIFactory.Place(_autoStatus.Target.rectTransform, 0, 30, w, 18);
+            _autoStatus.Target.textWrappingMode = TextWrappingModes.NoWrap;
+            UIFactory.Place(_autoStatus.Target.rectTransform, 0, 31, w, 18);
             Tip.Attach(bg, Tip.Side.Above, AutoTip);
+
+            // Its own target band, next to the switch.
+            UIFactory.Button("AutoTarget", dock, UIFactory.SegmentOnColor, CycleAutoTarget, out _autoTarget);
+            UIFactory.Place(_autoTarget.rectTransform, x, y + 4, 42, 24);
+            UIFactory.Border(_autoTarget, UIFactory.StrongLineColor);
+            _autoTargetName = new BufferedText(UIFactory.Text("Band", _autoTarget.transform, 12.5f, UIFactory.TextColor, TextAlignmentOptions.Center), 48);
+            UIFactory.Stretch(_autoTargetName.Target.rectTransform);
+            Tip.Attach(_autoTarget, Tip.Side.Above, AutoTargetTip);
+        }
+
+        private void CycleAutoTarget()
+        {
+            if (!Sim.Mods.autoLauncherUnlocked) return;
+            _controller.CycleAutoLaunchShell();
+            GameAudio.Play(Sfx.Click, 0.5f);
         }
 
         private const float KnobOff = 3f, KnobOn = 27f;
@@ -735,11 +752,43 @@ namespace Orbital.UI
         {
             var sim = Sim;
             var d = _tip.Clear().Append("<b>Auto-launch</b>  <color=#8AA0C0>[A]</color>\n");
-            if (!sim.Mods.autoLauncherUnlocked) d.Append("Buy the Auto-Launcher upgrade to unlock it");
-            else if (sim.AutoLaunchHolding) d.Append("Waiting: ").Append(sim.Config.shells[sim.State.selectedShell].name).Append(" is so crowded that another launch would hardly pay");
-            else d.Append("Launches to the selected shell every ").AppendFixed1(sim.Mods.autoLaunchInterval).Append('s');
+            int shell = sim.State.autoLaunchShell;
+            string band = sim.Config.shells[shell].name;
+            switch (sim.GetAutoLaunchStatus())
+            {
+                case AutoLaunchStatus.Locked:
+                    d.Append("Buy the Auto-Launcher upgrade to unlock it");
+                    break;
+                case AutoLaunchStatus.Off:
+                    d.Append("Off. Click to launch to ").Append(band).Append(" every ").AppendFixed1(sim.Mods.autoLaunchInterval).Append('s');
+                    break;
+                case AutoLaunchStatus.NeedsMoney:
+                    d.Append("<color=#FFB36B>Saving up:</color> a launch to ").Append(band).Append(" costs $").AppendNumber(sim.GetLaunchCost(shell));
+                    break;
+                case AutoLaunchStatus.BandFull:
+                    d.Append("<color=#FFB36B>").Append(band).Append(" is full:</color> ");
+                    AppendReturn(d, shell).Append("\n<color=#8AA0C0>Goes on as old satellites come down</color>");
+                    break;
+                case AutoLaunchStatus.TooMuchDebris:
+                    d.Append("<color=#FFB36B>Too much debris:</color> ");
+                    AppendReturn(d, shell).Append(". Without debris it would cost $").AppendNumber(sim.GetCleanLaunchCost(shell))
+                     .Append(" and earn $").AppendNumber(sim.GetCleanEarnings(shell)).Append("\n<color=#8AA0C0>Sweep ").Append(sim.Config.shells[sim.GetBandToSweep(shell)].name).Append(" first: it helps the most</color>");
+                    break;
+                default:
+                    d.Append("Launches to ").Append(band).Append(" every ").AppendFixed1(sim.Mods.autoLaunchInterval).Append('s');
+                    break;
+            }
             return d.ToString();
         }
+
+        /// <summary>Why the auto-launcher holds back: the price of its next launch against what that would earn.</summary>
+        private CharBuffer AppendReturn(CharBuffer d, int shell) =>
+            d.Append("the next launch costs $").AppendNumber(Sim.GetLaunchCost(shell)).Append(" (it waits for ")
+             .AppendFixed1(Sim.Config.autoLaunchMinReturn).Append("x back) and would earn $").AppendNumber(Sim.GetExpectedEarnings(shell));
+
+        private string AutoTargetTip() =>
+            _tip.Clear().Append("<b>Auto-launch to ").Append(Sim.Config.shells[Sim.State.autoLaunchShell].name)
+                .Append("</b>  <color=#8AA0C0>[Shift+A]</color>\nClick for the next band. Selecting a band does not change it").ToString();
 
         // ------------------------------------------------------------------ update
 
@@ -982,7 +1031,11 @@ namespace Orbital.UI
             }
             if (GameInput.Down(KeyCode.H)) ToggleAllDrawers();
             if (GameInput.Down(KeyCode.P)) { _controller.CycleFamily(); GameAudio.Play(Sfx.Click, 0.5f); }
-            if (GameInput.Down(KeyCode.A)) _controller.ToggleAutoLaunch();
+            if (GameInput.Down(KeyCode.A))
+            {
+                if (GameInput.Held(KeyCode.LeftShift) || GameInput.Held(KeyCode.RightShift)) CycleAutoTarget();
+                else _controller.ToggleAutoLaunch();
+            }
             if (GameInput.Down(KeyCode.T)) _controller.CycleTimeScale();
             if (GameInput.Down(KeyCode.O)) _controller.ShowOrbits = !_controller.ShowOrbits;
             if (GameInput.Down(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
@@ -1040,7 +1093,8 @@ namespace Orbital.UI
             bool autoUnlocked = sim.Mods.autoLauncherUnlocked;
             bool autoOn = autoUnlocked && !state.autoLaunchPaused;
             SetInteractable(_autoButton, autoUnlocked);
-            SetColor(_autoTrack, autoOn ? UIFactory.Green : UIFactory.TrackColor);
+            bool autoWaits = sim.GetAutoLaunchStatus() >= AutoLaunchStatus.NeedsMoney;
+            SetColor(_autoTrack, !autoOn ? UIFactory.TrackColor : autoWaits ? UIFactory.Amber : UIFactory.Green);
             SetColor(_autoKnobImage, autoOn ? Color.white : UIFactory.Hex(0x7F92B0));
             var knob = _autoKnob.anchoredPosition;
             float knobX = Mathf.MoveTowards(knob.x, autoOn ? KnobOn : KnobOff, Time.unscaledDeltaTime * 180f);
@@ -1160,12 +1214,20 @@ namespace Orbital.UI
              .AppendNumber(sim.GetSweepCostRate(shell)).Append("/s</color></size>");
             _cleanLabel.Commit();
 
-            var a = _autoStatus.Begin().Append("Auto ");
-            if (!sim.Mods.autoLauncherUnlocked) a.Append("locked");
-            else if (state.autoLaunchPaused) a.Append("off");
-            else if (sim.AutoLaunchHolding) a.Append("<color=#FFB36B>waiting</color>");
-            else a.AppendFixed1(System.Math.Max(0, state.autoLaunchTimer)).Append('s');
+            var a = _autoStatus.Begin();
+            switch (sim.GetAutoLaunchStatus())
+            {
+                case AutoLaunchStatus.Locked: a.Append("Auto locked"); break;
+                case AutoLaunchStatus.Off: a.Append("Auto off"); break;
+                case AutoLaunchStatus.NeedsMoney: a.Append("<color=#FFB36B>needs $").AppendNumber(sim.GetLaunchCost(state.autoLaunchShell)).Append("</color>"); break;
+                case AutoLaunchStatus.BandFull: a.Append("<color=#FFB36B>band full</color>"); break;
+                case AutoLaunchStatus.TooMuchDebris: a.Append("<color=#FFB36B>too much debris</color>"); break;
+                default: a.Append("Auto ").AppendFixed1(System.Math.Max(0, state.autoLaunchTimer)).Append('s'); break;
+            }
             _autoStatus.Commit();
+            _autoTargetName.Begin().Append(sim.Mods.autoLauncherUnlocked ? "<b>" : "<color=#7F92B0><b>").Append(cfg.shells[state.autoLaunchShell].name)
+                .Append(sim.Mods.autoLauncherUnlocked ? "</b>" : "</b></color>");
+            _autoTargetName.Commit();
 
             for (int i = 0; i < _familyCost.Length; i++)
             {
