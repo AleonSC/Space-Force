@@ -147,18 +147,19 @@ namespace Orbital.Simulation
                 var parking = ParkingOrbit(previous);
                 parkingRate = parking.meanMotion + parking.argpDot;
             }
-            double burnTime = meet - climb, t0 = burnTime - Config.ascentTime, angle = 0;
+            double burnTime = meet - climb, t0 = burnTime - Config.ascentTime, angle = 0, downrange = 0;
             Vec3d site = default, normal = default;
             // The pad moves only a little during the coast, so this settles in a few rounds.
             bool settled = false;
             for (int it = 0; it < 30 && !settled; it++)
             {
-                site = SitePosition(t0).Normalized;
+                site = SitePosition(t0 + AscentLag).Normalized;
                 Vec3d cross = Vec3d.Cross(site, burn);
                 double sin = cross.Length;
                 if (sin < 0.02) return null; // straight above or below the pad: any plane would do
                 normal = cross * (way / sin);
-                double turn = Math.Atan2(sin * way, Vec3d.Dot(site, burn)) - AscentDownrange;
+                downrange = AscentDownrange(Math.Acos(Math.Max(-1, Math.Min(1, normal.z))));
+                double turn = Math.Atan2(sin * way, Vec3d.Dot(site, burn)) - downrange;
                 if (it == 0) angle = turn < 0 ? turn + 2 * Math.PI : turn;
                 else angle += Kepler.Wrap(turn - angle); // the same revolution as before
                 double next = burnTime - Config.ascentTime - angle / parkingRate;
@@ -172,7 +173,7 @@ namespace Orbital.Simulation
             double u0 = Math.Atan2(Vec3d.Dot(site, Vec3d.Cross(normal, node)), Vec3d.Dot(site, node));
             var l = new LaunchRecord
             {
-                t0 = t0, raan = raan, inclination = inc, perigeeU = u0 + AscentDownrange, apogeeRadius = apogee,
+                t0 = t0, raan = raan, inclination = inc, perigeeU = u0 + downrange, apogeeRadius = apogee,
                 shell = BandOf(apogee), family = FamilyOf(0, inc), mods = State.launchMods & MissionMods
             };
             CoastTo(l, l.perigeeU + angle);

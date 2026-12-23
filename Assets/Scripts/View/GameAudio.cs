@@ -257,14 +257,15 @@ namespace Orbital.View
 
             private static float[] Launch()
             {
-                var d = Buffer(2.2f);
+                const float Length = 4f; // about as long as the side boosters burn on screen
+                var d = Buffer(Length);
                 var rng = new System.Random(1);
                 float lp = 0, lp2 = 0, phase = 0;
                 for (int i = 0; i < d.Length; i++)
                 {
                     float t = i / (float)Rate;
-                    float env = Mathf.Clamp01(t / 0.12f) * Mathf.Clamp01((2.2f - t) / 1.4f);
-                    float cutoff = Mathf.Lerp(250f, 1200f, Mathf.Clamp01(t / 0.5f)) * Mathf.Lerp(1f, 0.5f, t / 2.2f);
+                    float env = Mathf.Clamp01(t / 0.12f) * Mathf.Clamp01((Length - t) / 2.8f);
+                    float cutoff = Mathf.Lerp(250f, 1200f, Mathf.Clamp01(t / 0.5f)) * Mathf.Lerp(1f, 0.5f, t / Length);
                     float a = 1f - Mathf.Exp(-TwoPi * cutoff / Rate);
                     float noise = (float)(rng.NextDouble() * 2 - 1);
                     lp += a * (noise - lp);

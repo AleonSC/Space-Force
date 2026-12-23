@@ -11,7 +11,7 @@ The world is 3D with real orbital mechanics: every tracked object flies its own 
 Controls:
 - **Space**: Launch. Hold it (or hold the button) to preview the flight; release to launch, Esc or drag off to cancel.
 - **C** (hold, or hold the SWEEP button): sweep small debris from the selected band, paid per second; every 2 s of sweeping also pushes one tracked object into reentry. **1–3**: select the band. **P**: cycle the orbit plane. **A** (or the AUTO button): switch the auto-launcher on/off once unlocked.
-- **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. A debug overlay shows its orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
+- **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. During the climb an overlay shows time, altitude, speed and g-force; after it, the orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
 - **T** (or the speed button): game speed x1, x2, x4, x8.
 - **S** (or TRACKER): satellite tracker, in place of the upgrades panel. Lists every working satellite with the lifespan it has left, and fits or switches its modules (see *Satellite modules*). Click a satellite to watch it up close; click it again (or Esc) to go back.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
@@ -42,11 +42,11 @@ Controls:
 ## Layout
 ```
 Assets/Scripts/
-  Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach), Atmosphere,
+  Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach), AscentProfile (the climb to orbit), Atmosphere,
                BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
   Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, GameInput, GameState, ShellState,
                SimEvent(Buffer), UpgradeDefinition, SaveSystem, GameController, Bootstrap, ...
-  Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Recovery: asteroids,
+  Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Ascent: the climb in slow motion; + .Recovery: asteroids,
                mining missions; + .Modules: satellite modules, lifespan drain), Modifiers,
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
@@ -66,26 +66,27 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 - *Orbital decay* runs 150,000× faster on top of that (`dragSpeedup`). Its shape is real: which orbits decay first, and how.
 - *Collision sizes* are enlarged (about 20 km for a satellite). With true sizes, collisions would take decades.
 - *Satellite lifespans, the calendar and debris counts* are game values.
-- *Left out*: the pull of the Moon and Sun. The ascent to the parking orbit is a drawn path, not a simulated rocket. Real asteroids are not captured this easily: the braking burn at the start of their orbit is a stand-in.
+- *The climb to orbit* plays in slow motion: nine real minutes take 7 s on screen (`ascentTime`) instead of 0.9. It speeds up to game speed as the engine stops.
+- *Left out*: the pull of the Moon and Sun. A reusable booster's flight home is a drawn path. Real asteroids are not captured this easily: the braking burn at the start of their orbit is a stand-in.
 
 - **Bands** (real altitudes): LEO 130–2,200 km, traffic near 765 km; MEO up to 25,000 km, ring at the GPS altitude of 20,200 km; GEO at 35,790 km, over the equator for the lowest plane: those satellites hover over one spot. The camera frames whichever band is selected.
 - **Scale on screen**: objects are drawn a few pixels wide wherever they are, like a tracking map, so the real gaps between them show at every zoom. Only the launch cam's target is drawn as a big model.
 - **Orbits**: two-body Kepler propagation plus secular J2 (planes precess, apsides rotate) with the real value, so polar LEO is sun-synchronous. Burns only change speed: every flight is one continuous path.
-- **Drag**: the real atmosphere (CIRA-72 density table up to 1,000 km and beyond), averaged round the orbit. The apoapsis drops first, then the whole orbit sinks, and the object reenters. LEO debris decays in minutes. MEO and GEO debris stays forever, as in real life. Spent first stages reenter within seconds; real ones don't reach orbit. Dead satellites sink too; the *Drag Sails* upgrade makes them fall 5 times faster.
+- **Drag**: the real atmosphere (CIRA-72 density table up to 1,000 km and beyond), averaged round the orbit. The apoapsis drops first, then the whole orbit sinks, and the object reenters. LEO debris decays in minutes. MEO and GEO debris stays forever, as in real life. Spent core stages reenter within seconds. Dead satellites sink too; the *Drag Sails* upgrade makes them fall 5 times faster.
 - **Planes**: three inclination families: 28° (0° for GEO), 53° and polar 98°. Harder planes cost more, pay more (up to +15%) and cross more traffic. In GEO the equator pays best.
 - **Tracked objects**: satellites, dead satellites, boosters, upper stages, fairings, fragments and rockets in flight, up to 2500.
 - **Conjunctions**: a 3D grid hash finds tracked-tracked approaches. Contact happens at the closest approach within each tick.
 - **Untracked debris**: small debris is a count per band and family, spread through LEO but concentrated round the ring in MEO and GEO, where the traffic is. It hits things through a kinetic-gas flux, `n · σ · v_rel`. Relative speed depends on the angle between planes, so polar debris hits a 28° satellite harder than debris in its own plane.
 - **Breakups**: NASA standard breakup model. A hit above 40 J/g is catastrophic. The fragment count follows `0.1 M^0.75 L^-1.71`, fragments get log-normal Δv, and big fragments become tracked objects while small ones join the untracked cloud.
 - **Launches**: they lift off from a 28.5° latitude site on the rotating Earth. Δv depends on the target band and the plane, so polar launches cost more (rocket equation) and the cost is shown on the plane buttons. The flight is:
-  - ascent to a parking radius;
+  - the climb to a 383 km parking orbit, simulated (`AscentProfile`): thrust, fuel burn, gravity and air drag. Straight up, a gravity turn, side boosters off after 150 s, then the core stage steers all the way to orbit, like the rocket that launched Sputnik. It needs about 9.5 km/s, which is what the price is based on;
   - a coast in the parking orbit when needed;
   - Hohmann transfer;
   - fairing jettison;
   - circularization at apogee (for GEO also the turn onto the equator, then one slow lap to reach its slot).
-  The first stage and upper stage stay in orbit as real objects.
+  The core stage and upper stage stay in orbit as real objects. The side boosters fall into the sea.
 - **Launch mods**:
-  - *Reusable Booster*: no first stage left in orbit.
+  - *Reusable Booster*: no core stage left in orbit.
   - *Stage Disposal*: the upper stage deorbits.
   - *Deorbit Kit*: the satellite burns into the atmosphere at end of life.
   - *Rideshare*: three smallsats per launch for +80%, so each satellite costs about 40% less. The catch: they live 0.6× as long and the dispenser leaves 2 extra small debris.
@@ -118,6 +119,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 ## Tests
 Window > General > Test Runner > EditMode > Run All.
 - Physics against real reference values: ISS, GPS and GEO periods and speeds, escape speed, sun-synchronous precession, atmosphere density, drag against numerical integration, and the breakup model.
+- The climb: reaching orbit in every direction, obeying Newton's laws, matching the launch price, leaving the pad and joining the orbit without a jump.
 - Geostationary satellites hovering, launches without jumps, mining missions meeting their asteroid.
 - Launch lifecycle and mods, plane costs, n² collision scaling and inclination-dependent flux.
 - Conjunctions, shields, expiry, v1 migration, save/load and determinism, offline cap.

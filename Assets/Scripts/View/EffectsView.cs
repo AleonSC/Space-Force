@@ -164,11 +164,19 @@ namespace Orbital.View
             }
         }
 
-        public void Exhaust(Vector3 pos, Vector3 dir, float objectSize)
+        /// <summary>Engine flame and smoke; <paramref name="wind"/> is how fast the air around it moves.</summary>
+        public void Exhaust(Vector3 pos, Vector3 dir, float objectSize, Vector3 wind = default)
         {
-            Vector3 jitter = RandomDir() * 0.02f;
+            Vector3 jitter = RandomDir() * 0.02f + wind;
             Emit(pos, dir * 0.25f + jitter, objectSize * 1.4f, 0.35f, Hot);
             Emit(pos, dir * 0.12f + jitter, objectSize * 2.2f, 0.9f, Smoke);
+        }
+
+        /// <summary>Smoke rolling away over the ground from a rocket that has just left its pad.</summary>
+        public void PadSmoke(Vector3 pos, float objectSize, Vector3 wind)
+        {
+            Vector3 up = pos.normalized, side = Vector3.ProjectOnPlane(RandomDir(), up).normalized;
+            Emit(pos + up * objectSize * 0.15f, side * objectSize * 1.6f + wind, objectSize * 1.5f, 1.1f, Smoke);
         }
 
         /// <summary>An expanding ring at <paramref name="pos"/> that grows to <paramref name="pixels"/> across and fades.</summary>

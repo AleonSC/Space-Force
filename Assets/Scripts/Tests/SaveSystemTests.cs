@@ -31,7 +31,7 @@ namespace Orbital.Tests
             state.money = 5000;
             var sim = new SimulationService(_config, state);
             sim.Launch(0);
-            sim.Advance(9);
+            sim.Advance(16);
             // A satellite with a shield that is switched off again.
             var sat = state.objects.Find(o => o.kind == ObjectKind.Satellite);
             Assert.IsTrue(sim.UseModule(sat.id, LaunchMod.Shield));

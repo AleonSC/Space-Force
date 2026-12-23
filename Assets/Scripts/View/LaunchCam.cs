@@ -7,7 +7,7 @@ namespace Orbital.View
     /// <summary>
     /// Close-up "launch cam": while <see cref="GameController.LaunchCamOn"/> is set, the camera chases the
     /// newest launch from the pad (ascent), through staging and the transfer, to orbit insertion, then stays
-    /// on the new satellite until the next launch. If the flight is destroyed it holds on the breakup for a
+    /// on the new satellite until the next launch (which waits until a rocket still climbing is in orbit). If the flight is destroyed it holds on the breakup for a
     /// moment, then returns to the overview. With no launch in flight it picks the newest satellite. A satellite
     /// picked in the tracker (<see cref="GameController.WatchedSatellite"/>) is followed instead, whatever launches.
     /// </summary>
@@ -96,6 +96,9 @@ namespace Orbital.View
             if (launches.Count > 0 && _controller.WatchedSatellite < 0)
             {
                 var l = launches[launches.Count - 1];
+                // See a climb through to the end before turning to a newer launch.
+                for (int i = 0; i < launches.Count; i++)
+                    if (launches[i].id == _launchId && launches[i].phase == 0 && t >= launches[i].t0) l = launches[i];
                 if (l.id != _launchId)
                 {
                     switched = _launchId >= 0 || _objectId >= 0;
@@ -105,8 +108,9 @@ namespace Orbital.View
                 if (l.phase == 0)
                 {
                     if (t < l.t0) t = l.t0;
-                    pos = Trajectory.Ascent(sim, l, t, out Vector3 dir);
-                    vel = dir;
+                    pos = Trajectory.Ascent(sim, l, t, out _);
+                    // It starts straight up: look along the way it will go instead, to see it rise from the side.
+                    vel = Trajectory.Ascent(sim, l, l.ascentEnd - l.coast, out _) - Trajectory.Ascent(sim, l, l.t0, out _);
                     return true;
                 }
                 _objectId = l.rocketId; // the rocket keeps its id when it becomes the satellite

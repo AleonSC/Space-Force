@@ -9,7 +9,7 @@ namespace Orbital.Core
         Satellite,
         /// <summary>Satellite at end of life: uncontrolled debris that sinks to drag (faster with a drag sail).</summary>
         DeadSatellite,
-        /// <summary>Spent first stage.</summary>
+        /// <summary>Spent core stage: it burns all the way to orbit, like the one that launched Sputnik.</summary>
         Booster,
         /// <summary>Spent upper stage.</summary>
         UpperStage,
