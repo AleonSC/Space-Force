@@ -11,7 +11,7 @@ namespace Orbital.Simulation
     {
         public double launchCostMultiplier = 1;
         /// <summary>Multiplier on what each satellite in a band adds to its launch price.</summary>
-        public double launchCostGrowthMultiplier = 1;
+        public double crowdingFeeMultiplier = 1;
         public double launchCooldownMultiplier = 1;
         public double launchDebrisMultiplier = 1;
         public bool autoLauncherUnlocked;
@@ -47,7 +47,7 @@ namespace Orbital.Simulation
 
         public void Recompute(GameConfig config, GameState state)
         {
-            launchCostMultiplier = launchCostGrowthMultiplier = launchCooldownMultiplier = launchDebrisMultiplier = 1;
+            launchCostMultiplier = crowdingFeeMultiplier = launchCooldownMultiplier = launchDebrisMultiplier = 1;
             lifespanMultiplier = incomeMultiplier = sizeMultiplier = manualCleanMultiplier = cleanupEfficiency = asteroidMultiplier = hitMultiplier = 1;
             deorbitChance = dodgeChance = salvageRefund = networkIncomePerBand = 0;
             salvageLevel = 0;
@@ -92,7 +92,7 @@ namespace Orbital.Simulation
             switch (effect)
             {
                 case UpgradeEffect.LaunchCostMultiplier: launchCostMultiplier *= Math.Pow(1 - v, level); break;
-                case UpgradeEffect.LaunchCostGrowth: launchCostGrowthMultiplier *= Math.Max(0, 1 - v * level); break;
+                case UpgradeEffect.CrowdingFee: crowdingFeeMultiplier *= Math.Max(0, 1 - v * level); break;
                 case UpgradeEffect.LaunchCooldownMultiplier: launchCooldownMultiplier *= Math.Pow(1 - v, level); break;
                 case UpgradeEffect.LaunchDebrisReduction: launchDebrisMultiplier *= Math.Max(0, 1 - v * level); break;
                 case UpgradeEffect.AutoLauncher:

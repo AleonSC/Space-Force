@@ -46,7 +46,7 @@ namespace Orbital.Simulation
         // ------------------------------------------------------------------ queries
 
         public int GetSatelliteCount(int shell) => _satellites[shell];
-        /// <summary>Launches on their way to the shell (already paid for, counted in slot pricing).</summary>
+        /// <summary>Launches on their way to the shell (already paid for, counted in the crowding fee).</summary>
         public int GetInFlightCount(int shell) => _inFlight[shell];
         public int GetTrackedDebris(int shell) => _trackedDebris[shell];
         public double GetUntrackedDebris(int shell) => State.shells[shell].UntrackedTotal;
@@ -162,15 +162,31 @@ namespace Orbital.Simulation
 
         public double GetLaunchCost(int shell, int family) => GetLaunchCost(shell, family, State.launchMods);
 
-        /// <summary>Launch cost with loadout <paramref name="mods"/> (what the add-on buttons compare).</summary>
-        public double GetLaunchCost(int shell, int family, int mods)
-        {
-            var sc = Config.shells[shell];
-            int slots = _satellites[shell] + _inFlight[shell];
-            double growth = 1 + (sc.launchCostGrowth - 1) * Mods.launchCostGrowthMultiplier;
-            return sc.launchCost * Math.Pow(growth, slots) * Mods.launchCostMultiplier
-                   * GetFamilyCostFactor(shell, family) * (1 + GetLaunchModCostFraction(mods));
-        }
+        /// <summary>Launch cost with loadout <paramref name="mods"/> (what the add-on buttons compare): the rocket and the
+        /// crowding fee.</summary>
+        public double GetLaunchCost(int shell, int family, int mods) =>
+            GetRocketPrice(shell, family, mods) * (1 + GetCrowdingFee(shell));
+
+        public double GetRocketPrice(int shell) => GetRocketPrice(shell, State.selectedFamily, State.launchMods);
+
+        /// <summary>The rocket's share of the launch cost. It does not depend on what is in orbit.</summary>
+        public double GetRocketPrice(int shell, int family, int mods) =>
+            Config.shells[shell].launchCost * Mods.launchCostMultiplier * GetFamilyCostFactor(shell, family) * (1 + GetLaunchModCostFraction(mods));
+
+        /// <summary>
+        /// Crowding fee of a launch, as a fraction of the rocket's price. It climbs with everything in the band, dead or
+        /// alive, so wreckage keeps launches expensive until it is cleaned up or falls down.
+        /// </summary>
+        public double GetCrowdingFee(int shell) =>
+            Math.Pow(GetCrowd(shell) / Config.shells[shell].crowdingScale, Config.crowdingPower) * Mods.crowdingFeeMultiplier;
+
+        /// <summary>What the crowding fee counts: satellites, those on their way, large debris, and small debris at a
+        /// fraction each. A satellite lost to debris leaves about as much as it was, so losses do not make launches cheaper.</summary>
+        public double GetCrowd(int shell) =>
+            _satellites[shell] + _inFlight[shell] + _capturable[shell] + GetUntrackedDebris(shell) / Config.crowdingSmallDebris;
+
+        /// <summary>Large debris in the shell that is not already falling into the atmosphere.</summary>
+        public int GetLargeDebris(int shell) => _capturable[shell];
 
         /// <summary>Extra launch cost of one mod, as a fraction of the base cost. The Deorbit Kit is free once Onboard
         /// Deorbit makes every satellite deorbit itself: it would add nothing.</summary>
@@ -284,7 +300,7 @@ namespace Orbital.Simulation
                    SustainabilityMultiplier * seconds * (1 - GetLaunchFailureChance(shell));
         }
 
-        /// <summary>False when a launch would hardly earn its price back (too many satellites up there already): the
+        /// <summary>False when a launch would hardly earn its price back (the crowding fee is too high): the
         /// auto-launcher saves the money.</summary>
         public bool IsLaunchWorthIt(int shell) => GetExpectedEarnings(shell) > GetLaunchCost(shell) * Config.autoLaunchMinReturn;
 

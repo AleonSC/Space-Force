@@ -658,8 +658,8 @@ namespace Orbital.Simulation
             Vec3d v = (va * a.mass + vb * b.mass) / m;
             State.shells[BandOf(where.Length)].totalCollisions++;
             SpawnFragments(a.mass, b.mass, vrel, where, v, now, a.family, out int made);
-            Lose(i, b.id, where, made);
-            Lose(j, a.id, where, made);
+            Lose(i, b.id, where, made, false);
+            Lose(j, a.id, where, made, false);
         }
 
         // ------------------------------------------------------------------ flux from untracked debris
@@ -781,12 +781,13 @@ namespace Orbital.Simulation
             o.orbit.StateAt(now, _k, out _, out Vec3d v);
             bool catastrophic = BreakupModel.IsCatastrophic(o.mass, impactorMass, vrel * _k.kmPerSecondPerUnit);
             SpawnFragments(o.mass, impactorMass, vrel, where, v, now, o.family, out int made);
-            if (catastrophic || o.kind == ObjectKind.Satellite || o.kind == ObjectKind.Rocket) Lose(i, otherId, where, made);
-            else o.mass = Math.Max(1, o.mass - impactorMass); // cratering: the object survives, shedding fragments
+            if (!catastrophic) o.mass = Math.Max(1, o.mass - impactorMass); // cratering: the object stays, shedding fragments
+            if (catastrophic || o.kind == ObjectKind.Satellite || o.kind == ObjectKind.Rocket) Lose(i, otherId, where, made, !catastrophic);
         }
 
-        /// <summary>Removes (or disables) object i after a collision and reports it.</summary>
-        private void Lose(int i, int otherId, Vec3d where, int fragments)
+        /// <summary>Reports that object i was lost in a collision, and removes it. A satellite that is still in one piece
+        /// (<paramref name="intact"/>) stays up as a dead one.</summary>
+        private void Lose(int i, int otherId, Vec3d where, int fragments, bool intact)
         {
             var o = State.objects[i];
             switch (o.kind)
@@ -794,6 +795,13 @@ namespace Orbital.Simulation
                 case ObjectKind.Satellite:
                     State.shells[o.shell].satellitesLost++;
                     Push(SimEventType.SatelliteDestroyed, o.shell, fragments, o.family, o.mods, o.id, otherId, where);
+                    if (intact)
+                    {
+                        o.kind = ObjectKind.DeadSatellite;
+                        o.stationAt = 0;
+                        o.ballistic = 1; // knocked out before it could unfold a drag sail
+                        return;
+                    }
                     break;
                 case ObjectKind.Rocket:
                     var flight = State.launches.Find(l => l.rocketId == o.id);
@@ -1087,7 +1095,7 @@ namespace Orbital.Simulation
         private void Kill(int i, SimEventType type)
         {
             var o = State.objects[i];
-            if (o.kind == ObjectKind.Rocket) Lose(i, 0, _pos[i], 0);
+            if (o.kind == ObjectKind.Rocket) Lose(i, 0, _pos[i], 0, false);
             else
             {
                 Push(type, o.shell, 0, 0, (int)o.kind, o.id, 0, _pos[i]);
