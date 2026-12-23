@@ -49,7 +49,7 @@ namespace Orbital.Core
         /// <summary>Levels of the Moon base's buildings, in the order of GameConfig.moonBuildings.</summary>
         public List<UpgradeLevel> moonBase = new List<UpgradeLevel>();
 
-        /// <summary>Target shell for manual and auto launches / manual clean.</summary>
+        /// <summary>Target shell for manual launches / manual clean.</summary>
         public int selectedShell;
         /// <summary>Launch loadout: <see cref="LaunchMod"/> bitmask fitted to every launch.</summary>
         public int launchMods;
@@ -58,6 +58,8 @@ namespace Orbital.Core
         public double autoLaunchTimer;
         /// <summary>Player switched the auto-launcher off (false by default, so older saves keep it running).</summary>
         public bool autoLaunchPaused;
+        /// <summary>Target shell of the auto-launcher (-1 = none yet: older saves take the selected shell).</summary>
+        public int autoLaunchShell = -1;
         /// <summary>Debris has become a problem once: the Cleanup upgrades are shown.</summary>
         public bool cleanupRevealed;
         /// <summary>The player is holding Clean (sweeping the selected shell). Not saved.</summary>
@@ -132,6 +134,7 @@ namespace Orbital.Core
             }
 
             if (selectedShell < 0 || selectedShell >= shells.Length) selectedShell = 0;
+            if (autoLaunchShell < 0 || autoLaunchShell >= shells.Length) autoLaunchShell = selectedShell;
             if (selectedFamily < 0 || selectedFamily >= config.FamilyCount) selectedFamily = 0;
             if (objects == null) objects = new List<SpaceObject>();
             if (launches == null) launches = new List<LaunchRecord>();

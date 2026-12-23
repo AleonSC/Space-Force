@@ -9,7 +9,7 @@ namespace Orbital.UI
 {
     /// <summary>
     /// Left-panel card for one shell. The card is also the target picker: click it (or press its number) to
-    /// aim launches there. Shows status, satellites / income / debris, a gauge of the band's cascade pressure, a
+    /// aim launches there. A second mark shows where the auto-launcher aims. Shows status, satellites / income / debris, a gauge of the band's cascade pressure, a
     /// satellite-risk bar with the hot zone and the danger line, near misses, and what a launch there costs and earns.
     /// </summary>
     public sealed class ShellStatsRow
@@ -17,7 +17,7 @@ namespace Orbital.UI
         public const float Height = 222f, Gap = 12f;
 
         private readonly int _shell;
-        private readonly Image _background, _statusBg, _accent, _wash, _border, _glow, _targetIcon;
+        private readonly Image _background, _statusBg, _accent, _wash, _border, _glow, _targetIcon, _autoIcon;
         private readonly Meter _risk;
         private readonly Gauge _pressure;
         private readonly BufferedText _name, _status, _sats, _income, _debris, _riskText, _calls, _launch;
@@ -44,6 +44,8 @@ namespace Orbital.UI
             UIFactory.Place(_name.Target.rectTransform, left, 8, 140, 36);
             _targetIcon = UIFactory.Glyph("Target", t, Icon.Target, UIFactory.Cyan);
             UIFactory.Place(_targetIcon.rectTransform, left + 104, 16, 20, 20);
+            _autoIcon = UIFactory.Glyph("AutoTarget", t, Icon.Auto, UIFactory.Green);
+            UIFactory.Place(_autoIcon.rectTransform, left + 127, 18, 16, 16);
 
             _statusBg = UIFactory.Panel("StatusChip", t, UIFactory.Clear, UITheme.Pill);
             UIFactory.Place(_statusBg.rectTransform, width - 14 - 100, 16, 100, 21);
@@ -104,6 +106,9 @@ namespace Orbital.UI
             _name.Begin().Append("<b>").Append(cfg.name).Append("</b> <size=13><color=#8AA0C0>[").AppendInt(_shell + 1).Append("]</color></size>");
             _name.Commit();
             if (_targetIcon.enabled != selected) _targetIcon.enabled = selected;
+            bool auto = sim.AutoLaunchActive && sim.State.autoLaunchShell == _shell;
+            if (_autoIcon.enabled != auto) _autoIcon.enabled = auto;
+            if (auto) Set(_autoIcon, sim.GetAutoLaunchStatus() >= AutoLaunchStatus.NeedsMoney ? UIFactory.Amber : UIFactory.Green);
 
             double pressure = sim.GetPressure(_shell), premium = sim.GetHotPremium(_shell);
             Color statusColor;

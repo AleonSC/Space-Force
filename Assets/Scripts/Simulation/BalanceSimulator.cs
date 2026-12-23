@@ -124,7 +124,8 @@ namespace Orbital.Simulation
                 if (clean) roi *= 1 - risk;
                 if (roi > bestRoi) { bestRoi = roi; target = i; }
             }
-            sim.SelectShell(target); // auto-launcher follows the selection
+            sim.SelectShell(target);
+            sim.SetAutoLaunchShell(target);
 
             // 3. Upgrades: clean strategy buys needed cleanup first; otherwise cheapest allowed affordable upgrade,
             //    but only if it costs no more than a few launches' worth (so the bot keeps launching).
@@ -188,6 +189,7 @@ namespace Orbital.Simulation
                          (p > EdgeHigh || sim.State.sweeping && sim.State.selectedShell == hottest && p > EdgeLow);
             sim.SetSweeping(sweep);
             sim.SelectShell(sweep ? hottest : target);
+            sim.SetAutoLaunchShell(target);
             if (sweep) result.cleans++;
 
             // Upgrades: cheapest affordable, salvage and cleanup included once revealed, capped like the other bots.

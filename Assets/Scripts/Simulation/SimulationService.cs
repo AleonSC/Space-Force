@@ -4,6 +4,18 @@ using Orbital.Physics;
 
 namespace Orbital.Simulation
 {
+    /// <summary>What the auto-launcher is doing. The last three are why it waits.</summary>
+    public enum AutoLaunchStatus
+    {
+        Locked, Off, Counting, Ready,
+        /// <summary>It cannot pay for the launch.</summary>
+        NeedsMoney,
+        /// <summary>So many satellites are up there that another launch would hardly earn its price back.</summary>
+        BandFull,
+        /// <summary>The launch would pay, but debris takes too much of what it would earn.</summary>
+        TooMuchDebris
+    }
+
     /// <summary>
     /// Pure game logic. Advances a <see cref="GameState"/> in fixed ticks and executes player commands. No
     /// UnityEngine calls, so it runs in EditMode tests, the balance simulator and offline catch-up exactly as in play.
@@ -17,6 +29,10 @@ namespace Orbital.Simulation
     /// </summary>
     public sealed partial class SimulationService
     {
+        /// <summary>The auto-launcher reports debris as the reason it waits when debris takes at least this share of what a
+        /// launch could earn; below it, the band is simply full.</summary>
+        private const double DebrisToll = 0.2;
+
         public GameConfig Config { get; }
         public GameState State { get; }
         public Modifiers Mods { get; } = new Modifiers();
@@ -276,12 +292,26 @@ namespace Orbital.Simulation
         public double GetExpectedEarnings(int shell)
         {
             int mods = State.launchMods;
-            double hits = GetSatelliteHitRate(shell);
-            if (LaunchMods.Has(mods, LaunchMod.Shield)) hits *= 1 - Config.shieldSatelliteSaveChance;
-            double life = GetSatelliteLifespan(shell, mods) / GetDrain(mods);
-            double seconds = hits * life > 1e-6 ? (1 - Math.Exp(-hits * life)) / hits : life;
+            double seconds = ExpectedSeconds(shell, GetSatelliteHitRate(shell));
             return SatellitesPerLaunch(mods) * BaseSatelliteIncome(shell) * GetIncomeFactor(shell, State.selectedFamily, mods) *
                    SustainabilityMultiplier * seconds * (1 - GetLaunchFailureChance(shell));
+        }
+
+        /// <summary>How long a satellite with the current loadout can expect to last at a given rate of debris hits.</summary>
+        private double ExpectedSeconds(int shell, double hits)
+        {
+            int mods = State.launchMods;
+            if (LaunchMods.Has(mods, LaunchMod.Shield)) hits *= 1 - Config.shieldSatelliteSaveChance;
+            double life = GetSatelliteLifespan(shell, mods) / GetDrain(mods);
+            return hits * life > 1e-6 ? (1 - Math.Exp(-hits * life)) / hits : life;
+        }
+
+        /// <summary>The same launch's earnings if there were no debris anywhere.</summary>
+        public double GetCleanEarnings(int shell)
+        {
+            int mods = State.launchMods;
+            return SatellitesPerLaunch(mods) * Config.shells[shell].incomePerSatellite * IncomeMultiplier *
+                   GetIncomeFactor(shell, State.selectedFamily, mods) * ExpectedSeconds(shell, 0);
         }
 
         /// <summary>False when a launch would hardly earn its price back (too many satellites up there already): the
@@ -366,7 +396,11 @@ namespace Orbital.Simulation
             State.upgrades[index].level++;
             bool wasAuto = Mods.autoLauncherUnlocked;
             Mods.Recompute(Config, State);
-            if (!wasAuto && Mods.autoLauncherUnlocked) State.autoLaunchTimer = Mods.autoLaunchInterval;
+            if (!wasAuto && Mods.autoLauncherUnlocked)
+            {
+                State.autoLaunchTimer = Mods.autoLaunchInterval;
+                State.autoLaunchShell = State.selectedShell;
+            }
             Push(SimEventType.UpgradeBought, -1, index, State.upgrades[index].level);
             return true;
         }
@@ -399,8 +433,45 @@ namespace Orbital.Simulation
 
         public bool AutoLaunchActive => Mods.autoLauncherUnlocked && !State.autoLaunchPaused;
 
-        /// <summary>The auto-launcher is ready but holds back, because a launch into the selected band would hardly pay.</summary>
-        public bool AutoLaunchHolding => AutoLaunchActive && State.autoLaunchTimer <= 0 && !IsLaunchWorthIt(State.selectedShell);
+        /// <summary>Aims the auto-launcher. It has its own target, so looking at or sweeping another band does not move it.</summary>
+        public void SetAutoLaunchShell(int shell)
+        {
+            if (ValidShell(shell)) State.autoLaunchShell = shell;
+        }
+
+        /// <summary>What the auto-launcher is doing, and if it waits, why.</summary>
+        public AutoLaunchStatus GetAutoLaunchStatus()
+        {
+            if (!Mods.autoLauncherUnlocked) return AutoLaunchStatus.Locked;
+            if (State.autoLaunchPaused) return AutoLaunchStatus.Off;
+            if (State.autoLaunchTimer > 0) return AutoLaunchStatus.Counting;
+            int shell = State.autoLaunchShell;
+            double cost = GetLaunchCost(shell);
+            if (!IsLaunchWorthIt(shell))
+            {
+                double clean = GetCleanEarnings(shell);
+                bool debris = clean > cost * Config.autoLaunchMinReturn && GetExpectedEarnings(shell) < clean * (1 - DebrisToll);
+                return debris ? AutoLaunchStatus.TooMuchDebris : AutoLaunchStatus.BandFull;
+            }
+            return State.money >= cost ? AutoLaunchStatus.Ready : AutoLaunchStatus.NeedsMoney;
+        }
+
+        /// <summary>The band to sweep first to make launches into a band pay again. Debris anywhere lowers all income;
+        /// debris in the band itself also shortens the satellite's life, but can earn the hot-band premium.</summary>
+        public int GetBandToSweep(int target)
+        {
+            int n = State.shells.Length, best = target;
+            double total = 0, bestValue = 0;
+            for (int s = 0; s < n; s++) total += GetHealth(s);
+            double cleanPay = Config.shells[target].incomePerSatellite * IncomeMultiplier * ExpectedSeconds(target, 0);
+            double pay = BaseSatelliteIncome(target) * ExpectedSeconds(target, GetSatelliteHitRate(target));
+            for (int s = 0; s < n; s++)
+            {
+                double value = SustainabilityFor((total - GetHealth(s) + 1) / n) * (s == target ? cleanPay : pay);
+                if (value > bestValue) { bestValue = value; best = s; }
+            }
+            return best;
+        }
 
         public void SelectFamily(int family)
         {
@@ -521,15 +592,15 @@ namespace Orbital.Simulation
             if (!Mods.autoLauncherUnlocked || State.autoLaunchPaused) return;
             State.autoLaunchTimer -= dt;
             if (State.autoLaunchTimer > 0) return;
-            int shell = State.selectedShell;
             // The auto-launcher has its own pad (ignores the manual cooldown). If a launch is unaffordable, or would
             // hardly pay, it tries again next tick.
-            if (ValidShell(shell) && State.money >= GetLaunchCost(shell) && IsLaunchWorthIt(shell))
-            {
-                DoLaunch(shell, SimEventType.AutoLaunch);
-                State.autoLaunchTimer = Mods.autoLaunchInterval;
-            }
+            if (GetAutoLaunchStatus() != AutoLaunchStatus.Ready) return;
+            DoLaunch(State.autoLaunchShell, SimEventType.AutoLaunch);
+            State.autoLaunchTimer = Mods.autoLaunchInterval;
         }
+
+        private double SustainabilityFor(double averageHealth) =>
+            Math.Max(Config.sustainabilityMinimum, Math.Pow(averageHealth, Config.sustainabilityExponent));
 
         private void RefreshDerived()
         {
@@ -542,7 +613,7 @@ namespace Orbital.Simulation
                 income += GetShellIncome(i);
             }
             double avgHealth = State.shells.Length > 0 ? healthSum / State.shells.Length : 1;
-            SustainabilityMultiplier = Math.Max(Config.sustainabilityMinimum, Math.Pow(avgHealth, Config.sustainabilityExponent));
+            SustainabilityMultiplier = SustainabilityFor(avgHealth);
             IncomePerSecond = income * SustainabilityMultiplier;
         }
 
