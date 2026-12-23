@@ -287,6 +287,8 @@ namespace Orbital.Core
         public void NewGame() => Bootstrap.NewGame(this);
 
         public void ToggleAutoLaunch() => Sim.SetAutoLaunch(State.autoLaunchPaused);
+        /// <summary>Aims the auto-launcher at the next band.</summary>
+        public void CycleAutoLaunchShell() => Sim.SetAutoLaunchShell((State.autoLaunchShell + 1) % Config.shells.Length);
         public void CycleFamily() => Sim.SelectFamily((State.selectedFamily + 1) % Config.FamilyCount);
 
         // ---------------------------------------------------------------- persistence
