@@ -76,14 +76,14 @@ namespace Orbital.Simulation
         }
 
         /// <summary>
-        /// Risk for a satellite launched now with loadout <paramref name="mods"/> (a Shield stops part of the hits).
-        /// What the add-on buttons compare; <see cref="GetRisk"/> is the unshielded figure.
+        /// Risk for a satellite launched now with loadout <paramref name="mods"/> (a Shield stops part of the hits, and
+        /// the modules change how long it is exposed); <see cref="GetRisk"/> is the figure without modules.
         /// </summary>
         public double GetNewSatelliteRisk(int shell, int mods)
         {
             double rate = GetSatelliteHitRate(shell);
             if (LaunchMods.Has(mods, LaunchMod.Shield)) rate *= 1 - Config.shieldSatelliteSaveChance;
-            return 1 - Math.Exp(-rate * Config.shells[shell].satelliteLifespan * Mods.lifespanMultiplier);
+            return 1 - Math.Exp(-rate * GetSatelliteLifespan(shell, mods) / GetDrain(mods));
         }
 
         /// <summary>
@@ -130,7 +130,8 @@ namespace Orbital.Simulation
         public int SatellitesPerLaunch(int mods) =>
             LaunchMods.Has(mods, LaunchMod.Rideshare) ? Math.Max(1, Config.rideshareSatellites) : 1;
 
-        /// <summary>Lifespan of a satellite launched with <paramref name="mods"/> (rideshare smallsats are shorter-lived).</summary>
+        /// <summary>Lifespan of a satellite launched with <paramref name="mods"/> at the normal drain rate (rideshare
+        /// smallsats are shorter-lived). Divide by <see cref="GetDrain(int)"/> for the time it really lasts.</summary>
         public double GetSatelliteLifespan(int shell, int mods) =>
             Config.shells[shell].satelliteLifespan * Mods.lifespanMultiplier *
             (LaunchMods.Has(mods, LaunchMod.Rideshare) ? Config.rideshareLifespan : 1);

@@ -293,6 +293,11 @@ namespace Orbital.View
                         Burst(p, Vector3.zero, 8, 0.1f, Cyan, 0.18f, 0.6f);
                         Shockwave(p, Cyan, 50f, 0.4f);
                         break;
+                    case SimEventType.ModuleFitted:
+                        if (e.id == 0) break; // whole fleet: no single place
+                        Flash(p, Cyan, 1.4f, 0.5f);
+                        Burst(p, Vector3.zero, 8, 0.05f, Gold, 0.2f, 0.7f);
+                        break;
                     case SimEventType.SatelliteExpired:
                         Burst(p, Vector3.zero, 4, 0.02f, Smoke, 0.25f, 1f);
                         break;

@@ -13,6 +13,7 @@ Controls:
 - **C** (hold, or hold the SWEEP button): sweep small debris from the selected band, paid per second; every 2 s of sweeping also pushes one tracked object into reentry. **1–3**: select the band. **P**: cycle the orbit plane. **A** (or the AUTO button): switch the auto-launcher on/off once unlocked.
 - **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. A debug overlay shows its orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
 - **T** (or the speed button): game speed x1, x2, x4, x8.
+- **S** (or TRACKER): satellite tracker, in place of the upgrades panel. Lists every working satellite with the lifespan it has left, and fits or switches its modules (see *Satellite modules*). Click a satellite to watch it up close; click it again (or Esc) to go back.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
 - **M** (or RECOVERY): asteroid recovery planner. Asteroids fall in every minute or so and stay in orbit for a few minutes. Pick one (**Tab**), then shape your recovery ship's flight until the preview's gap turns green (the ship passes inside the capture bubble), and launch (**Enter**). A hit pays the asteroid's reward times the income multiplier (a dirty sky cuts it like all income) and sweeps 25% of the small debris in the asteroid's band; a miss deorbits the ship. Settings (**Shift** = big steps, hold to repeat):
   - **[ ]** launch time: the site turns with the Earth, so timing sets the orbit plane's orientation and when you arrive.
@@ -51,11 +52,11 @@ Assets/Scripts/
   Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, GameInput, GameState, ShellState,
                SimEvent(Buffer), UpgradeDefinition, SaveSystem, GameController, Bootstrap, ...
   Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Recovery: asteroids,
-               recovery planning, miss prediction, capture), Modifiers,
+               recovery planning, miss prediction, capture; + .Modules: satellite modules, lifespan drain), Modifiers,
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
                LaunchPreview, RecoveryPreview, AsteroidView, Trajectory, WorldSpace, ViewColors
-  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
+  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
                FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings)
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space)
   Tests/       PhysicsTests, SimulationTests, SaveSystemTests, GameCalendarTests (EditMode)
@@ -81,13 +82,18 @@ Units: Earth radii and game seconds. Distances are real proportions; time is com
   - circularization at apogee.
   The first stage and upper stage stay in orbit as real objects.
 - **Launch mods**:
-  - *Shield*: stops 60% of small-debris hits.
   - *Reusable Booster*: no first stage left in orbit.
   - *Stage Disposal*: the upper stage deorbits.
   - *Deorbit Kit*: the satellite burns into the atmosphere at end of life.
   - *Rideshare*: three smallsats per launch for +80%, so each satellite costs about 40% less. The catch: they live 0.6× as long and the dispenser leaves 2 extra small debris.
 
-  Each add-on button shows its live effect on the selected band (risk or debris per launch, without → with).
+  Each add-on button shows its live effect on the selected band (debris per launch, without → with).
+- **Satellite modules** (in the satellite tracker, per satellite, for a whole band, or for new launches). They change the satellite's model, and how fast its lifespan runs down; the factors multiply (`GameConfig`, Satellite modules section):
+  - *Debris Shield*: an energy bubble that stops 60% of debris hits, but burns lifespan 1.5x as fast while it is on. Once fitted it switches on and off for free.
+  - *Solar Panels*: two more pairs of wings, lifespan x0.7 as fast.
+  - *Ion Drive*: fuel tanks and a glowing engine, lifespan x0.8 as fast. All three together (x0.84) more than offset the shield.
+
+  Fitting costs what the module adds to a launch at that moment (+25%, +30%, +20%). A shield picked for new launches also protects the rocket on its way up.
 - **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. *Clean Separation* cuts launch debris and catches fairings for reuse. *Salvage Contracts* refund 25% of all cleanup spending per level and pay a bounty for every object cleanup pulls down (bigger in hot bands).
 - **Risk**: `1 - exp(-hit rate × lifespan)`, the chance that a satellite is lost before it expires.
 - **The core tension: greed vs. sustainability.**
@@ -110,3 +116,4 @@ Window > General > Test Runner > EditMode > Run All.
 - Conjunctions, shields, expiry, v1 migration, save/load and determinism, offline cap.
 - Balance targets: early income, crowding at 5 minutes, dirty LEO runaway at 10–20 minutes, the clean strategy never running away, clean out-earning dirty, and riding the hot zone staying out of runaway within 15% of clean earnings.
 - Cascade pressure matching the runaway criterion, the critical warning, the hot-band premium, near misses not changing outcomes, Salvage Contracts and Rideshare.
+- Satellite modules: lifespan drain and its offsets, fitting, switching shields, whole-fleet fitting, new launches.

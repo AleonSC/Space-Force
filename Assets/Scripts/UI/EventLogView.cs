@@ -70,6 +70,11 @@ namespace Orbital.UI
                     case SimEventType.UpgradeBought:
                         AddLine(Stamp(e.time) + "<color=#4FD8FF>Bought " + _sim.Config.upgrades[(int)e.value].displayName + " Lv " + (int)e.value2 + "</color>");
                         break;
+                    case SimEventType.ModuleFitted:
+                        if (e.id == 0) // single fits show on their own row in the tracker
+                            AddLine(Stamp(e.time) + "<color=#4FD8FF>Fitted " + LaunchMods.Name((LaunchMod)e.flags) + " to " + (int)e.value2 +
+                                    ((int)e.value2 == 1 ? " satellite" : " satellites") + "</color>");
+                        break;
                     case SimEventType.AsteroidCaptured:
                         AddLine(Stamp(e.time) + "<color=#E2CDA6>Asteroid " + e.id + " captured in " + ShellName(e.shell) +
                                 ", worth $" + NumberFormatter.Format(e.value) + ". [M] to plan a recovery</color>");

@@ -340,7 +340,8 @@ namespace Orbital.Simulation
             r.radius = Config.satelliteRadius;
             r.ballistic = 1;
             r.shell = l.shell;
-            r.expiry = now + GetSatelliteLifespan(l.shell, l.mods);
+            r.lifespan = GetSatelliteLifespan(l.shell, l.mods);
+            r.expiry = now + r.lifespan;
             r.born = now;
             _pos[ri] = _prev[ri] = pos;
 
@@ -357,6 +358,7 @@ namespace Orbital.Simulation
                 sat.mass = Config.satelliteMass;
                 sat.radius = Config.satelliteRadius;
                 sat.ballistic = 1;
+                sat.lifespan = r.lifespan;
                 sat.expiry = r.expiry;
                 AddObject(sat, now);
             }
@@ -385,6 +387,8 @@ namespace Orbital.Simulation
                 var o = list[i];
                 if (o.kind == ObjectKind.Satellite)
                 {
+                    double drain = GetDrain(o);
+                    if (drain != 1) o.expiry += (1 - drain) * dt; // a shield burns life faster, solar and ion slower
                     if (now >= o.expiry) Expire(i, o);
                     continue; // operational satellites station-keep against drag
                 }
@@ -500,7 +504,7 @@ namespace Orbital.Simulation
                     Push(SimEventType.Dodge, p.shell, 0, 0, 0, p.id, list[other].id, where);
                     return;
                 }
-                if (LaunchMods.Has(p.mods, LaunchMod.Shield) && _rand() < Config.shieldSatelliteSaveChance)
+                if (p.ShieldOn && _rand() < Config.shieldSatelliteSaveChance)
                 {
                     Push(SimEventType.ShieldHit, p.shell, 0, 0, 0, p.id, list[other].id, where);
                     BreakUp(other, Config.smallDebrisMass * 10, vrel, where, now, p.id);
@@ -586,7 +590,7 @@ namespace Orbital.Simulation
                         Push(SimEventType.Dodge, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
                         continue;
                     }
-                    if (LaunchMods.Has(o.mods, LaunchMod.Shield) && _rand() < Config.shieldSatelliteSaveChance)
+                    if (o.ShieldOn && _rand() < Config.shieldSatelliteSaveChance)
                     {
                         Push(SimEventType.ShieldHit, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
                         continue;

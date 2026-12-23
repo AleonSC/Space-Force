@@ -45,7 +45,8 @@ namespace Orbital.UI
         /// <summary>10 Hz.</summary>
         public void Refresh(GameController controller)
         {
-            bool show = controller.LaunchCamOn && (controller.FollowedObjectId >= 0 || controller.FollowedLaunchId >= 0);
+            // Watching a satellite from the tracker: its row has what matters, so keep the view clear.
+            bool show = controller.LaunchCamOn && controller.WatchedSatellite < 0 && (controller.FollowedObjectId >= 0 || controller.FollowedLaunchId >= 0);
             if (_root.activeSelf != show) _root.SetActive(show);
             if (!show) { _id = -1; return; }
 
