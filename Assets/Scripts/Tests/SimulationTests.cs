@@ -396,10 +396,10 @@ namespace Orbital.Tests
         public void CleanupUpgrades_AppearOnceDebrisIsAProblem()
         {
             var cfg = TestConfigs.Default();
-            int nets = cfg.FindUpgradeIndex("nets"), radar = cfg.FindUpgradeIndex("radar");
+            int nets = cfg.FindUpgradeIndex("nets"), avoidance = cfg.FindUpgradeIndex("avoidance");
             var sim = NewSim(cfg);
             Assert.IsFalse(sim.IsUpgradeRevealed(nets));
-            Assert.IsTrue(sim.IsUpgradeRevealed(radar), "only the Cleanup tab hides");
+            Assert.IsTrue(sim.IsUpgradeRevealed(avoidance), "only the Cleanup tab hides");
 
             sim.State.objects.Add(new SpaceObject { id = 500, kind = ObjectKind.Satellite, shell = 0, mass = 500, radius = 0.003, expiry = 1e9, born = -10,
                 orbit = new OrbitalElements { a = 1.12, e = 0, i = 0.5, raan = 0, argp = 0, m0 = 0, epoch = 0 } });
@@ -412,7 +412,7 @@ namespace Orbital.Tests
         }
 
         [Test]
-        public void RetiredSolarArrays_FoldIntoHardenedBuses()
+        public void RetiredSolarArrays_FoldIntoLongLifeBuses()
         {
             var cfg = TestConfigs.Default();
             _config = cfg;
@@ -426,10 +426,180 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void RetiredUpgrades_FoldIntoTheOnesTheyMergedWith_Once()
+        {
+            var cfg = TestConfigs.Default();
+            _config = cfg;
+            int Level(GameState s, string id) => s.upgrades[cfg.FindUpgradeIndex(id)].level;
+            GameState Old(int radar, int avoidance, int sails, int deorbit, int nets, int laser)
+            {
+                var s = GameState.CreateNew(cfg);
+                s.upgrades = new System.Collections.Generic.List<UpgradeLevel>
+                {
+                    new UpgradeLevel { id = "radar", level = radar }, new UpgradeLevel { id = "avoidance", level = avoidance },
+                    new UpgradeLevel { id = "deorbit_thrusters", level = sails }, new UpgradeLevel { id = "sat_deorbit", level = deorbit },
+                    new UpgradeLevel { id = "nets", level = nets }, new UpgradeLevel { id = "laser", level = laser }
+                };
+                s.Normalize(cfg);
+                return s;
+            }
+
+            var state = Old(4, 1, 1, 0, 6, 0);
+            Assert.AreEqual(2, Level(state, "avoidance"), "two Radar levels are worth one of the merged upgrade");
+            Assert.AreEqual(1, Level(state, "sat_deorbit"), "Drag Sails owners keep their sails");
+            Assert.AreEqual(6, Level(state, "nets"));
+            Assert.AreEqual(1, Level(state, "laser"), "something still clears LEO's small debris");
+            state = Old(4, 4, 1, 3, 2, 2);
+            Assert.AreEqual(4, Level(state, "avoidance"), "never less than before");
+            Assert.AreEqual(3, Level(state, "sat_deorbit"));
+            Assert.AreEqual(2, Level(state, "laser"));
+
+            // Loading a new save again must not hand out anything.
+            state = GameState.CreateNew(cfg);
+            state.upgrades[cfg.FindUpgradeIndex("nets")].level = 6;
+            state.Normalize(cfg);
+            Assert.AreEqual(0, Level(state, "laser"));
+        }
+
+        /// <summary>A simulation that owns <paramref name="level"/> levels of one upgrade.</summary>
+        private SimulationService WithUpgrade(string id, int level, Action<GameState> setup = null)
+        {
+            var cfg = TestConfigs.Default();
+            return NewSim(cfg, s =>
+            {
+                s.upgrades[cfg.FindUpgradeIndex(id)].level = level;
+                setup?.Invoke(s);
+            });
+        }
+
+        [Test]
+        public void EveryUpgrade_ChangesSomething_AtEveryLevel()
+        {
+            var cfg = TestConfigs.Default();
+            _config = cfg;
+            var state = GameState.CreateNew(cfg);
+            var mods = new Modifiers();
+            string Snapshot()
+            {
+                mods.Recompute(cfg, state);
+                var sb = new System.Text.StringBuilder();
+                foreach (var f in typeof(Modifiers).GetFields())
+                    sb.Append(f.Name).Append('=').Append(f.GetValue(mods) is double[] a ? string.Join(",", a) : f.GetValue(mods)).Append(' ');
+                return sb.ToString();
+            }
+            // Targeting Data works on cleanup tech, so own some; every other line must do something by itself.
+            state.upgrades[cfg.FindUpgradeIndex("nets")].level = 1;
+            for (int u = 0; u < cfg.upgrades.Length; u++)
+            {
+                int start = state.upgrades[u].level;
+                string before = Snapshot();
+                for (int level = start + 1; level <= cfg.upgrades[u].maxLevel; level++)
+                {
+                    state.upgrades[u].level = level;
+                    string after = Snapshot();
+                    Assert.AreNotEqual(before, after, cfg.upgrades[u].displayName + " level " + level);
+                    before = after;
+                }
+                state.upgrades[u].level = start;
+            }
+        }
+
+        [Test]
+        public void HeavyLifters_SlowThePriceClimb_NotTheFirstLaunch()
+        {
+            var empty = WithUpgrade("heavy_lift", 15);
+            Assert.AreEqual(NewSim(TestConfigs.Default()).GetLaunchCost(0), empty.GetLaunchCost(0), 1e-9, "an empty band costs the same");
+            double ring = _config.shells[0].ringRadius;
+            var plain = NewSim(TestConfigs.Default(), s => AddSatellites(s, 40, 0, ring));
+            var heavy = WithUpgrade("heavy_lift", 15, s => AddSatellites(s, 40, 0, ring));
+            Assert.AreEqual(plain.GetLaunchCost(0) * Math.Pow((1 + 0.085 * 0.7) / 1.085, 40), heavy.GetLaunchCost(0), 1e-6);
+        }
+
+        [Test]
+        public void GlobalNetwork_PaysForEveryBandWithSatellites()
+        {
+            var rings = TestConfigs.Default().shells;
+            for (int bands = 0; bands <= 3; bands++)
+            {
+                int n = bands;
+                var sim = WithUpgrade("global_network", 10, s => { for (int b = 0; b < n; b++) AddSatellites(s, 2, b, rings[b].ringRadius); });
+                Assert.AreEqual(bands, sim.CoveredBands);
+                Assert.AreEqual(1 + 0.7 * bands, sim.IncomeMultiplier, 1e-9);
+            }
+        }
+
+        [Test]
+        public void PadTurnaround_SpeedsUpTheAutoLauncherToo()
+        {
+            var sim = WithUpgrade("auto_launcher", 1);
+            Assert.AreEqual(_config.autoLaunchBaseInterval, sim.Mods.autoLaunchInterval, 1e-9);
+            Assert.IsTrue(sim.BuyUpgrade(_config.FindUpgradeIndex("launch_cooldown")));
+            Assert.AreEqual(_config.autoLaunchBaseInterval * 0.85, sim.Mods.autoLaunchInterval, 1e-9);
+            Assert.AreEqual(_config.baseLaunchCooldown * 0.85, sim.GetLaunchCooldownDuration(), 1e-9);
+        }
+
+        [Test]
+        public void AvoidanceAndCompactBuses_CutHitsByWhatTheirCardsSay()
+        {
+            void Debris(GameState s) => s.shells[0].untracked[0] = 300;
+            double plain = NewSim(TestConfigs.Default(), Debris).GetSatelliteHitRate(0);
+            for (int level = 1; level <= 4; level++)
+            {
+                Assert.AreEqual(plain * (1 - 0.2 * level), WithUpgrade("avoidance", level, Debris).GetSatelliteHitRate(0), 1e-12);
+                Assert.AreEqual(plain * (1 - 0.1 * level), WithUpgrade("formation_flying", level, Debris).GetSatelliteHitRate(0), 1e-12);
+            }
+        }
+
+        [Test]
+        public void OnboardDeorbit_AtFull_MakesTheDeorbitKitFree()
+        {
+            var sim = WithUpgrade("sat_deorbit", 3);
+            double bare = sim.GetLaunchCost(1);
+            sim.ToggleLaunchMod(LaunchMod.DeorbitKit);
+            Assert.AreEqual(bare * (1 + _config.deorbitKitCost), sim.GetLaunchCost(1), 1e-6);
+            Assert.IsTrue(sim.BuyUpgrade(_config.FindUpgradeIndex("sat_deorbit")));
+            Assert.AreEqual(bare, sim.GetLaunchCost(1), 1e-6, "every satellite deorbits anyway");
+        }
+
+        [Test]
+        public void CaptureNets_PullDownLargeObjects_PaidEach_AndLeaveSmallDebris()
+        {
+            const int Dead = 30;
+            void Setup(GameState s)
+            {
+                s.money = 1e6;
+                AddSatellites(s, Dead, 1, 4.1644);
+                foreach (var o in s.objects) o.kind = ObjectKind.DeadSatellite;
+                s.shells[1].untracked[0] = 20;
+            }
+            var idle = NewSim(TestConfigs.Default(), Setup);
+            idle.Advance(60);
+            Assert.AreEqual(Dead, idle.GetTrackedDebris(1), "nothing else brings MEO debris down");
+
+            var sim = WithUpgrade("nets", 6, Setup);
+            Assert.AreEqual(0, sim.GetEffectiveCleanupRate(1), "small debris is left to the other tools");
+            double price = sim.GetCaptureCost(1);
+            Assert.AreEqual(price * 0.3, sim.GetAutoCleanSpendRate(1), 1e-9);
+            sim.Advance(60); // 0.3 a second: about 18
+            int caught = 0;
+            foreach (var o in sim.State.objects) if (o.IsDebris && o.orbit.Periapsis < _config.reentryRadius) caught++;
+            caught += Dead - sim.GetTrackedDebris(1);
+            Assert.That(caught, Is.InRange(9, 28));
+            Assert.AreEqual(1e6 - caught * price, sim.State.money, 1e-6, "each is paid once, also while it falls");
+            Assert.Greater(sim.GetUntrackedDebris(1), 19);
+
+            sim.State.money = price * 0.5;
+            Assert.AreEqual(0, sim.GetAutoCleanSpendRate(1));
+            Assert.IsTrue(sim.IsCleanupUnpaid(1));
+        }
+
+        [Test]
         public void DeadSatellite_SinksToDrag_FasterWithASail_AndCleanupCollectsIt()
         {
             var cfg = TestConfigs.Default();
-            int sails = System.Array.FindIndex(cfg.upgrades, u => u.effect == UpgradeEffect.DragSails);
+            // Sails come with Onboard Deorbit; without its chance to deorbit, every satellite here dies in orbit.
+            int sails = cfg.FindUpgradeIndex("sat_deorbit");
+            cfg.upgrades[sails].valuePerLevel = 0;
             SimulationService Make(bool owned) => NewSim(cfg, s =>
             {
                 if (owned) s.upgrades[sails].level = 1;
@@ -948,7 +1118,7 @@ namespace Orbital.Tests
         }
 
         [Test]
-        public void FarSideRadar_LowersTheDebrisRisk_EvenWithEveryTrackingUpgrade()
+        public void FarSideRadar_LowersTheDebrisRisk_EvenWithEveryUpgrade()
         {
             var sim = SimWithMoon(0, s =>
             {
@@ -957,13 +1127,12 @@ namespace Orbital.Tests
                 AddSatellites(s, 10, 0, _config.shells[0].ringRadius);
             });
             int radar = Array.FindIndex(_config.moonBuildings, b => b.effect == UpgradeEffect.HitReduction);
-            double before = sim.Mods.SmallDebrisDodge, tracked = sim.Mods.TrackedDodge;
-            Assert.AreEqual(sim.Mods.dodgeChance, tracked, 1e-12, "no radar, no change");
+            double before = sim.Mods.AvoidChance;
+            Assert.AreEqual(sim.Mods.dodgeChance, before, 1e-12, "no radar, no change");
             sim.State.moonBase[radar].level = 2;
             sim.Mods.Recompute(_config, sim.State);
             double through = Math.Pow(1 - _config.moonBuildings[radar].valuePerLevel, 2);
-            Assert.AreEqual((1 - before) * through, 1 - sim.Mods.SmallDebrisDodge, 1e-12);
-            Assert.AreEqual((1 - tracked) * through, 1 - sim.Mods.TrackedDodge, 1e-12);
+            Assert.AreEqual((1 - before) * through, 1 - sim.Mods.AvoidChance, 1e-12);
         }
 
         [Test]

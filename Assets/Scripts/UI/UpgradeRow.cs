@@ -88,10 +88,8 @@ namespace Orbital.UI
                 case "sat_lifespan": return Icon.Clock;
                 case "sat_income": return Icon.Satellite;
                 case "sat_deorbit": return Icon.Disposal;
-                case "deorbit_thrusters": return Icon.Thruster;
                 case "formation_flying": return Icon.Formation;
-                case "radar": return Icon.Radar;
-                case "avoidance": return Icon.Shield;
+                case "avoidance": return Icon.Radar;
                 case "catalog": return Icon.List;
                 case "targeting": return Icon.Target;
                 case "nets": return Icon.Net;

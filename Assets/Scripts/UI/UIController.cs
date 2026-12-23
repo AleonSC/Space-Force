@@ -67,7 +67,7 @@ namespace Orbital.UI
         private Sheen _launchSheen;
         private HoldButton _cleanHold;
         private Image[] _familyBgs, _modBgs, _modIcons, _familyBorders, _modBorders;
-        private BufferedText _modulesCost;
+        private BufferedText[] _modCosts;
         private TextMeshProUGUI[] _familyName;
         private int _familyNamesFor = -1;
         private BufferedText[] _familyCost;
@@ -506,11 +506,11 @@ namespace Orbital.UI
 
             // --- Mission add-ons: toggles applied to every launch. The last button is for the satellite modules (shield,
             // solar panels, ion drive), which are picked in the satellite tracker.
-            var cfg = _controller.Config;
             int count = LaunchMods.Mission.Length;
             _modBgs = new Image[count + 1];
             _modIcons = new Image[count + 1];
             _modBorders = new Image[count + 1];
+            _modCosts = new BufferedText[count + 1];
             for (int i = 0; i <= count; i++)
             {
                 bool modules = i == count;
@@ -525,9 +525,8 @@ namespace Orbital.UI
                 _modBorders[i] = UIFactory.Border(bg, UIFactory.LineColor);
                 _modIcons[i] = UIFactory.Glyph("Icon", bg.transform, modules ? Icon.Satellite : IconFor(mod), UIFactory.LabelColor);
                 UIFactory.Place(_modIcons[i].rectTransform, 8, 7, 20, 20);
-                var cost = UIFactory.Text("Cost", bg.transform, 12, UIFactory.Hex(0xFFB36B), TextAlignmentOptions.TopRight,
-                    modules ? "" : "+" + Mathf.RoundToInt((float)cfg.LaunchModCost(mod) * 100f) + "%");
-                if (modules) _modulesCost = new BufferedText(cost, 48);
+                var cost = UIFactory.Text("Cost", bg.transform, 12, UIFactory.Hex(0xFFB36B), TextAlignmentOptions.TopRight);
+                _modCosts[i] = new BufferedText(cost, 48);
                 UIFactory.Place(cost.rectTransform, 28, 9, modW - 36, 16);
                 var name = UIFactory.Text("Name", bg.transform, 12.5f, UIFactory.TextColor, TextAlignmentOptions.Top, "<b>" + (modules ? "Modules" : ShortName(mod)) + "</b>");
                 name.textWrappingMode = TextWrappingModes.NoWrap;
@@ -670,7 +669,7 @@ namespace Orbital.UI
             int shell = sim.State.selectedShell, mods = sim.State.launchMods;
             int off = mods & ~(int)mod, on = mods | (int)mod;
             var d = _tip.Clear().Append("<b>").Append(LaunchMods.Name(mod)).Append("</b>  <color=#FFB36B>+")
-                .AppendPercent(sim.Config.LaunchModCost(mod)).Append(" cost</color>\n");
+                .AppendPercent(sim.GetLaunchModCost(mod)).Append(" cost</color>\n");
             switch (mod)
             {
                 case LaunchMod.ReusableBooster:
@@ -679,7 +678,8 @@ namespace Orbital.UI
                      .AppendFixed1(sim.GetLaunchDebris(shell, on)).Append("</color>");
                     break;
                 case LaunchMod.DeorbitKit:
-                    d.Append(shell == 0 ? "The dead satellite burns up" : "Leaves no dead satellite behind");
+                    d.Append(sim.Mods.deorbitChance >= 1 ? "Free but not needed: Onboard Deorbit covers every satellite"
+                        : shell == 0 ? "The dead satellite burns up" : "Leaves no dead satellite behind");
                     break;
                 case LaunchMod.Rideshare:
                     // Cost per satellite, and the catch.
@@ -721,7 +721,7 @@ namespace Orbital.UI
             var sim = Sim;
             int shell = sim.State.selectedShell;
             return _tip.Clear().Append("<b>Sweep ").Append(sim.Config.shells[shell].name).Append("</b>  <color=#8AA0C0>[C]</color>\nHold to clear ")
-                .AppendFixed1(sim.GetSweepRate()).Append(" debris/s for $").AppendNumber(sim.GetSweepCostRate(shell)).Append("/s").ToString();
+                .AppendFixed1(sim.GetSweepRate()).Append(" small debris/s for $").AppendNumber(sim.GetSweepCostRate(shell)).Append("/s").ToString();
         }
 
         private string AutoTip()
@@ -1169,9 +1169,14 @@ namespace Orbital.UI
                 if (_familyNamesFor != shell) _familyName[i].text = "<b>" + cfg.FamilyName(shell, i) + "</b>"; // rare: strings are fine
             }
             _familyNamesFor = shell;
-            var modulesCost = _modulesCost.Begin();
-            if (ModulesOn != 0) modulesCost.Append('+').AppendPercent(sim.GetLaunchModCostFraction(ModulesOn));
-            _modulesCost.Commit();
+            for (int i = 0; i < _modCosts.Length; i++)
+            {
+                bool modules = i == LaunchMods.Mission.Length;
+                var modCost = _modCosts[i].Begin();
+                if (!modules) modCost.Append('+').AppendPercent(sim.GetLaunchModCost(LaunchMods.Mission[i]));
+                else if (ModulesOn != 0) modCost.Append('+').AppendPercent(sim.GetLaunchModCostFraction(ModulesOn));
+                _modCosts[i].Commit();
+            }
 
             // --- key figures on the tabs of panels that are put away
             _topDrawer.Peek.Begin().Append("<b>$").AppendNumber(_moneyShown).Append("</b>  <size=13><color=#5CF0AE>+$").AppendNumber(sim.IncomePerSecond).Append("/s</color></size>");
@@ -1196,7 +1201,6 @@ namespace Orbital.UI
             {
                 case UpgradeCategory.Launch: return "Launch";
                 case UpgradeCategory.Satellites: return "Satellites";
-                case UpgradeCategory.Tracking: return "Tracking";
                 case UpgradeCategory.Cleanup: return "Cleanup";
                 default: return c.ToString();
             }

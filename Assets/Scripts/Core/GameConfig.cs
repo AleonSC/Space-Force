@@ -131,9 +131,7 @@ namespace Orbital.Core
         [Tooltip("Small untracked debris shed when a satellite dies without deorbit tech (the dead bus itself stays tracked).")]
         public double expiredSatelliteDebris = 1;
 
-        [Header("Tracking")]
-        [Tooltip("Share of untracked debris whose conjunctions radar can still predict (for dodges), before upgrades.")]
-        public double baseTrackedFraction = 0.4;
+        [Header("Collision avoidance")]
         public double maxDodgeChance = 0.9;
 
         [Header("Manual clean")]
@@ -142,6 +140,10 @@ namespace Orbital.Core
         public double manualCleanCooldown = 2;
         [Tooltip("The Cleanup upgrades appear once a shell with satellites reaches this risk (or a satellite is lost to debris).")]
         public double cleanupRevealRisk = 0.03;
+
+        [Header("Automatic capture of large debris (Capture Nets)")]
+        [Tooltip("What pulling down one large object costs, in small debris pieces (the band's autoCleanCostPerPiece).")]
+        public double captureCostPieces = 10;
 
         [Header("Sustainability")]
         [Tooltip("Income multiplier = max(min, averageShellHealth^exponent).")]
@@ -341,53 +343,47 @@ namespace Orbital.Core
                 // Launch
                 new UpgradeDefinition("launch_cost", "Bulk Contracts", "Launches cost 10% less per level.",
                     UpgradeCategory.Launch, UpgradeEffect.LaunchCostMultiplier, 60, 3, 5, 0.10),
-                new UpgradeDefinition("launch_cooldown", "Pad Turnaround", "Launch cooldown -15% per level.",
+                new UpgradeDefinition("launch_cooldown", "Pad Turnaround", "Launches 15% sooner per level, by hand and with the Auto-Launcher.",
                     UpgradeCategory.Launch, UpgradeEffect.LaunchCooldownMultiplier, 40, 2.5, 4, 0.15),
-                new UpgradeDefinition("reusable_boosters", "Clean Separation", "Launch debris -20% per level: fewer separation pieces, and fairings caught for reuse.",
+                new UpgradeDefinition("reusable_boosters", "Clean Separation", "20% fewer fairings and small pieces left by a launch, per level. Boosters and upper stages need the launch add-ons.",
                     UpgradeCategory.Launch, UpgradeEffect.LaunchDebrisReduction, 90, 2, 4, 0.20),
-                new UpgradeDefinition("auto_launcher", "Auto-Launcher", "Launches to the selected shell automatically. Extra levels: -20% interval.",
+                new UpgradeDefinition("auto_launcher", "Auto-Launcher", "Launches to the selected shell automatically. Extra levels: 20% sooner.",
                     UpgradeCategory.Launch, UpgradeEffect.AutoLauncher, 250, 3, 5, 0.20),
-                new UpgradeDefinition("heavy_lift", "Heavy Lifters", "Bigger rockets: launches cost another 8% less per level.",
-                    UpgradeCategory.Launch, UpgradeEffect.LaunchCostMultiplier, 60000, 2.2, 15, 0.08),
+                new UpgradeDefinition("heavy_lift", "Heavy Lifters", "Launch prices climb 2% slower per level as a band fills up.",
+                    UpgradeCategory.Launch, UpgradeEffect.LaunchCostGrowth, 60000, 2.2, 15, 0.02),
 
                 // Satellites
                 // Absorbed the retired "solar_arrays" line (GameState.Normalize converts old saves).
-                new UpgradeDefinition("sat_lifespan", "Hardened Buses", "Satellite lifespan +50% per level.",
+                new UpgradeDefinition("sat_lifespan", "Long-Life Buses", "Satellite lifespan +50% per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.SatelliteLifespan, 100, 2.6, 6, 0.5),
                 new UpgradeDefinition("sat_income", "Better Transponders", "Satellite income +25% per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.SatelliteIncome, 80, 2.5, 5, 0.25),
-                new UpgradeDefinition("global_network", "Global Network", "Worldwide contracts: satellite income +20% per level.",
-                    UpgradeCategory.Satellites, UpgradeEffect.SatelliteIncome, 40000, 1.7, 25, 0.20),
+                new UpgradeDefinition("global_network", "Global Network", "Satellite income +7% per level for each band you have satellites in.",
+                    UpgradeCategory.Satellites, UpgradeEffect.NetworkIncome, 40000, 1.7, 25, 0.07),
                 new UpgradeDefinition("ore_refinery", "Orbital Refinery", "Asteroid ore is worth +15% per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.AsteroidIncome, 5000, 2.2, 12, 0.15),
-                new UpgradeDefinition("sat_deorbit", "Onboard Deorbit", "25% per level: expired satellites deorbit instead of becoming debris.",
+                new UpgradeDefinition("sat_deorbit", "Onboard Deorbit", "25% of expired satellites per level deorbit themselves. The rest unfold a sail and fall 5 times faster in LEO.",
                     UpgradeCategory.Satellites, UpgradeEffect.DeorbitChance, 110, 2, 4, 0.25),
-                new UpgradeDefinition("deorbit_thrusters", "Drag Sails", "Satellites that die in LEO unfold a sail and fall out of orbit 5 times faster.",
-                    UpgradeCategory.Satellites, UpgradeEffect.DragSails, 90, 1, 1, 1),
-                new UpgradeDefinition("formation_flying", "Compact Buses", "Satellite collision cross-section -13% per level.",
-                    UpgradeCategory.Satellites, UpgradeEffect.ShellCapacity, 220, 2.3, 4, 0.15),
-
-                // Tracking
-                new UpgradeDefinition("radar", "Radar Network", "Predicts conjunctions with +15% of untracked debris per level (enables dodges).",
-                    UpgradeCategory.Tracking, UpgradeEffect.TrackedFraction, 70, 2, 4, 0.15),
-                new UpgradeDefinition("avoidance", "Collision Avoidance", "Satellites dodge +20% of predicted conjunctions per level.",
-                    UpgradeCategory.Tracking, UpgradeEffect.DodgeChance, 110, 2, 4, 0.20),
-                new UpgradeDefinition("catalog", "Debris Catalog", "Manual Clean removes +100% per level.",
-                    UpgradeCategory.Tracking, UpgradeEffect.ManualCleanPower, 60, 2, 4, 1.0),
-                new UpgradeDefinition("targeting", "Targeting Data", "All cleanup tech +25% per level.",
-                    UpgradeCategory.Tracking, UpgradeEffect.CleanupEfficiency, 300, 2.3, 4, 0.25),
+                new UpgradeDefinition("formation_flying", "Compact Buses", "Smaller satellites: 10% fewer debris hits per level.",
+                    UpgradeCategory.Satellites, UpgradeEffect.SatelliteSize, 220, 2.3, 4, 0.10),
+                new UpgradeDefinition("avoidance", "Collision Avoidance", "Radar and thrusters: satellites dodge 20% of debris hits per level.",
+                    UpgradeCategory.Satellites, UpgradeEffect.DodgeChance, 180, 2, 4, 0.20),
 
                 // Cleanup
-                new UpgradeDefinition("nets", "Capture Nets", "Removes 0.5 debris/s per level in LEO.",
-                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 200, 1.8, 6, 0.5, LEO),
-                new UpgradeDefinition("tugs", "Debris Tugs", "Removes 0.4 debris/s per level in MEO and GEO.",
+                new UpgradeDefinition("catalog", "Debris Catalog", "Sweeping by hand removes +100% per level.",
+                    UpgradeCategory.Cleanup, UpgradeEffect.ManualCleanPower, 80, 4, 4, 1.0),
+                new UpgradeDefinition("nets", "Capture Nets", "Pulls down 3 large objects a minute per level in every band: dead satellites, rocket stages, big fragments.",
+                    UpgradeCategory.Cleanup, UpgradeEffect.CaptureRate, 200, 1.8, 6, 0.05, LEO | MEO | GEO),
+                new UpgradeDefinition("laser", "Ground Laser", "Removes 3 small debris/s per level in LEO.",
+                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 1000, 3.6, 4, 3.0, LEO),
+                new UpgradeDefinition("tugs", "Debris Tugs", "Removes 0.4 small debris/s per level in MEO and GEO.",
                     UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 1000, 2, 6, 0.4, MEO | GEO),
-                new UpgradeDefinition("laser", "Ground Laser", "Removes 3 debris/s per level in LEO.",
-                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 2500, 2.5, 4, 3.0, LEO),
+                new UpgradeDefinition("sweepers", "Sweeper Drones", "Removes 1 small debris/s per level in every band.",
+                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 10000, 2.5, 4, 1.0, LEO | MEO | GEO),
+                new UpgradeDefinition("targeting", "Targeting Data", "Nets, laser, tugs and drones work 25% faster per level.",
+                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupEfficiency, 300, 2.3, 4, 0.25),
                 new UpgradeDefinition("salvage", "Salvage Contracts", "Cleanup refunds 25% of its cost per level, and every object pulled down pays a bounty (more in hot bands).",
                     UpgradeCategory.Cleanup, UpgradeEffect.Salvage, 250, 2.5, 3, 0.25),
-                new UpgradeDefinition("sweepers", "Sweeper Drones", "Removes 1 debris/s per level in every shell.",
-                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 10000, 2.5, 4, 1.0, LEO | MEO | GEO),
             };
         }
     }

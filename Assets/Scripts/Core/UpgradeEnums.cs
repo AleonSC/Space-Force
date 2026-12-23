@@ -5,7 +5,6 @@ namespace Orbital.Core
     {
         Launch,
         Satellites,
-        Tracking,
         Cleanup
     }
 
@@ -18,9 +17,11 @@ namespace Orbital.Core
     {
         /// <summary>Launch cost x (1 - v)^level.</summary>
         LaunchCostMultiplier,
-        /// <summary>Manual launch cooldown x (1 - v)^level.</summary>
+        /// <summary>How much each satellite in a band adds to its launch price x (1 - v * level).</summary>
+        LaunchCostGrowth,
+        /// <summary>Manual launch cooldown and auto-launch interval x (1 - v)^level.</summary>
         LaunchCooldownMultiplier,
-        /// <summary>Debris shed per launch x max(0, 1 - v * level).</summary>
+        /// <summary>Small separation debris and fairings left by a launch x max(0, 1 - v * level).</summary>
         LaunchDebrisReduction,
         /// <summary>Level 1 unlocks the auto-launcher; each extra level multiplies its interval by (1 - v).</summary>
         AutoLauncher,
@@ -28,22 +29,23 @@ namespace Orbital.Core
         SatelliteLifespan,
         /// <summary>Satellite income x (1 + v * level).</summary>
         SatelliteIncome,
-        /// <summary>Chance (v * level) that an expiring satellite deorbits instead of becoming debris.</summary>
+        /// <summary>Satellite income x (1 + v * level * bands with satellites in them).</summary>
+        NetworkIncome,
+        /// <summary>Chance (v * level) that an expiring satellite deorbits instead of becoming debris. From level 1 the
+        /// ones that do not unfold a drag sail, so drag brings them down much faster.</summary>
         DeorbitChance,
-        /// <summary>Level 1: satellites that die afterwards unfold a sail, so drag brings them down much faster.</summary>
-        DragSails,
-        /// <summary>Shell capacity x (1 + v * level) (formation flying / better traffic management).</summary>
-        ShellCapacity,
-        /// <summary>Tracked debris share = base + v * level (max 1).</summary>
-        TrackedFraction,
-        /// <summary>Chance (v * level) that a satellite dodges a tracked collision.</summary>
+        /// <summary>Cross-section satellites show to debris x (1 - v * level) (a smaller bus is a smaller target).</summary>
+        SatelliteSize,
+        /// <summary>Chance (v * level) that a satellite dodges a debris hit.</summary>
         DodgeChance,
         /// <summary>Manual Clean amount x (1 + v * level).</summary>
         ManualCleanPower,
-        /// <summary>All cleanup tech rates x (1 + v * level).</summary>
+        /// <summary>All automatic cleanup rates (small and large debris) x (1 + v * level).</summary>
         CleanupEfficiency,
-        /// <summary>Removes v * level debris/sec from every shell in the upgrade's shell mask.</summary>
+        /// <summary>Removes v * level small debris/sec from every shell in the upgrade's shell mask.</summary>
         CleanupRate,
+        /// <summary>Pulls down v * level large (tracked) objects/sec in every shell in the upgrade's shell mask.</summary>
+        CaptureRate,
         /// <summary>Cleanup spending refunded at v * level; each tracked object cleanup pulls down pays a bounty per level.</summary>
         Salvage,
         /// <summary>Ore a mining ship brings home from an asteroid x (1 + v * level).</summary>

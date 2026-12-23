@@ -55,17 +55,17 @@ namespace Orbital.Simulation
 
         /// <summary>
         /// Expected hits per second on one operational satellite: flux from the untracked field plus the tracked
-        /// debris (as a density), after radar-predicted dodges, divided by the bus hardening upgrade.
+        /// debris (as a density), after dodges and the smaller target Compact Buses make.
         /// </summary>
         public double GetSatelliteHitRate(int shell)
         {
-            double sigma = CrossSection(Config.satelliteRadius) / Mods.capacityMultiplier;
+            double sigma = CrossSection(Config.satelliteRadius) * Mods.sizeMultiplier;
             double rate = 0;
             for (int f = 0; f < _familyCount; f++) rate += FluxPerArea(shell, f) * sigma;
             rate /= _familyCount;
-            double trackedSigma = CrossSection(Config.satelliteRadius + Config.fragmentRadius) / Mods.capacityMultiplier;
+            double trackedSigma = CrossSection(Config.satelliteRadius + Config.fragmentRadius) * Mods.sizeMultiplier;
             rate += _trackedDebris[shell] * trackedSigma * ShellSpeed(shell) * _meanRelSpeed[shell] / Config.shells[shell].DebrisVolume;
-            return rate * (1 - Mods.SmallDebrisDodge);
+            return rate * (1 - Mods.AvoidChance);
         }
 
         /// <summary>Risk shown to the player: the chance a satellite is destroyed by debris before its end of life.</summary>
@@ -167,9 +167,15 @@ namespace Orbital.Simulation
         {
             var sc = Config.shells[shell];
             int slots = _satellites[shell] + _inFlight[shell];
-            return sc.launchCost * Math.Pow(sc.launchCostGrowth, slots) * Mods.launchCostMultiplier
+            double growth = 1 + (sc.launchCostGrowth - 1) * Mods.launchCostGrowthMultiplier;
+            return sc.launchCost * Math.Pow(growth, slots) * Mods.launchCostMultiplier
                    * GetFamilyCostFactor(shell, family) * (1 + GetLaunchModCostFraction(mods));
         }
+
+        /// <summary>Extra launch cost of one mod, as a fraction of the base cost. The Deorbit Kit is free once Onboard
+        /// Deorbit makes every satellite deorbit itself: it would add nothing.</summary>
+        public double GetLaunchModCost(LaunchMod mod) =>
+            mod == LaunchMod.DeorbitKit && Mods.deorbitChance >= 1 ? 0 : Config.LaunchModCost(mod);
 
         /// <summary>Extra launch cost from the loadout, as a fraction of the base cost.</summary>
         public double GetLaunchModCostFraction() => GetLaunchModCostFraction(State.launchMods);
@@ -182,7 +188,7 @@ namespace Orbital.Simulation
                 var mod = LaunchMods.At(i);
                 if (!LaunchMods.Has(mods, mod)) continue;
                 // Every satellite on board needs its own module.
-                extra += Config.LaunchModCost(mod) * (LaunchMods.IsModule(mod) ? SatellitesPerLaunch(mods) * ModuleSize(mods) : 1);
+                extra += GetLaunchModCost(mod) * (LaunchMods.IsModule(mod) ? SatellitesPerLaunch(mods) * ModuleSize(mods) : 1);
             }
             return extra;
         }
@@ -236,8 +242,22 @@ namespace Orbital.Simulation
         /// <summary>Income of a shell's satellites before the sustainability multiplier, hot-band premium included.</summary>
         public double GetShellIncome(int shell) => _incomeWeight[shell] * BaseSatelliteIncome(shell);
 
+        /// <summary>Income multiplier from upgrades now: Global Network pays for every band with satellites in it.</summary>
+        public double IncomeMultiplier => Mods.incomeMultiplier * (1 + Mods.networkIncomePerBand * CoveredBands);
+
+        /// <summary>Bands with at least one working satellite.</summary>
+        public int CoveredBands
+        {
+            get
+            {
+                int n = 0;
+                for (int s = 0; s < _satellites.Length; s++) if (_satellites[s] > 0) n++;
+                return n;
+            }
+        }
+
         private double BaseSatelliteIncome(int shell) =>
-            Config.shells[shell].incomePerSatellite * Mods.incomeMultiplier * (1 + GetHotPremium(shell));
+            Config.shells[shell].incomePerSatellite * IncomeMultiplier * (1 + GetHotPremium(shell));
 
         /// <summary>What a satellite earns relative to a plain one in the band's basic plane: its plane and its modules.</summary>
         public double GetIncomeFactor(int shell, int family, int mods)
@@ -286,7 +306,7 @@ namespace Orbital.Simulation
         public double GetAutoCleanCostPerPiece(int shell) => Config.shells[shell].autoCleanCostPerPiece * (1 - Mods.salvageRefund);
 
         /// <summary>
-        /// Debris per second cleanup tech actually removes in <paramref name="shell"/>: zero once there is no money
+        /// Small debris per second cleanup tech actually removes in <paramref name="shell"/>: zero once there is no money
         /// to pay for it (or nothing to remove).
         /// </summary>
         public double GetEffectiveCleanupRate(int shell)
@@ -295,8 +315,24 @@ namespace Orbital.Simulation
             return rate > 0 && State.money >= GetAutoCleanCostPerPiece(shell) ? rate : 0;
         }
 
+        /// <summary>Money Capture Nets spend on each large object they pull down in <paramref name="shell"/>.</summary>
+        public double GetCaptureCost(int shell) => GetAutoCleanCostPerPiece(shell) * Config.captureCostPieces;
+
+        /// <summary>Large objects per second Capture Nets pull down in <paramref name="shell"/>: zero once there is no
+        /// money to pay for one (or nothing to catch).</summary>
+        public double GetEffectiveCaptureRate(int shell)
+        {
+            double rate = Math.Min(Mods.captureRate[shell], _capturable[shell]);
+            return rate > 0 && State.money >= GetCaptureCost(shell) ? rate : 0;
+        }
+
         /// <summary>Money per second cleanup tech is costing in <paramref name="shell"/> right now.</summary>
-        public double GetAutoCleanSpendRate(int shell) => GetEffectiveCleanupRate(shell) * GetAutoCleanCostPerPiece(shell);
+        public double GetAutoCleanSpendRate(int shell) =>
+            GetEffectiveCleanupRate(shell) * GetAutoCleanCostPerPiece(shell) + GetEffectiveCaptureRate(shell) * GetCaptureCost(shell);
+
+        /// <summary>Cleanup tech in <paramref name="shell"/> has work to do but no money to do any of it.</summary>
+        public bool IsCleanupUnpaid(int shell) => GetAutoCleanSpendRate(shell) <= 0 &&
+            (Mods.cleanupRate[shell] > 0 && GetUntrackedDebris(shell) >= 1 || Mods.captureRate[shell] > 0 && _capturable[shell] > 0);
 
         public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier;
 

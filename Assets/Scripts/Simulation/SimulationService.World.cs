@@ -25,6 +25,8 @@ namespace Orbital.Simulation
 
         private double[] _incomeWeight = Array.Empty<double>(); // satellites weighted by what their plane and modules earn
         private int[] _satellites = Array.Empty<int>(), _inFlight = Array.Empty<int>(), _trackedDebris = Array.Empty<int>();
+        /// <summary>Tracked debris per shell that is not already on its way into the atmosphere.</summary>
+        private int[] _capturable = Array.Empty<int>();
         private double[] _shellSpeed = Array.Empty<double>();
         /// <summary>Expected near misses per second across each shell's satellites, from the last tick.</summary>
         private double[] _closeCallRate = Array.Empty<double>();
@@ -68,6 +70,7 @@ namespace Orbital.Simulation
             _closeCallRate = new double[n];
             _inFlight = new int[n];
             _trackedDebris = new int[n];
+            _capturable = new int[n];
             _shellSpeed = new double[n];
             _fluxPerArea = new double[n, _familyCount];
             for (int s = 0; s < n; s++) _shellSpeed[s] = OrbitMath.CircularSpeed(Config.shells[s].ringRadius, _k);
@@ -630,14 +633,14 @@ namespace Orbital.Simulation
             b.orbit.StateAt(now, _k, out _, out Vec3d vb);
             double vrel = (va - vb).Length;
 
-            // Protected party: an operational satellite or a rocket (tracked conjunctions are always predicted).
+            // Protected party: an operational satellite or a rocket.
             int prot = a.kind == ObjectKind.Satellite || a.kind == ObjectKind.Rocket ? i
                      : b.kind == ObjectKind.Satellite || b.kind == ObjectKind.Rocket ? j : -1;
             if (prot >= 0)
             {
                 var p = list[prot];
                 int other = prot == i ? j : i;
-                if (p.kind == ObjectKind.Satellite && Mods.TrackedDodge > 0 && _rand() < Mods.TrackedDodge)
+                if (p.kind == ObjectKind.Satellite && Mods.AvoidChance > 0 && _rand() < Mods.AvoidChance)
                 {
                     Push(SimEventType.Dodge, p.shell, 0, 0, 0, p.id, list[other].id, where);
                     return;
@@ -703,7 +706,7 @@ namespace Orbital.Simulation
                 int s = BandOf(r);
                 if (r < Config.shells[s].DebrisInner || r > Config.shells[s].DebrisOuter) continue; // clear of the band's debris
                 double sigma = CrossSection(o.radius);
-                if (o.kind == ObjectKind.Satellite) sigma /= Mods.capacityMultiplier;
+                if (o.kind == ObjectKind.Satellite) sigma *= Mods.sizeMultiplier;
                 double lambda = _fluxPerArea[s, o.family] * sigma;
                 if (o.kind == ObjectKind.Satellite && lambda > 0)
                 {
@@ -726,7 +729,7 @@ namespace Orbital.Simulation
 
                 if (o.kind == ObjectKind.Satellite || o.kind == ObjectKind.Rocket)
                 {
-                    if (o.kind == ObjectKind.Satellite && Mods.TrackedDodge > 0 && _rand() < Mods.SmallDebrisDodge)
+                    if (o.kind == ObjectKind.Satellite && Mods.AvoidChance > 0 && _rand() < Mods.AvoidChance)
                     {
                         Push(SimEventType.Dodge, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
                         continue;
@@ -891,8 +894,7 @@ namespace Orbital.Simulation
             double drag = DragRemovalRate(s) * dt;
             if (drag > 0) for (int f = 0; f < u.Length; f++) u[f] -= u[f] * Math.Min(1, drag);
 
-            // Cleanup tech sweeps small debris (paid per piece, only as far as the money goes) and occasionally
-            // pushes a tracked object into the atmosphere.
+            // Cleanup tech sweeps small debris, paid per piece, only as far as the money goes.
             double cleanup = Mods.cleanupRate[s];
             if (cleanup > 0)
             {
@@ -901,7 +903,16 @@ namespace Orbital.Simulation
                 if (perPiece > 0) want = Math.Min(want, Math.Max(0, State.money) / perPiece);
                 double removed = RemoveUntracked(s, want);
                 State.money -= removed * perPiece;
-                if (removed > 0 && _rand() < cleanup * 0.05 * dt) DeorbitTrackedDebris(s);
+            }
+
+            // Capture Nets pull large objects into the atmosphere, paid per object.
+            double capture = Mods.captureRate[s] * dt;
+            if (capture > 0 && _capturable[s] > 0)
+            {
+                int catches = (int)capture;
+                if (_rand() < capture - catches) catches++;
+                double price = GetCaptureCost(s);
+                for (int c = 0; c < catches && State.money >= price && DeorbitTrackedDebris(s); c++) State.money -= price;
             }
 
             // Collisions among untracked pieces: integer part + Bernoulli remainder of the expected count.
@@ -996,6 +1007,9 @@ namespace Orbital.Simulation
             else if (sh.pressureWarned && p < Config.pressureWarningReset) sh.pressureWarned = false;
         }
 
+        /// <summary>False for debris already on its way into the atmosphere: cleanup leaves it alone.</summary>
+        private bool Capturable(SpaceObject o) => o.orbit.Periapsis > Config.reentryRadius;
+
         /// <summary>Pushes one tracked debris object of the shell into a reentry orbit (cleanup). False if none.</summary>
         private bool DeorbitTrackedDebris(int shell)
         {
@@ -1008,7 +1022,7 @@ namespace Orbital.Simulation
                 int i = (start + k) % n;
                 var o = list[i];
                 if (i < _dead.Length && _dead[i]) continue;
-                if (!o.IsDebris || o.shell != shell) continue;
+                if (!o.IsDebris || o.shell != shell || !Capturable(o)) continue;
                 Vec3d where = i < _pos.Length ? _pos[i] : o.orbit.PositionAt(State.simTime, _k);
                 o.orbit = OrbitMath.RetroBurn(o.orbit, State.simTime, DeorbitPeriapsis, _k);
                 o.ballistic = Math.Max(o.ballistic, 2);
@@ -1123,6 +1137,7 @@ namespace Orbital.Simulation
             Array.Clear(_satellites, 0, _satellites.Length);
             Array.Clear(_inFlight, 0, _inFlight.Length);
             Array.Clear(_trackedDebris, 0, _trackedDebris.Length);
+            Array.Clear(_capturable, 0, _capturable.Length);
             Array.Clear(_incomeWeight, 0, _incomeWeight.Length);
             foreach (var o in State.objects)
             {
@@ -1131,7 +1146,11 @@ namespace Orbital.Simulation
                     _satellites[o.shell]++;
                     _incomeWeight[o.shell] += GetIncomeFactor(o.shell, o.family, o.mods);
                 }
-                else if (o.kind != ObjectKind.Rocket) _trackedDebris[o.shell]++;
+                else if (o.kind != ObjectKind.Rocket)
+                {
+                    _trackedDebris[o.shell]++;
+                    if (Capturable(o)) _capturable[o.shell]++;
+                }
             }
             foreach (var l in State.launches)
                 if (!l.IsRecovery && !l.IsLunar) _inFlight[l.shell] += SatellitesPerLaunch(l.mods);
