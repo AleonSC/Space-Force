@@ -77,7 +77,7 @@ namespace Orbital.Simulation
             new Entry(4, "Clean operator: 15 sats under 5% risk", "15 satellites in one band under 5% risk", 15, CleanFleet),
             new Entry(4, "Sustainable: 40 sats under 5% risk", "40 satellites in one band under 5% risk", 40, CleanFleet),
             new Entry(2, "Billionaire: $1B earned", "Earn $1B in total", 1e9, s => s.State.totalEarned),
-            new Entry(5, "The Moon is within reach", "Earn $10M, with a GEO satellite", 1e7, MoonProgress),
+            new Entry(5, "The Moon is within reach [B]", "Earn $10M, with a GEO satellite", 1e7, MoonProgress),
             new Entry(5, "Touchdown: first Moon building", "Land a building on the Moon [B]", 1, MoonBuildings),
             new Entry(5, "Moon base: three sites", "Build at three places on the Moon", 3, MoonBuildings),
         };

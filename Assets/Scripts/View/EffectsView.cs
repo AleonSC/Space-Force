@@ -24,6 +24,7 @@ namespace Orbital.View
         private static readonly Color Green = new Color(0.4f, 1f, 0.7f);
         private static readonly Color Smoke = new Color(0.62f, 0.64f, 0.70f, 0.32f);
         private static readonly Color Dust = new Color(0.62f, 0.56f, 0.5f, 0.6f);
+        private static readonly Color LunarDust = new Color(0.66f, 0.65f, 0.63f, 0.5f);
         private static readonly Color Gold = new Color(1f, 0.85f, 0.4f);
         private static readonly Color Laser = new Color(1f, 0.28f, 0.38f);
         private static readonly Color LaserCore = new Color(1f, 0.85f, 0.9f);
@@ -54,7 +55,7 @@ namespace Orbital.View
         private const int RingSegments = 40, MaxRings = 24;
         private struct Wave
         {
-            public Vector3 center;
+            public Vector3 center, drift;
             public Color color;
             public float start, life, pixels;
             public LineRenderer line;
@@ -123,8 +124,15 @@ namespace Orbital.View
 
         // ------------------------------------------------------------------ primitives
 
+        /// <summary>World size of so many pixels at a point; less than that round the Earth when it is far away and tiny.</summary>
+        private float Pixels(Vector3 at, float pixels)
+        {
+            float distance = (_camera.transform.position - at).magnitude;
+            return _camera.PixelsAt(at, pixels) * (OrbitCamera.SizeDistance(at, distance) / Mathf.Max(distance, 1e-4f));
+        }
+
         /// <summary>Effect size unit at a point: ~18 px on screen, so blasts read at any zoom.</summary>
-        private float Scale(Vector3 at) => _camera.PixelsAt(at, 18f);
+        private float Scale(Vector3 at) => Pixels(at, 18f);
 
         /// <summary>One particle: light, or drifting smoke if <paramref name="color"/> is translucent.</summary>
         public void Emit(Vector3 pos, Vector3 vel, float size, float life, Color color) =>
@@ -140,7 +148,7 @@ namespace Orbital.View
             system.Emit(p, 1);
         }
 
-        public void Flash(Vector3 pos, Color color, float size, float life = 0.35f) => Emit(pos, Vector3.zero, size * Scale(pos), life, color);
+        public void Flash(Vector3 pos, Color color, float size, float life = 0.35f, Vector3 drift = default) => Emit(pos, drift, size * Scale(pos), life, color);
 
         public void Burst(Vector3 pos, Vector3 baseVel, int count, float speed, Color color, float size = 0.35f, float life = 1.2f)
         {
@@ -164,12 +172,29 @@ namespace Orbital.View
             }
         }
 
-        /// <summary>Engine flame and smoke; <paramref name="wind"/> is how fast the air around it moves.</summary>
-        public void Exhaust(Vector3 pos, Vector3 dir, float objectSize, Vector3 wind = default)
+        /// <summary>
+        /// Engine flame and smoke; <paramref name="wind"/> is how fast the air around it moves. Without <paramref name="smoke"/>
+        /// it is a flame in a vacuum: clear, wide and short.
+        /// </summary>
+        public void Exhaust(Vector3 pos, Vector3 dir, float objectSize, Vector3 wind = default, bool smoke = true)
         {
+            if (!smoke)
+            {
+                Emit(pos, dir * (objectSize * 9f) + RandomDir() * (objectSize * 1.6f) + wind, objectSize * 0.9f, 0.16f, Hot);
+                Emit(pos, dir * (objectSize * 7f) + RandomDir() * (objectSize * 2.4f) + wind, objectSize * 1.3f, 0.24f, Fire);
+                return;
+            }
             Vector3 jitter = RandomDir() * 0.02f + wind;
             Emit(pos, dir * 0.25f + jitter, objectSize * 1.4f, 0.35f, Hot);
             Emit(pos, dir * 0.12f + jitter, objectSize * 2.2f, 0.9f, Smoke);
+        }
+
+        /// <summary>Moon dust blown away flat over the ground by an engine: no air, so it flies straight and does not billow.</summary>
+        public void MoonDust(Vector3 ground, Vector3 up, float objectSize, Vector3 drift)
+        {
+            Vector3 side = Vector3.ProjectOnPlane(RandomDir(), up).normalized;
+            Emit(ground + (up + side) * (objectSize * 0.1f), (side + up * 0.12f) * (objectSize * (2f + 2f * (float)_rng.NextDouble())) + drift,
+                objectSize * 0.8f, 0.9f, LunarDust);
         }
 
         /// <summary>Glowing air around something coming in at orbital speed, left behind as a fading streak.</summary>
@@ -186,14 +211,14 @@ namespace Orbital.View
             Emit(pos + up * objectSize * 0.15f, side * objectSize * 1.6f + wind, objectSize * 1.5f, 1.1f, Smoke);
         }
 
-        /// <summary>An expanding ring at <paramref name="pos"/> that grows to <paramref name="pixels"/> across and fades.</summary>
-        public void Shockwave(Vector3 pos, Color color, float pixels, float life = 0.7f, float delay = 0f)
+        /// <summary>An expanding ring at <paramref name="pos"/> that grows to <paramref name="pixels"/> across and fades, moving at <paramref name="drift"/>.</summary>
+        public void Shockwave(Vector3 pos, Color color, float pixels, float life = 0.7f, float delay = 0f, Vector3 drift = default)
         {
             if (_rings.Count >= MaxRings) return;
             var lr = _ringPool.Count > 0 ? _ringPool.Pop() : WorldSpace.Line("Shockwave", transform, color, true);
             lr.positionCount = RingSegments;
             lr.enabled = false;
-            _rings.Add(new Wave { center = pos, color = color, start = Time.unscaledTime + delay, life = life, pixels = pixels, line = lr });
+            _rings.Add(new Wave { center = pos, color = color, start = Time.unscaledTime + delay, life = life, pixels = pixels, drift = drift, line = lr });
         }
 
         private void UpdateShockwaves()
@@ -204,6 +229,8 @@ namespace Orbital.View
             for (int i = _rings.Count - 1; i >= 0; i--)
             {
                 var w = _rings[i];
+                w.center += w.drift * Time.unscaledDeltaTime;
+                _rings[i] = w;
                 float t = (now - w.start) / w.life;
                 if (t < 0f) continue;
                 if (t >= 1f)
@@ -214,7 +241,7 @@ namespace Orbital.View
                     continue;
                 }
                 float ease = 1f - (1f - t) * (1f - t) * (1f - t); // fast out, slow settle
-                float radius = _camera.PixelsAt(w.center, w.pixels * 0.5f * ease);
+                float radius = Pixels(w.center, w.pixels * 0.5f * ease);
                 var lr = w.line;
                 lr.enabled = true;
                 for (int k = 0; k < RingSegments; k++)
@@ -223,9 +250,16 @@ namespace Orbital.View
                     lr.SetPosition(k, w.center + (right * Mathf.Cos(a) + up * Mathf.Sin(a)) * radius);
                 }
                 float fade = 1f - t;
-                lr.widthMultiplier = _camera.PixelsAt(w.center, Mathf.Lerp(5f, 1.5f, t) * WorldSpace.GlowWidth);
+                lr.widthMultiplier = Pixels(w.center, Mathf.Lerp(5f, 1.5f, t) * WorldSpace.GlowWidth);
                 lr.startColor = lr.endColor = new Color(w.color.r, w.color.g, w.color.b, w.color.a * fade * fade);
             }
+        }
+
+        /// <summary>How fast the Moon moves in the picture (world units per real second).</summary>
+        private Vector3 MoonDrift()
+        {
+            _controller.Sim.Moon.StateAt(_controller.RenderTime, out _, out Vec3d v);
+            return WorldSpace.ToUnity(v) * _controller.TimeScale;
         }
 
         /// <summary>Screen shake, softer for events outside the band being played.</summary>
@@ -281,6 +315,7 @@ namespace Orbital.View
                         break;
                     case SimEventType.SatelliteDestroyed:
                     case SimEventType.LaunchLost:
+                    case SimEventType.MoonCargoLost:
                     case SimEventType.Breakup:
                         Flash(p, Hot, 3f, 0.5f);
                         Flash(p, Fire, 2f, 0.9f);
@@ -348,6 +383,27 @@ namespace Orbital.View
                         Shockwave(p, Green, 120f, 0.9f, 0.15f);
                         Shake(-1, 0.3f);
                         break;
+                    case SimEventType.MoonOpened:
+                    {
+                        Vector3 drift = MoonDrift();
+                        Flash(p, Gold, 5f, 1.2f, drift);
+                        for (int i = 0; i < 3; i++) Shockwave(p, Gold, 90f + 60f * i, 1.4f, 0.35f * i, drift);
+                        break;
+                    }
+                    case SimEventType.MoonLanding:
+                    {
+                        // It stays with the ground, which moves on with the Moon.
+                        Vector3 drift = MoonDrift(), up = (p - WorldSpace.ToUnity(sim.Moon.PositionAt(e.time))).normalized;
+                        p = WorldSpace.ToUnity(sim.Moon.PositionAt(_controller.RenderTime) + sim.MoonSite((int)e.value, _controller.RenderTime) * sim.Moon.Radius);
+                        float size = Scale(p) * 0.8f;
+                        for (int i = 0; i < 50; i++) MoonDust(p, up, size * (0.6f + (float)_rng.NextDouble()), drift);
+                        Flash(p + up * size, Hot, 2.4f, 0.5f, drift);
+                        Burst(p + up * size, drift, 16, 0.07f, Gold, 0.22f, 1.2f);
+                        Shockwave(p, Gold, 170f, 1.1f, 0f, drift);
+                        Shockwave(p, Green, 100f, 0.9f, 0.15f, drift);
+                        if (_controller.MoonMode || _controller.LaunchCamOn) Shake(-1, 0.3f);
+                        break;
+                    }
                     case SimEventType.RunawayStarted:
                         Shake(-1, 0.9f);
                         break;
@@ -467,8 +523,8 @@ namespace Orbital.View
                 lr.enabled = true;
                 lr.SetPosition(0, z.site);
                 lr.SetPosition(1, tip);
-                lr.startWidth = _camera.PixelsAt(z.site, 2.6f * WorldSpace.GlowWidth) * fade;
-                lr.endWidth = _camera.PixelsAt(tip, 2.0f * WorldSpace.GlowWidth) * fade;
+                lr.startWidth = Pixels(z.site, 2.6f * WorldSpace.GlowWidth) * fade;
+                lr.endWidth = Pixels(tip, 2.0f * WorldSpace.GlowWidth) * fade;
                 Color c = Color.Lerp(Laser, LaserCore, 0.35f * fade);
                 lr.startColor = new Color(c.r, c.g, c.b, 0.9f * fade);
                 lr.endColor = new Color(c.r, c.g, c.b, fade);

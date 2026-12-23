@@ -45,6 +45,7 @@ namespace Orbital.Core
             var world = new GameObject("World");
             world.transform.SetParent(root.transform, false);
             SpaceBackdrop.Create(world.transform, camera);
+            MoonView.Create(world.transform, controller, camera);
             EarthView.Create(world.transform, controller, camera);
             var fx = EffectsView.Create(world.transform, controller, camera);
             ObjectsView.Create(world.transform, controller, camera, fx);
@@ -52,6 +53,7 @@ namespace Orbital.Core
             var asteroids = AsteroidView.Create(world.transform, controller, camera);
             RecoveryPreview.Create(world.transform, controller, camera, asteroids);
             LaunchPreview.Create(world.transform, controller, camera);
+            MoonFlightView.Create(world.transform, controller, camera);
             LaunchCam.Create(world.transform, controller, camera);
             OrbitTracks.Create(world.transform, controller, camera);
             TrailsView.Create(world.transform, controller, camera);

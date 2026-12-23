@@ -870,6 +870,24 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void MoonFlights_TheCheapestIsCheaper_AndTheFastestSooner()
+        {
+            for (double start = 0; start < 3700; start += 170) // at some of these times the best window has the Moon nearly above the pad
+            {
+                var sim = SimWithMoon(start);
+                for (int b = 0; b < _config.moonBuildings.Length; b++)
+                {
+                    var cheap = sim.PlanMoonFlight(b, MissionPriority.Cheapest);
+                    var fast = sim.PlanMoonFlight(b, MissionPriority.Fastest);
+                    Assert.Less(cheap.TotalDv, fast.TotalDv, "at " + start);
+                    Assert.Less(fast.flight.landTime, cheap.flight.landTime, "at " + start);
+                    Assert.Less(sim.GetMoonCost(b, cheap.TotalDv), 1.05 * _config.moonBuildings[b].CostForLevel(0), "at " + start);
+                    Assert.Greater(cheap.flight.t0, start + 5, "time to order it");
+                }
+            }
+        }
+
+        [Test]
         public void MoonCargo_AddsItsBonusWhenItLands()
         {
             var sim = SimWithMoon();

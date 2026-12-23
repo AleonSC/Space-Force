@@ -26,6 +26,13 @@ namespace Orbital.Simulation
     /// </summary>
     public sealed partial class SimulationService
     {
+        /// <summary>Shortest wait on the pad (seconds): a countdown, and it keeps a plan good for a while.</summary>
+        private const double MoonLead = 8;
+        /// <summary>Seconds of flight a unit of delta-v is worth to the fastest plan: soon, but not at any price.</summary>
+        private const double MoonHurry = 600;
+        /// <summary>How far (delta-v) a flight may turn out cheaper than its rough estimate.</summary>
+        private const double MoonEstimateError = 0.002;
+
         public MoonOrbit Moon { get; private set; }
 
         // ------------------------------------------------------------------ queries
@@ -58,7 +65,7 @@ namespace Orbital.Simulation
             return Moon.SiteDirection(d.latitude * Math.PI / 180, d.longitude * Math.PI / 180, t);
         }
 
-        private int FindMoonBuilding(string id)
+        public int FindMoonBuilding(string id)
         {
             for (int i = 0; i < Config.moonBuildings.Length; i++)
                 if (Config.moonBuildings[i].id == id) return i;
@@ -92,7 +99,7 @@ namespace Orbital.Simulation
         public MoonPlan PlanMoonFlight(int building, MissionPriority priority)
         {
             if (!CanBuildOnMoon(building)) return null;
-            double earliest = State.simTime + PlanLead, latest = earliest + Config.earthRotationPeriod; // one day: every direction comes round once
+            double earliest = State.simTime + MoonLead, latest = earliest + Config.earthRotationPeriod; // one day: every direction comes round once
             double flightTime = priority == MissionPriority.Fastest ? Config.moonFastFlight : 0;
             double typical = flightTime > 0 ? flightTime : OrbitMath.Period(0.5 * (Config.parkingRadius + Moon.Apogee), _k) * 0.5;
             double from = earliest + Config.ascentTime + typical * 0.8, to = latest + Config.ascentTime + ParkingPeriod + typical;
@@ -104,23 +111,30 @@ namespace Orbital.Simulation
                     double meet = from + (to - from) * i / Steps;
                     var l = FlightToMoon(building, meet, way, flightTime, false);
                     if (l == null || l.t0 < earliest || l.t0 > latest) continue;
-                    // Every flight takes as long and brakes as hard: what differs is the launch, and how soon it is.
-                    double score = priority == MissionPriority.Fastest ? l.arrivalTime : MoonLaunchDeltaV(l);
-                    found.Add((score, meet, way));
+                    found.Add((Score(l), meet, way));
                 }
             found.Sort((x, y) => x.score.CompareTo(y.score));
+            // Aiming exactly can turn the flight's plane right round when it burns nearly above (or opposite) the pad, so go
+            // on until no estimate that is left could beat the best exact flight.
+            LaunchRecord best = null;
+            double bestScore = double.MaxValue, slack = MoonEstimateError * (flightTime > 0 ? MoonHurry : 1);
             foreach (var f in found)
             {
+                if (f.score > bestScore - slack) break;
                 var l = FlightToMoon(building, f.meet, f.way, flightTime, true);
-                if (l == null || l.t0 < State.simTime) continue;
-                var path = l.lunar;
-                return new MoonPlan
-                {
-                    flight = l, building = building, priority = priority, launchDv = MoonLaunchDeltaV(l),
-                    captureDv = path.CaptureDeltaV, landingDv = LunarPath.LandingDeltaVKm / _k.kmPerSecondPerUnit
-                };
+                if (l == null || l.t0 < earliest - 1) continue;
+                double score = Score(l);
+                if (score < bestScore) { best = l; bestScore = score; }
             }
-            return null;
+            if (best == null) return null;
+            return new MoonPlan
+            {
+                flight = best, building = building, priority = priority, launchDv = MoonLaunchDeltaV(best),
+                captureDv = best.lunar.CaptureDeltaV, landingDv = LunarPath.LandingDeltaVKm / _k.kmPerSecondPerUnit
+            };
+
+            // Every flight takes as long and brakes as hard: what differs is the launch, and how soon it is.
+            double Score(LaunchRecord l) => flightTime > 0 ? l.arrivalTime + MoonHurry * MoonLaunchDeltaV(l) : MoonLaunchDeltaV(l);
         }
 
         private double MoonLaunchDeltaV(LaunchRecord l) =>

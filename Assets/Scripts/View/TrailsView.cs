@@ -49,7 +49,7 @@ namespace Orbital.View
             }
             mesh.vertices = v._verts;
             mesh.uv = uv;
-            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 40f); // never culled; most of it is always in view
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 150f); // never culled: they reach to the Moon
             return v;
         }
 
@@ -85,7 +85,7 @@ namespace Orbital.View
                     Vector3 view = p - cam;
                     Vector3 along = i == 0 ? p - WorldSpace.ToUnity(o.orbit.PositionAt(t - span / Segments, k)) : previous - p;
                     float fade = 1f - (float)i / Segments;
-                    Vector3 side = Vector3.Cross(along, view).normalized * (view.magnitude * pixel * 0.5f * (0.35f + 0.65f * fade));
+                    Vector3 side = Vector3.Cross(along, view).normalized * (OrbitCamera.SizeDistance(p, view.magnitude) * pixel * 0.5f * (0.35f + 0.65f * fade));
                     _verts[b + i * 2] = p - side;
                     _verts[b + i * 2 + 1] = p + side;
                     color.a = strength * fade * fade;

@@ -9,7 +9,7 @@ namespace Orbital.View
     /// <summary>
     /// Draws every tracked object (satellites, dead satellites, stages, fairings, fragments, rockets on their
     /// transfer orbits) with GPU instancing, propagating each one's orbital elements to the render time, plus
-    /// the flight phases the simulation does not track: ascents and reusable-booster fly-backs.
+    /// the flight phases the simulation does not track: ascents, reusable-booster fly-backs and landings on the Moon.
     /// Meshes are drawn larger than the collision radii (scaled with zoom) so they stay readable.
     /// </summary>
     public sealed class ObjectsView : MonoBehaviour
@@ -43,7 +43,7 @@ namespace Orbital.View
         private OrbitCamera _camera;
         private EffectsView _fx;
         private Kind[] _kinds;
-        private Kind _ascent, _stack, _sideBooster, _returning, _gliding, _shield;
+        private Kind _ascent, _stack, _sideBooster, _returning, _gliding, _shield, _lander;
         private Material _shieldMaterial;
         private Mesh _quad;
         private readonly Matrix4x4[] _batch = new Matrix4x4[Batch], _glints = new Matrix4x4[Batch];
@@ -133,6 +133,8 @@ namespace Orbital.View
             _sideBooster = new Kind { mesh = strapOn, scale = 1.5f, material = _kinds[(int)ObjectKind.Booster].material };
             _returning = new Kind { mesh = booster, scale = 1.1f, material = _kinds[(int)ObjectKind.Booster].material };
             _gliding = new Kind { mesh = WorldSpace.Combine("BoosterWings", GliderParts(cube, cyl, sph, white, dark, paint, engine)), scale = 1.1f, material = _returning.material };
+            _lander = new Kind { mesh = WorldSpace.Combine("CargoLander", LanderParts(cube, cyl, sph, foil, white, grey, dark, engine)), scale = 1.25f,
+                material = WorldSpace.Lit(Color.white, 0.55f, new Color(0.9f, 1.6f, 2.2f)), glint = Glint(new Color(1f, 0.86f, 0.62f), 0.9f), glintPixels = 17f };
             _shieldMaterial = WorldSpace.Bubble(ShieldColor, 0.10f, 2.2f);
             _shield = new Kind { mesh = sph, scale = 1f, material = _shieldMaterial };
         }
@@ -170,6 +172,48 @@ namespace Orbital.View
                 parts.Add(Box(cube, side * 0.57f, -0.42f, -0.09f, 0.03f, 0.28f, 0.03f, trim));
             }
             return parts.ToArray();
+        }
+
+        /// <summary>Half the height of the lander's model: from its middle to its feet.</summary>
+        private const float LanderFeet = 0.52f;
+
+        /// <summary>A cargo ship for the Moon: foil-wrapped tanks and an engine on four legs, the building packed on top.</summary>
+        private static WorldSpace.Part[] LanderParts(Mesh cube, Mesh cyl, Mesh sph, Color foil, Color white, Color grey, Color dark, Color engine)
+        {
+            var parts = new System.Collections.Generic.List<WorldSpace.Part>
+            {
+                Box(cyl, 0, -0.14f, 0, 0.50f, 0.11f, 0.50f, foil),
+                Box(cyl, 0, -0.02f, 0, 0.53f, 0.015f, 0.53f, dark),
+                Box(cyl, 0, -0.30f, 0, 0.20f, 0.07f, 0.20f, engine),
+                Box(cube, 0, 0.17f, 0, 0.36f, 0.34f, 0.36f, white),
+                Box(cube, 0, 0.17f, 0, 0.37f, 0.05f, 0.37f, foil),
+                Box(cube, 0, 0.36f, 0, 0.26f, 0.05f, 0.26f, grey),
+                Box(cyl, 0.11f, 0.46f, 0.08f, 0.02f, 0.09f, 0.02f, grey),
+                Box(sph, 0.11f, 0.56f, 0.08f, 0.06f, 0.06f, 0.06f, white, 1f),
+                Box(cube, 0, 0.17f, 0.182f, 0.16f, 0.12f, 0.012f, white, 0.8f)
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                var turn = Quaternion.Euler(0, 45 + 90 * i, 0);
+                Vector3 hip = turn * new Vector3(0.22f, -0.06f, 0), foot = turn * new Vector3(0.47f, -0.50f, 0), brace = turn * new Vector3(0.20f, -0.24f, 0);
+                parts.Add(Strut(cube, hip, foot, 0.035f, grey));
+                parts.Add(Strut(cube, brace, Vector3.Lerp(hip, foot, 0.72f), 0.022f, grey));
+                parts.Add(Box(cyl, foot.x, foot.y, foot.z, 0.15f, 0.018f, 0.15f, foil));
+                Vector3 tank = turn * new Vector3(0, -0.14f, 0.27f);
+                parts.Add(Box(sph, tank.x, tank.y, tank.z, 0.19f, 0.21f, 0.19f, white));
+            }
+            return parts.ToArray();
+        }
+
+        private static WorldSpace.Part Strut(Mesh cube, Vector3 from, Vector3 to, float thick, Color color) =>
+            new WorldSpace.Part(cube, Matrix4x4.TRS((from + to) * 0.5f, Quaternion.FromToRotation(Vector3.up, to - from), new Vector3(thick, (to - from).magnitude, thick)), color);
+
+        /// <summary>Whether a rocket is a cargo ship on its way to the Moon.</summary>
+        private bool GoesToTheMoon(SpaceObject rocket)
+        {
+            foreach (var l in _controller.State.launches)
+                if (l.rocketId == rocket.id) return l.IsLunar;
+            return false;
         }
 
         private int _lookBase;
@@ -259,7 +303,7 @@ namespace Orbital.View
             int heroId = _controller.FollowedObjectId;
             int heroLaunch = _controller.FollowedObjectId < 0 ? _controller.FollowedLaunchId : -1;
             foreach (var kind in _kinds) if (kind != null) kind.count = 0;
-            _ascent.count = _stack.count = _sideBooster.count = _returning.count = _gliding.count = _shield.count = 0;
+            _ascent.count = _stack.count = _sideBooster.count = _returning.count = _gliding.count = _shield.count = _lander.count = 0;
 
             _exhaustTimer += Time.deltaTime;
             bool emit = _exhaustTimer >= 0.03f;
@@ -273,7 +317,7 @@ namespace Orbital.View
                 if (kind == null) continue;
                 o.orbit.StateAt(t, k, out Vec3d pd, out Vec3d vd);
                 Vector3 p = WorldSpace.ToUnity(pd), v = WorldSpace.ToUnity(vd);
-                float distance = (p - camPos).magnitude, size = distance * pixel;
+                float distance = (p - camPos).magnitude, size = OrbitCamera.SizeDistance(p, distance) * pixel;
                 if (o.id == heroId) size = Mathf.Max(size, hero);
                 Quaternion rot;
                 switch (o.kind)
@@ -283,6 +327,7 @@ namespace Orbital.View
                         if (o.ShieldOn) AddShield(p, size, distance);
                         break;
                     case ObjectKind.Rocket:
+                        if (GoesToTheMoon(o)) { kind = _lander; if (o.id != heroId) size = distance * pixel * LanderSize; }
                         rot = Quaternion.FromToRotation(Vector3.up, v);
                         if (o.ShieldOn) AddShield(p, size, distance);
                         if (emit && t - o.born < 0.6) _fx.Exhaust(p - v.normalized * size * 0.8f, -v.normalized, size);
@@ -321,6 +366,7 @@ namespace Orbital.View
                     }
                     if (LaunchMods.Has(l.mods, LaunchMod.Shield)) AddShield(p, size, distance);
                 }
+                else if (l.phase == 3 && l.IsLunar && t < l.landTime) AddMoonShip(l, t, pixel, camPos, l.id == heroLaunch ? hero : 0, emit);
                 AddSideBoosters(l, t, pixel, camPos, l.id == heroLaunch || (heroId >= 0 && l.rocketId == heroId) ? hero : 0);
             }
             var homebound = state.homebound;
@@ -333,7 +379,30 @@ namespace Orbital.View
             Draw(_sideBooster);
             Draw(_returning);
             Draw(_gliding);
+            Draw(_lander);
             DrawShields();
+        }
+
+        /// <summary>Cargo ships are drawn larger than satellites: there are few of them, and they are far away.</summary>
+        private const float LanderSize = 1.9f;
+
+        /// <summary>A cargo ship near the Moon: coasting, braking, and coming down on its engine in a cloud of dust.</summary>
+        private void AddMoonShip(LaunchRecord l, double t, float pixel, Vector3 camPos, float hero, bool emit)
+        {
+            var sim = _controller.Sim;
+            sim.MoonShipAt(l, t, out Vec3d position, out _, out Vec3d noseDir);
+            sim.Moon.StateAt(t, out Vec3d centre, out Vec3d drift);
+            Vector3 p = WorldSpace.ToUnity(position), nose = WorldSpace.ToUnity(noseDir), up = (p - WorldSpace.ToUnity(centre)).normalized;
+            float distance = (p - camPos).magnitude, size = Mathf.Max(distance * pixel * LanderSize, hero);
+            // The model is far bigger than the ship: it stands on its feet when the ship is down.
+            var path = sim.GetLunarPath(l);
+            float height = (float)path.HeightAt(t), feet = size * _lander.scale * LanderFeet;
+            p += up * Mathf.Max(0f, feet - height);
+            _lander.Add(Matrix4x4.TRS(p, Quaternion.FromToRotation(Vector3.up, nose), Vector3.one * (size * _lander.scale)));
+            if (!emit || !path.IsBurning(t)) return;
+            Vector3 along = WorldSpace.ToUnity(drift) * _controller.TimeScale; // the Moon takes its dust along
+            _fx.Exhaust(p - nose * (size * 0.45f), -nose, size * 0.55f, along, false);
+            if (height < feet * 1.5f) _fx.MoonDust(p - up * feet, up, size, along);
         }
 
         /// <summary>A core stage flying home: braking tail first, glowing through the air, gliding to the pad on its wings.</summary>
@@ -388,7 +457,8 @@ namespace Orbital.View
                 for (int i = 0; i < n; i++)
                 {
                     Vector3 p = _batch[i].GetColumn(3);
-                    _glints[i] = Matrix4x4.TRS(p, face, Vector3.one * ((p - camPos).magnitude * glint));
+                    float distance = (p - camPos).magnitude;
+                    _glints[i] = Matrix4x4.TRS(p, face, Vector3.one * ((kind == _lander ? distance : OrbitCamera.SizeDistance(p, distance)) * glint));
                 }
                 Graphics.DrawMeshInstanced(_quad, 0, kind.glint, _glints, n, null, ShadowCastingMode.Off, false);
             }

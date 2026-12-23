@@ -17,6 +17,9 @@ namespace Orbital.UI
         private const int PoolSize = 28;
         private const float Life = 1.5f, Rise = 70f;
 
+        /// <summary>From the Moon the Earth is so small that they would all pile up in one place.</summary>
+        private const float TooFar = 45f;
+
         private struct Popup
         {
             public TextMeshProUGUI text;
@@ -94,7 +97,7 @@ namespace Orbital.UI
             if (cam == null) return;
             Vector3 world = WorldSpace.ToUnity(new Vec3d(e.x, e.y, e.z));
             Vector3 sp = cam.WorldToScreenPoint(world);
-            if (sp.z <= 0) return;
+            if (sp.z <= 0 || sp.z > TooFar) return;
             SpawnScreen(new Vector2(sp.x, sp.y + lift), text, color, scale, 1f, false);
         }
 

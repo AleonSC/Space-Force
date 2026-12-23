@@ -213,7 +213,7 @@ namespace Orbital.Core
         [Tooltip("The Moon opens once this much has been earned in total and a satellite is in the highest band.")]
         public double moonUnlockEarned = 1e7;
         [Tooltip("Seconds the quick flight takes to climb to the Moon's distance (the cheap one takes about 690).")]
-        public double moonFastFlight = 420;
+        public double moonFastFlight = 300;
         [Tooltip("Seconds the landing burn is shown for. It really takes 1.2 (twelve minutes): it plays in slow motion, like the climb.")]
         public double moonLandingTime = 9;
         [Tooltip("Delta-v of the cheapest flights (velocity units): building prices are for these, more delta-v costs more.")]
