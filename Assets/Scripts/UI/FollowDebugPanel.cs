@@ -65,10 +65,20 @@ namespace Orbital.UI
             foreach (var l in sim.State.launches)
             {
                 if (l.id != launchId) continue;
-                double p = Math.Max(0, Math.Min(1, (sim.State.simTime - l.t0) / Math.Max(1e-6, l.ascentEnd - l.t0)));
-                b.Append("Powered flight to ").Append(sim.Config.shells[l.shell].name).Append(", ").Append(sim.Config.FamilyName(l.shell, l.family))
-                 .Append("\nProgress ").AppendPercent(p).Append("   cut-off at r ").AppendFixed2(sim.Config.parkingRadius).Append(" R\n")
-                 .Append("<color=#8AA0C0>Not a free orbit yet: orbital checks start at cut-off.</color>");
+                double t = sim.State.simTime;
+                if (t < l.t0) { b.Append("On the pad, waiting for its launch window."); return; }
+                if (t > l.ascentEnd - l.coast)
+                {
+                    b.Append("In parking orbit, engine off\n<color=#8AA0C0>Coasting to the point where it burns for its target.</color>");
+                    return;
+                }
+                var climb = sim.GetClimb(l);
+                double time = sim.GetClimbTime(l, t);
+                climb.At(time, out Vec3d r, out Vec3d v, out _);
+                b.Append("T+").AppendInt((long)time).Append(" s   ").Append(time < AscentProfile.BoosterTime ? "side boosters burning" : "core stage burning")
+                 .Append("\nAltitude ").AppendFixed1(Math.Max(0, PhysicsConstants.AltitudeKm(r.Length))).Append(" km   speed ").AppendFixed2(AscentProfile.GroundSpeed(r, v))
+                 .Append(" km/s   ").AppendFixed1(climb.AccelerationG(time)).Append(" g\n")
+                 .Append("<color=#8AA0C0>Simulated: thrust, fuel, gravity, air drag. Slow motion, real seconds.</color>");
                 return;
             }
             b.Append("<color=#8AA0C0>Staging...</color>");

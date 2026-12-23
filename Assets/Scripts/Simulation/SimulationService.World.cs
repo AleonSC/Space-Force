@@ -13,8 +13,6 @@ namespace Orbital.Simulation
 
         /// <summary>Target periapsis of deorbit burns: inside the reentry radius, above the ground.</summary>
         private double DeorbitPeriapsis => 0.5 * (Config.earthRadius + Config.reentryRadius);
-        /// <summary>Downrange angle covered by the powered ascent (radians).</summary>
-        public const double AscentDownrange = 0.55;
         private const double GridCell = 0.15;
         private const int GridOffset = 64;
 
@@ -212,11 +210,11 @@ namespace Orbital.Simulation
         {
             var sc = Config.shells[shell];
             double inc = Config.LaunchInclination(family);
-            OrbitMath.LaunchPlane(Config.LaunchLatitude, OrbitMath.SiteLongitude(0, t0, _k), inc, out double raan, out double u0);
+            OrbitMath.LaunchPlane(Config.LaunchLatitude, OrbitMath.SiteLongitude(0, t0 + AscentLag, _k), inc, out double raan, out double u0);
             var l = new LaunchRecord
             {
                 shell = shell, family = family, mods = State.launchMods, t0 = t0, raan = raan, inclination = inc,
-                perigeeU = u0 + AscentDownrange, equatorial = Config.IsEquatorial(shell, family),
+                perigeeU = u0 + AscentDownrange(inc), equatorial = Config.IsEquatorial(shell, family),
                 // Each satellite gets its own altitude slot; the next launch's is known in advance.
                 apogeeRadius = sc.ringRadius + (Slot(State.nextId, 1) - 0.5) * sc.slotSpread
             };

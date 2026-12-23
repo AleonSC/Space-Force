@@ -19,7 +19,7 @@ namespace Orbital.Core
         [Tooltip("Offline progress is capped to this many seconds.")]
         public double offlineCapSeconds = 3600;
         public float autosaveIntervalSeconds = 30f;
-        public double startingMoney = 25;
+        public double startingMoney = 30;
         [Tooltip("In-game calendar pace: calendar days per game second. The date starts at Sputnik 1 (4 Oct 1957) and stops when a band goes into Kessler runaway.")]
         public double calendarDaysPerSecond = 20;
 
@@ -46,9 +46,10 @@ namespace Orbital.Core
         public string[] inclinationNames = { "Low 28\u00b0", "Mid 53\u00b0", "Polar 98\u00b0" };
         [Tooltip("Parking orbit radius (383 km up) where the first stage separates.")]
         public double parkingRadius = 1.06;
-        public double ascentTime = 1.3;
-        [Tooltip("Ascent losses (gravity + drag), velocity units.")]
-        public double ascentLosses = 0.15;
+        [Tooltip("Seconds the climb to the parking orbit is shown for. It really takes 0.9 (nine minutes): it plays in slow motion, speeding up to game speed at the end.")]
+        public double ascentTime = 7;
+        [Tooltip("What gravity and drag cost during the climb, velocity units (2.28 km/s, as simulated by AscentProfile).")]
+        public double ascentLosses = 0.223;
         [Tooltip("Effective exhaust velocity: cost scales with exp(delta-v / ve) (rocket equation).")]
         public double exhaustVelocity = 0.39;
         [Tooltip("Fairing jettison, as a fraction of the transfer coast.")]
@@ -200,7 +201,7 @@ namespace Orbital.Core
         [Tooltip("Mission price in seconds of income for the reference delta-v; more delta-v costs more (rocket equation).")]
         public double recoveryCostSeconds = 12;
         [Tooltip("Delta-v of an average mission (velocity units).")]
-        public double recoveryReferenceDeltaV = 1.4;
+        public double recoveryReferenceDeltaV = 1.473;
         [Tooltip("Income per second used for a company that earns less than this.")]
         public double asteroidMinimumIncome = 10;
         [Tooltip("Seconds a ship spends at the asteroid loading ore.")]
@@ -289,7 +290,7 @@ namespace Orbital.Core
             {
                 new ShellConfig
                 {
-                    name = "LEO", launchCost = 10, launchCostGrowth = 1.085, incomePerSatellite = 1, cleanCost = 15, autoCleanCostPerPiece = 1,
+                    name = "LEO", launchCost = 9, launchCostGrowth = 1.085, incomePerSatellite = 1, cleanCost = 15, autoCleanCostPerPiece = 1,
                     satelliteLifespan = 240, launchDebris = 1, ringRadius = 1.12, innerRadius = 1.02, outerRadius = 1.35,
                     debrisDecayTime = 450, planeIncome = new[] { 1, 1.05, 1.15 }
                 },

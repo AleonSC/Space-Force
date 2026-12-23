@@ -31,8 +31,11 @@ namespace Orbital.Physics
             return OrbitalElements.FromState(p, horizontal * speed, t, k);
         }
 
-        /// <summary>Air density (kg/m^3) at radius r.</summary>
-        public static double Density(double r) => Atmosphere.Density(PhysicsConstants.AltitudeKm(r));
+        /// <summary>Below this altitude (km) nothing orbits: orbital drag takes the air as no denser than here.</summary>
+        private const double LowestOrbitKm = 100;
+
+        /// <summary>Air density (kg/m^3) at radius r, for things in orbit.</summary>
+        public static double Density(double r) => Atmosphere.Density(Math.Max(LowestOrbitKm, PhysicsConstants.AltitudeKm(r)));
 
         // 12-point Gauss-Legendre rule on [0, 1].
         private static readonly double[] GaussX = { 0.009219682876640375, 0.047941371814762573, 0.115048662902847656, 0.206341022856691276, 0.316084250500909904, 0.437383295744265543,
@@ -56,7 +59,7 @@ namespace Orbital.Physics
                 return;
             }
             // r - rp = a e (1 - cos E): stop where the air is e^-25 of that at periapsis.
-            double scale = Atmosphere.ScaleHeight(PhysicsConstants.AltitudeKm(a * (1 - e))) / PhysicsConstants.EarthRadiusKm;
+            double scale = Atmosphere.ScaleHeight(Math.Max(LowestOrbitKm, PhysicsConstants.AltitudeKm(a * (1 - e)))) / PhysicsConstants.EarthRadiusKm;
             double c0 = 1 - 25 * scale / (a * e);
             double span = c0 <= -1 ? Math.PI : Math.Acos(c0);
             double ia = 0, ie = 0;
@@ -134,13 +137,14 @@ namespace Orbital.Physics
 
         /// <summary>
         /// Plane of a launch from a site at <paramref name="latitude"/> / <paramref name="siteLongitude"/>
-        /// (inertial) into inclination <paramref name="inc"/> on the ascending pass: the node and the site's
-        /// argument of latitude.
+        /// (inertial) into inclination <paramref name="inc"/>, on the northbound (<paramref name="ascending"/>) or the
+        /// southbound pass: the node and the site's argument of latitude.
         /// </summary>
-        public static void LaunchPlane(double latitude, double siteLongitude, double inc, out double raan, out double u0)
+        public static void LaunchPlane(double latitude, double siteLongitude, double inc, out double raan, out double u0, bool ascending = true)
         {
             double s = Math.Sin(latitude) / Math.Max(1e-6, Math.Sin(inc));
             u0 = Math.Asin(Math.Max(-1, Math.Min(1, s)));
+            if (!ascending) u0 = Math.PI - u0;
             raan = siteLongitude - Math.Atan2(Math.Cos(inc) * Math.Sin(u0), Math.Cos(u0));
         }
 

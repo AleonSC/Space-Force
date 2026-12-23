@@ -1,5 +1,6 @@
 using Orbital.Core;
 using Orbital.Physics;
+using Orbital.Simulation;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -42,7 +43,7 @@ namespace Orbital.View
         private OrbitCamera _camera;
         private EffectsView _fx;
         private Kind[] _kinds;
-        private Kind _ascent, _returning, _shield;
+        private Kind _ascent, _stack, _sideBooster, _returning, _shield;
         private Material _shieldMaterial;
         private Mesh _quad;
         private readonly Matrix4x4[] _batch = new Matrix4x4[Batch], _glints = new Matrix4x4[Batch];
@@ -67,14 +68,21 @@ namespace Orbital.View
             Color foil = new Color(0.86f, 0.62f, 0.26f), cell = new Color(0.10f, 0.20f, 0.52f), engine = new Color(0.30f, 0.29f, 0.30f);
             Color paint = new Color(0.90f, 0.36f, 0.14f), scorch = new Color(0.36f, 0.33f, 0.31f);
 
-            Mesh rocket = WorldSpace.Combine("Rocket",
+            WorldSpace.Part[] rocketParts =
+            {
                 Box(cyl, 0, 0, 0, 0.22f, 0.55f, 0.22f, white),
                 Box(sph, 0, 0.55f, 0, 0.22f, 0.46f, 0.22f, paint),
                 Box(cyl, 0, 0.28f, 0, 0.226f, 0.035f, 0.226f, dark),
                 Box(cyl, 0, -0.30f, 0, 0.226f, 0.05f, 0.226f, paint),
                 Box(cyl, 0, -0.60f, 0, 0.16f, 0.07f, 0.16f, engine, 1f),
                 Box(cube, 0, -0.45f, 0, 0.46f, 0.18f, 0.03f, paint),
-                Box(cube, 0, -0.45f, 0, 0.03f, 0.18f, 0.46f, paint));
+                Box(cube, 0, -0.45f, 0, 0.03f, 0.18f, 0.46f, paint)
+            };
+            Mesh rocket = WorldSpace.Combine("Rocket", rocketParts);
+            Mesh strapOn = WorldSpace.Combine("SideBooster", SideBooster(cyl, sph, Vector3.zero, white, paint, engine));
+            var stackParts = new System.Collections.Generic.List<WorldSpace.Part>(rocketParts);
+            for (int i = 0; i < SideBoosters; i++) stackParts.AddRange(SideBooster(cyl, sph, SideBoosterPlace(i), white, paint, engine));
+            Mesh stack = WorldSpace.Combine("RocketWithBoosters", stackParts.ToArray());
             Mesh booster = WorldSpace.Combine("Booster",
                 Box(cyl, 0, 0, 0, 0.26f, 0.7f, 0.26f, white),
                 Box(cyl, 0, 0.62f, 0, 0.27f, 0.09f, 0.27f, dark),
@@ -121,10 +129,24 @@ namespace Orbital.View
             var flame = Glint(new Color(1f, 0.62f, 0.25f), 1.2f);
             _kinds[(int)ObjectKind.Rocket] = new Kind { mesh = rocket, scale = 1.2f, material = rocketMat, glint = flame, glintPixels = 15f };
             _ascent = new Kind { mesh = rocket, scale = 1.5f, material = rocketMat, glint = flame, glintPixels = 20f };
+            _stack = new Kind { mesh = stack, scale = 1.5f, material = rocketMat, glint = flame, glintPixels = 26f };
+            _sideBooster = new Kind { mesh = strapOn, scale = 1.5f, material = _kinds[(int)ObjectKind.Booster].material };
             _returning = new Kind { mesh = booster, scale = 1.1f, material = _kinds[(int)ObjectKind.Booster].material };
             _shieldMaterial = WorldSpace.Bubble(ShieldColor, 0.10f, 2.2f);
             _shield = new Kind { mesh = sph, scale = 1f, material = _shieldMaterial };
         }
+
+        private const int SideBoosters = 4;
+
+        /// <summary>Where side booster <paramref name="i"/> sits on the rocket: around its lower half, between the fins.</summary>
+        private static Vector3 SideBoosterPlace(int i) => Quaternion.Euler(0, 45 + 90 * i, 0) * new Vector3(0.18f, -0.26f, 0);
+
+        private static WorldSpace.Part[] SideBooster(Mesh cyl, Mesh sph, Vector3 at, Color body, Color nose, Color engine) => new[]
+        {
+            Box(cyl, at.x, at.y, at.z, 0.13f, 0.30f, 0.13f, body),
+            Box(sph, at.x, at.y + 0.30f, at.z, 0.13f, 0.30f, 0.13f, nose),
+            Box(cyl, at.x, at.y - 0.34f, at.z, 0.10f, 0.05f, 0.10f, engine, 1f)
+        };
 
         private int _lookBase;
 
@@ -213,7 +235,7 @@ namespace Orbital.View
             int heroId = _controller.FollowedObjectId;
             int heroLaunch = _controller.FollowedObjectId < 0 ? _controller.FollowedLaunchId : -1;
             foreach (var kind in _kinds) if (kind != null) kind.count = 0;
-            _ascent.count = _returning.count = _shield.count = 0;
+            _ascent.count = _stack.count = _sideBooster.count = _returning.count = _shield.count = 0;
 
             _exhaustTimer += Time.deltaTime;
             bool emit = _exhaustTimer >= 0.03f;
@@ -259,10 +281,23 @@ namespace Orbital.View
                     Vector3 p = Trajectory.Ascent(sim, l, t, out Vector3 dir);
                     float distance = (p - camPos).magnitude, size = distance * pixel;
                     if (l.id == heroLaunch) size = Mathf.Max(size, hero);
-                    _ascent.Add(Matrix4x4.TRS(p, Quaternion.FromToRotation(Vector3.up, dir), Vector3.one * (size * _ascent.scale)));
-                    if (emit && t < l.ascentEnd - l.coast) _fx.Exhaust(p - dir * size * 1.2f, -dir, size * 1.6f); // engines off while coasting
+                    double climbTime = sim.GetClimbTime(l, t);
+                    bool boosters = climbTime < AscentProfile.BoosterTime;
+                    // The model is far bigger than a rocket: stand it on the pad, not half in the ground, and let it
+                    // settle around its true position on the way up.
+                    Vector3 tail = p - dir * size * (float)SimulationService.AscentShare(l, t);
+                    p = tail + dir * size;
+                    var kind = boosters ? _stack : _ascent;
+                    kind.Add(Matrix4x4.TRS(p, Quaternion.FromToRotation(Vector3.up, dir), Vector3.one * (size * kind.scale)));
+                    if (emit && t < l.ascentEnd - l.coast) // engines off while coasting
+                    {
+                        Vector3 wind = new Vector3(-tail.z, 0, tail.x) * (float)k.EarthRotationRate; // the air turns with the Earth
+                        _fx.Exhaust(tail - dir * size * 0.1f, -dir, size * (boosters ? 2f : 1.4f), wind);
+                        if (climbTime < 30) _fx.PadSmoke(tail, size, wind);
+                    }
                     if (LaunchMods.Has(l.mods, LaunchMod.Shield)) AddShield(p, size, distance);
                 }
+                AddSideBoosters(l, t, pixel, camPos, l.id == heroLaunch || (heroId >= 0 && l.rocketId == heroId) ? hero : 0);
                 if (l.phase > 0 && LaunchMods.Has(l.mods, LaunchMod.ReusableBooster) && t - l.ascentEnd < Trajectory.BoosterReturnTime)
                 {
                     Vector3 p = Trajectory.BoosterReturn(sim, l, t, out Vector3 dir, out float progress);
@@ -275,8 +310,28 @@ namespace Orbital.View
 
             foreach (var kind in _kinds) if (kind != null) Draw(kind);
             Draw(_ascent);
+            Draw(_stack);
+            Draw(_sideBooster);
             Draw(_returning);
             DrawShields();
+        }
+
+        /// <summary>The empty side boosters, once they have let go: peeling away from the rocket and tumbling down to the sea.</summary>
+        private void AddSideBoosters(LaunchRecord l, double t, float pixel, Vector3 camPos, float hero)
+        {
+            if (t < l.t0 || !_controller.Sim.TryGetSideBoosters(l, t, out Vec3d position, out Vec3d direction, out double since)) return;
+            Vector3 p = WorldSpace.ToUnity(position), dir = WorldSpace.ToUnity(direction);
+            float size = Mathf.Max((p - camPos).magnitude * pixel, hero), s = (float)since;
+            p += dir * size * (1f - (float)SimulationService.AscentShare(l, t)); // as the rocket: see above
+            Quaternion along = Quaternion.FromToRotation(Vector3.up, dir);
+            float spread = 1f + 4f * Mathf.SmoothStep(0, 1, s / 120f);
+            for (int i = 0; i < SideBoosters; i++)
+            {
+                Vector3 place = SideBoosterPlace(i), outward = new Vector3(place.x, 0, place.z);
+                Vector3 at = p + along * (new Vector3(0, place.y, 0) + outward * spread) * (size * _sideBooster.scale);
+                Quaternion tumble = along * Quaternion.AngleAxis(s * (0.4f + 0.1f * i), Vector3.Cross(Vector3.up, outward).normalized);
+                _sideBooster.Add(Matrix4x4.TRS(at, tumble, Vector3.one * (size * _sideBooster.scale)));
+            }
         }
 
         private void Draw(Kind kind)

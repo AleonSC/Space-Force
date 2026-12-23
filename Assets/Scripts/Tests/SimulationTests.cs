@@ -71,6 +71,62 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void Climb_LeavesThePad_AndGlidesOntoTheOrbit()
+        {
+            var sim = NewSim(TestConfigs.Default());
+            var k = sim.Physics;
+            for (int shell = 0; shell < _config.shells.Length; shell++)
+                for (int family = 0; family < 3; family++)
+                {
+                    string which = "shell " + shell + ", plane " + family;
+                    var l = sim.PlanLaunch(shell, family, 17.3 + 40 * family);
+                    double cutOff = l.ascentEnd - l.coast;
+                    Assert.AreEqual(_config.ascentTime, cutOff - l.t0, 1e-9);
+                    sim.AscentAt(l, l.t0, out Vec3d p, out Vec3d nose);
+                    Assert.Less((p - sim.SitePosition(l.t0)).Length, 1e-9, "starts on the pad, " + which);
+                    Assert.AreEqual(1, Vec3d.Dot(nose, p.Normalized), 1e-9, "pointing up, " + which);
+
+                    // No jump in place or speed where the engine stops: a tiny step before it continues the orbit.
+                    const double h = 1e-4;
+                    sim.ParkingOrbit(l).StateAt(cutOff, k, out Vec3d orbit, out Vec3d speed);
+                    sim.AscentAt(l, cutOff, out p, out nose);
+                    Assert.Less((p - orbit).Length, 1e-9, "ends on the parking orbit, " + which);
+                    sim.AscentAt(l, cutOff - h, out Vec3d before, out _);
+                    Assert.Less(((p - before) / h - speed).Length, 2e-3 * speed.Length, "at its speed, " + which);
+                    Assert.Greater(Vec3d.Dot(nose, speed.Normalized), 0.999, "along it, " + which);
+
+                    // In between it is always moving on, never jumping.
+                    double last = 0;
+                    before = sim.SitePosition(l.t0);
+                    for (double t = l.t0 + 0.02; t < cutOff; t += 0.02)
+                    {
+                        double time = sim.GetClimbTime(l, t);
+                        Assert.Greater(time, last);
+                        last = time;
+                        sim.AscentAt(l, t, out p, out _);
+                        Assert.Less((p - before).Length, 0.02 * speed.Length * 1.05, "at " + time + " s, " + which);
+                        before = p;
+                    }
+                    Assert.IsFalse(sim.TryGetSideBoosters(l, l.t0 + 1, out _, out _, out _), "side boosters still on");
+                    Assert.IsTrue(sim.TryGetSideBoosters(l, cutOff, out _, out _, out _), "side boosters falling");
+                    Assert.IsFalse(sim.TryGetSideBoosters(l, cutOff + 1, out _, out _, out _), "side boosters down");
+                }
+        }
+
+        [Test]
+        public void Climb_CostsWhatTheLaunchPriceAssumes()
+        {
+            var sim = NewSim(TestConfigs.Default());
+            for (int family = 0; family < 3; family++)
+            {
+                var l = sim.PlanLaunch(0, family, 0);
+                double assumed = OrbitMath.AscentDeltaV(Math.Sqrt(sim.Physics.mu / _config.parkingRadius), l.inclination, _config.LaunchLatitude,
+                    _config.ascentLosses, sim.Physics) * sim.Physics.kmPerSecondPerUnit;
+                Assert.AreEqual(assumed, sim.GetClimb(l).DeltaV, 0.05, "km/s, plane " + family);
+            }
+        }
+
+        [Test]
         public void LaunchMods_BoosterFliesHome_DisposalBurnsUpperStage_CostsAdd()
         {
             var sim = NewSim(TestConfigs.Default());
@@ -403,8 +459,15 @@ namespace Orbital.Tests
             int index = System.Array.FindIndex(cfg.upgrades, u => u.effect == UpgradeEffect.AutoLauncher);
             var sim = NewSim(cfg, s => s.upgrades[index].level = 1);
             Assert.IsTrue(sim.IsLaunchWorthIt(0));
-            sim.Advance(1500);
-            Assert.IsTrue(sim.AutoLaunchHolding || !sim.IsLaunchWorthIt(0), "it stops once the band is full");
+            sim.Advance(1200);
+            // Full, it only replaces satellites that are lost or expire: much of the time it waits.
+            int holding = 0;
+            for (int s = 0; s < 300; s++)
+            {
+                sim.Advance(1);
+                if (sim.AutoLaunchHolding || !sim.IsLaunchWorthIt(0)) holding++;
+            }
+            Assert.Greater(holding, 60, "it stops once the band is full");
             int sats = sim.GetSatelliteCount(0) + sim.GetInFlightCount(0);
             Assert.Greater(sats, 5);
             Assert.Less(sim.GetLaunchCost(0) / 1.09, sim.GetExpectedEarnings(0), "the last one it bought still paid for itself");
@@ -595,9 +658,14 @@ namespace Orbital.Tests
                     var plan = sim.PlanMission(a, priority);
                     Assert.IsNotNull(plan, "seed " + seed);
                     var l = plan.flight;
-                    Vec3d pad = sim.SitePosition(l.t0).Normalized;
+                    Vec3d pad = sim.SitePosition(l.t0 + sim.AscentLag).Normalized;
                     Assert.Less(Math.Abs(Vec3d.Dot(pad, sim.ParkingOrbit(l).Normal(l.t0))), 0.01, "the pad is under the orbit at lift-off");
                     Assert.GreaterOrEqual(Math.Sin(l.inclination), Math.Sin(_config.LaunchLatitude) - 1e-6, "an inclination the pad can reach");
+                    double cutOff = l.ascentEnd - l.coast;
+                    sim.AscentAt(l, l.t0, out Vec3d start, out _);
+                    sim.AscentAt(l, cutOff, out Vec3d end, out _);
+                    Assert.Less((start - sim.SitePosition(l.t0)).Length, 1e-9, "the climb starts on the pad");
+                    Assert.Less((end - sim.ParkingOrbit(l).PositionAt(cutOff, k)).Length, 1e-4, "and ends on the parking orbit");
                     Assert.Less((sim.ParkingOrbit(l).PositionAt(l.ascentEnd, k) - sim.TransferOrbit(l).PositionAt(l.ascentEnd, k)).Length, 1e-9, "the burn starts where the coast ends");
                     Assert.Less((sim.TransferOrbit(l).PositionAt(l.arrivalTime, k) - a.orbit.PositionAt(l.arrivalTime, k)).Length, 1e-6, "they meet, to within metres");
                     Assert.Greater(l.arrivalTime, a.arrival);
@@ -1003,10 +1071,10 @@ namespace Orbital.Tests
         {
             var sim = NewSim(TestConfigs.Default());
             sim.Launch(0);
-            sim.Advance(10);
+            sim.Advance(16);
             sim.ToggleLaunchMod(LaunchMod.Rideshare);
             sim.Launch(0);
-            sim.Advance(10);
+            sim.Advance(16);
             int sats = sim.GetSatelliteCount(0);
             Assert.AreEqual(1 + _config.rideshareSatellites, sats);
 
@@ -1036,7 +1104,7 @@ namespace Orbital.Tests
             sim.ToggleLaunchMod(LaunchMod.SolarPanels);
             Assert.AreEqual(cost * (1 + _config.shieldCost + _config.solarPanelsCost), sim.GetLaunchCost(0), 1e-9);
             sim.Launch(0);
-            sim.Advance(10);
+            sim.Advance(16);
             SpaceObject sat = null;
             foreach (var o in sim.State.objects) if (o.kind == ObjectKind.Satellite) sat = o;
             Assert.IsTrue(sat.ShieldOn);

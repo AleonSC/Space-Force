@@ -135,9 +135,66 @@ namespace Orbital.Tests
             Assert.AreEqual(3.725e-12, Atmosphere.Density(400), 1e-15);
             Assert.AreEqual(6.967e-13, Atmosphere.Density(500), 1e-16);
             Assert.AreEqual(3.019e-15, Atmosphere.Density(1000), 1e-18);
-            for (double km = 101; km < 2100; km += 1)
+            Assert.AreEqual(1.225, Atmosphere.Density(0), 1e-9, "sea level");
+            for (double km = 1; km < 2100; km += 1)
                 Assert.Less(Atmosphere.Density(km), Atmosphere.Density(km - 1), "thinner with height, at " + km);
             Assert.AreEqual(0, Atmosphere.Density(20200), "nothing left at GPS height");
+        }
+
+        [Test]
+        public void Ascent_ReachesOrbit_InEveryDirection()
+        {
+            const double lat = 28.5 * Deg, rp = 1.06;
+            double orbitSpeed = Math.Sqrt(PhysicsConstants.EarthMuKm / (rp * PhysicsConstants.EarthRadiusKm));
+            foreach (double inc in new[] { 28.5, 28.6, 33, 45, 53, 63.4, 75, 90, 98.5, 110, 130, 151.4 })
+                foreach (bool north in new[] { true, false })
+                {
+                    string which = inc + " degrees, " + (north ? "north" : "south");
+                    var climb = new AscentProfile(lat, inc * Deg, north, rp);
+                    Assert.Less(climb.Miss, 1e-3, "solved: " + which);
+                    climb.At(AscentProfile.BurnTime, out Vec3d r, out Vec3d v, out _);
+                    Assert.AreEqual(rp, r.Length, 1e-12, which);
+                    Assert.AreEqual(orbitSpeed, v.Length, 1e-9, which);
+                    Assert.AreEqual(0, Vec3d.Dot(r, v), 1e-9, "level flight: " + which);
+                    Assert.AreEqual(inc * Deg, Math.Acos(Vec3d.Cross(r, v).Normalized.z), 1e-9, which);
+                    for (double t = 0; t <= AscentProfile.BurnTime; t += 2.5)
+                    {
+                        climb.At(t, out r, out _, out _);
+                        Assert.Greater(r.Length, 1 - 1e-9, "above ground at " + t + " s: " + which);
+                        Assert.Less(climb.AccelerationG(t), 6, "bearable: " + which);
+                    }
+                }
+        }
+
+        [Test]
+        public void Ascent_ObeysNewton_AndLooksLikeARealLaunch()
+        {
+            // Independent check: take the flown path, work out its acceleration from positions alone, remove gravity and
+            // air drag, and what is left must be the engines' push.
+            const double lat = 28.5 * Deg, km = PhysicsConstants.EarthRadiusKm, g = 9.80665e-3;
+            var climb = new AscentProfile(lat, 53 * Deg, true, 1.06);
+            foreach (double t in new[] { 40.0, 60, 90, 120, 200, 300, 400, 500 })
+            {
+                climb.At(t - 5, out Vec3d r0, out _, out _);
+                climb.At(t, out Vec3d r, out Vec3d v, out _);
+                climb.At(t + 5, out Vec3d r2, out _, out _);
+                Vec3d a = (r2 - r * 2 + r0) * (km / 25), gravity = r * (-PhysicsConstants.EarthMuKm / (km * km * Math.Pow(r.Length, 3)));
+                double push = (a - gravity).Length / g, drag = 0;
+                double speed = AscentProfile.GroundSpeed(r, v);
+                if (t < AscentProfile.BoosterTime) // side boosters on: drag area over mass as in AscentProfile
+                    drag = 0.5 * Atmosphere.Density(PhysicsConstants.AltitudeKm(r.Length)) * 1e9 * speed * speed * 2e-11 / (1 - 1.4 * g / 2.9 * t) / g;
+                Assert.AreEqual(climb.AccelerationG(t), push + drag, 0.03 * climb.AccelerationG(t), "at " + t + " s");
+            }
+            climb.At(60, out Vec3d p, out Vec3d u, out _);
+            Assert.That(PhysicsConstants.AltitudeKm(p.Length), Is.InRange(6.0, 15.0), "a minute up");
+            climb.At(AscentProfile.BoosterTime, out p, out u, out _);
+            Assert.That(PhysicsConstants.AltitudeKm(p.Length), Is.InRange(50.0, 100.0), "side boosters drop");
+            Assert.That(AscentProfile.GroundSpeed(p, u), Is.InRange(1.8, 3.0));
+            Assert.That(climb.DeltaV, Is.InRange(9.3, 9.9), "real rockets need 9.3 to 10 km/s");
+            Assert.That(climb.ImpactTime, Is.InRange(300.0, 1000.0), "side boosters hit the sea");
+            Assert.AreEqual(1, climb.SideBoosterAt(climb.ImpactTime).Length, 2e-3);
+            climb.At(AscentProfile.BoosterTime, out p, out _, out _);
+            Assert.Less((climb.SideBoosterAt(AscentProfile.BoosterTime) - p).Length, 1e-12, "they fall from where they let go");
         }
 
         [Test]

@@ -11,7 +11,7 @@ namespace Orbital.View
     /// </summary>
     public sealed class RecoveryPreview : MonoBehaviour
     {
-        private const int AscentPoints = 48, PathPoints = 96, OrbitPoints = 160;
+        private const int AscentPoints = 80, PathPoints = 96, OrbitPoints = 160;
 
         private GameController _controller;
         private OrbitCamera _camera;
@@ -87,10 +87,7 @@ namespace Orbital.View
                 _ascent.positionCount = _climb.positionCount = _home.positionCount = 0;
                 return;
             }
-            _ascent.positionCount = t < l.ascentEnd ? AscentPoints : 0;
-            double from = System.Math.Max(t, l.t0);
-            for (int i = 0; i < _ascent.positionCount; i++)
-                _ascent.SetPosition(i, Trajectory.Ascent(sim, l, from + (l.ascentEnd - from) * i / (AscentPoints - 1), out _));
+            Trajectory.DrawAscent(_ascent, sim, l, System.Math.Max(t, l.t0), AscentPoints);
             Path(_climb, sim.TransferOrbit(l), System.Math.Max(t, l.ascentEnd), l.arrivalTime, k);
             Path(_home, sim.ReturnOrbit(l, a), System.Math.Max(t, l.leaveTime), l.landTime, k);
             _meeting.localPosition = WorldSpace.ToUnity(a.orbit.PositionAt(System.Math.Max(t, l.arrivalTime), k));
