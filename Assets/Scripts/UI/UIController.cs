@@ -60,7 +60,7 @@ namespace Orbital.UI
         private Image _dateBg;
 
         // Dock
-        private BufferedText _launchTitle, _launchCost, _cleanLabel, _autoStatus;
+        private BufferedText _launchTitle, _launchCost, _launchNote, _cleanLabel, _autoStatus;
         private Button _launchButton, _cleanButton, _autoButton;
         private HoldButton _launchHold;
         private Image _launchCooldown, _launchGlow, _cleanCooldown, _cleanGlow, _cleanIcon;
@@ -471,7 +471,7 @@ namespace Orbital.UI
         private void BuildDock(RectTransform root)
         {
             const float pad = 10, h = DockHeight - pad * 2, gap = 4, split = 21;
-            const float planeW = 92, modW = 72, cleanW = 138, launchW = 212, autoW = 92;
+            const float planeW = 92, modW = 72, cleanW = 138, launchW = 230, autoW = 92;
             int families = _controller.Config.FamilyCount;
             float width = pad * 2 + families * (planeW + gap) - gap + (LaunchMods.Mission.Length + 1) * (modW + gap) - gap + cleanW + launchW + autoW + split * 2 + gap * 5;
 
@@ -604,8 +604,10 @@ namespace Orbital.UI
             _launchTitle = new BufferedText(UIFactory.Display("Title", t, 19, UIFactory.Ink));
             UIFactory.Place(_launchTitle.Target.rectTransform, 58, 4, w - 60, 25);
             _launchCost = new BufferedText(UIFactory.Display("Cost", t, 14.5f, UIFactory.Ink));
-            UIFactory.Place(_launchCost.Target.rectTransform, 58, 28, w - 60, 20);
-            _launchTitle.Target.textWrappingMode = _launchCost.Target.textWrappingMode = TextWrappingModes.NoWrap;
+            UIFactory.Place(_launchCost.Target.rectTransform, 58, 28, 60, 20);
+            _launchNote = new BufferedText(UIFactory.Text("Note", t, 12, UIFactory.Ink, TextAlignmentOptions.TopRight));
+            UIFactory.Place(_launchNote.Target.rectTransform, 108, 29, w - 116, 20);
+            _launchTitle.Target.textWrappingMode = _launchCost.Target.textWrappingMode = _launchNote.Target.textWrappingMode = TextWrappingModes.NoWrap;
             Tip.Attach(bg, Tip.Side.Above, LaunchTip);
         }
 
@@ -727,9 +729,14 @@ namespace Orbital.UI
         {
             var sim = Sim;
             int shell = sim.State.selectedShell;
-            double fail = sim.GetLaunchFailureChance(shell);
-            return _tip.Clear().Append("<b>Launch to ").Append(sim.Config.shells[shell].name).Append("</b>  <color=#8AA0C0>[Space]</color>\n")
-                .Append(fail < 0.05 ? "Fail risk " : "<color=#FF7A7A>Fail risk ").AppendPercent(fail).Append(fail < 0.05 ? "" : "</color>")
+            double fail = sim.GetLaunchFailureChance(shell), rocket = sim.GetRocketPrice(shell);
+            int satellites = sim.GetSatelliteCount(shell) + sim.GetInFlightCount(shell), large = sim.GetLargeDebris(shell);
+            double small = System.Math.Floor(sim.GetUntrackedDebris(shell));
+            _tip.Clear().Append("<b>Launch to ").Append(sim.Config.shells[shell].name).Append("</b>  <color=#8AA0C0>[Space]</color>\nRocket <color=#FFD27A>$").AppendNumber(rocket)
+                .Append("</color> + crowding fee <color=#FFB36B>$").AppendNumber(sim.GetLaunchCost(shell) - rocket).Append("</color>\n<color=#8AA0C0>The fee counts ")
+                .AppendInt(satellites).Append(satellites == 1 ? " satellite" : " satellites").Append(", ").AppendInt(large).Append(" large debris and ").AppendNumber(small).Append(" small");
+            if (large + small > 0) _tip.Append(". Clean up to lower it");
+            return _tip.Append("</color>\n").Append(fail < 0.05 ? "Fail risk " : "<color=#FF7A7A>Fail risk ").AppendPercent(fail).Append(fail < 0.05 ? "" : "</color>")
                 .Append(", leaves ").AppendFixed1(sim.GetLaunchDebris(shell)).Append(" debris\n<color=#8AA0C0>Hold to preview, release to launch</color>").ToString();
         }
 
@@ -760,12 +767,12 @@ namespace Orbital.UI
                     break;
                 case AutoLaunchStatus.BandFull:
                     d.Append("<color=#FFB36B>").Append(band).Append(" is full:</color> ");
-                    AppendReturn(d, shell).Append("\n<color=#8AA0C0>Goes on as old satellites die</color>");
+                    AppendReturn(d, shell).Append("\n<color=#8AA0C0>Goes on as old satellites come down</color>");
                     break;
                 case AutoLaunchStatus.TooMuchDebris:
                     d.Append("<color=#FFB36B>Too much debris:</color> ");
-                    AppendReturn(d, shell).Append(" instead of $").AppendNumber(sim.GetCleanEarnings(shell))
-                     .Append("\n<color=#8AA0C0>Sweep ").Append(sim.Config.shells[sim.GetBandToSweep(shell)].name).Append(" first: it helps the most</color>");
+                    AppendReturn(d, shell).Append(". Without debris it would cost $").AppendNumber(sim.GetCleanLaunchCost(shell))
+                     .Append(" and earn $").AppendNumber(sim.GetCleanEarnings(shell)).Append("\n<color=#8AA0C0>Sweep ").Append(sim.Config.shells[sim.GetBandToSweep(shell)].name).Append(" first: it helps the most</color>");
                     break;
                 default:
                     d.Append("Launches to ").Append(band).Append(" every ").AppendFixed1(sim.Mods.autoLaunchInterval).Append('s');
@@ -1192,11 +1199,15 @@ namespace Orbital.UI
             double fail = sim.GetLaunchFailureChance(shell);
             _launchTitle.Begin().Append("<b>LAUNCH</b>  <size=14.5>").Append(cfg.shells[shell].name).Append("</size>");
             _launchTitle.Commit();
-            var c = _launchCost.Begin().Append(canPay ? "<b>$" : "<color=#5E0800><b>$").AppendNumber(launchCost).Append(canPay ? "</b>" : "</b></color>");
-            if (_controller.LaunchPreviewHeld) c.Append("  <size=12.5>release to go</size>");
-            else if (fail >= 0.05) c.Append("  <size=12.5><color=#8E1000><b>").AppendPercent(fail).Append(" fail risk</b></color></size>");
-            else c.Append("  <size=12.5>+").AppendFixed1(sim.GetLaunchDebris(shell)).Append(" debris</size>");
+            _launchCost.Begin().Append(canPay ? "<b>$" : "<color=#5E0800><b>$").AppendNumber(launchCost).Append(canPay ? "</b>" : "</b></color>");
             _launchCost.Commit();
+            var c = _launchNote.Begin();
+            double crowding = launchCost - sim.GetRocketPrice(shell);
+            if (_controller.LaunchPreviewHeld) c.Append("release to go");
+            else if (fail >= 0.05) c.Append("<color=#8E1000><b>").AppendPercent(fail).Append(" fail risk</b></color>");
+            else if (crowding >= 0.05 * launchCost) c.Append("incl. <b>$").AppendNumber(crowding).Append("</b> crowding");
+            else c.Append("+").AppendFixed1(sim.GetLaunchDebris(shell)).Append(" debris");
+            _launchNote.Commit();
 
             _cleanLabel.Begin().Append("<b>SWEEP</b> <size=12><color=#9FD8C4>[C]</color></size>\n<size=13>")
              .Append(state.money > 0 ? "<color=#FFD27A>$" : "<color=#FF7A7A>$")

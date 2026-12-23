@@ -12,10 +12,11 @@ namespace Orbital.Core
         public string name = "LEO";
 
         // ---- Economy ----
-        /// <summary>Cost of the first launch into this shell (lowest-delta-v plane).</summary>
+        /// <summary>Price of the rocket to this shell (lowest-delta-v plane). Every launch also pays a crowding fee.</summary>
         public double launchCost = 10;
-        /// <summary>Launch cost multiplier per satellite in (or on the way to) the shell ("slot pricing").</summary>
-        public double launchCostGrowth = 1.05;
+        /// <summary>Objects in the shell that make the crowding fee as high as the price of the rocket (see
+        /// <see cref="GameConfig.crowdingPower"/>).</summary>
+        public double crowdingScale = 10;
         public double incomePerSatellite = 1;
         /// <summary>Money spent per manual Clean of this shell (cleanup missions are not free).</summary>
         public double cleanCost = 15;

@@ -30,6 +30,8 @@ namespace Orbital.Simulation
         public int[] satellites;
         public bool[] runaway;
         public double[] pressure;
+        /// <summary>Crowding fee as a fraction of the rocket's price.</summary>
+        public double[] crowdingFee;
     }
 
     public sealed class BalanceResult
@@ -197,8 +199,9 @@ namespace Orbital.Simulation
             double cheapest = double.MaxValue;
             for (int u = 0; u < cfg.upgrades.Length; u++)
             {
-                // Auto cleanup would flatten the heat it farms; it sweeps by hand instead.
-                if (!sim.IsUpgradeRevealed(u) || !sim.CanAffordUpgrade(u) || IsAutoCleanup(cfg.upgrades[u].effect) ||
+                // Sweeping small debris automatically would flatten the heat it farms, so it does that by hand. Nets are
+                // worth it: large wrecks add more to the crowding fee than to the heat.
+                if (!sim.IsUpgradeRevealed(u) || !sim.CanAffordUpgrade(u) || cfg.upgrades[u].effect == UpgradeEffect.CleanupRate ||
                     cfg.upgrades[u].effect == UpgradeEffect.AsteroidIncome) continue;
                 double cost = sim.GetUpgradeCost(u);
                 if (cost < cheapest) { cheapest = cost; pick = u; }
@@ -248,7 +251,8 @@ namespace Orbital.Simulation
                 risk = new double[n],
                 satellites = new int[n],
                 runaway = new bool[n],
-                pressure = new double[n]
+                pressure = new double[n],
+                crowdingFee = new double[n]
             };
             for (int i = 0; i < n; i++)
             {
@@ -257,6 +261,7 @@ namespace Orbital.Simulation
                 snap.satellites[i] = sim.GetSatelliteCount(i);
                 snap.runaway[i] = sim.State.shells[i].runaway;
                 snap.pressure[i] = sim.GetPressure(i);
+                snap.crowdingFee[i] = sim.GetCrowdingFee(i);
             }
             return snap;
         }
@@ -281,7 +286,8 @@ namespace Orbital.Simulation
                         sb.Append(" | ").Append(config.shells[i].name).Append(" sats=").Append(s.satellites[i])
                           .Append(" debris=").Append(Math.Floor(s.debris[i]))
                           .Append(" risk=").Append((s.risk[i] * 100).ToString("0")).Append('%')
-                          .Append(" pressure=").Append((s.pressure[i] * 100).ToString("0")).Append('%');
+                          .Append(" pressure=").Append((s.pressure[i] * 100).ToString("0")).Append('%')
+                          .Append(" crowding fee=x").Append(s.crowdingFee[i].ToString("0.0"));
                         if (s.runaway[i]) sb.Append(" RUNAWAY");
                     }
                     sb.AppendLine();

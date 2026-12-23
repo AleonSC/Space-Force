@@ -80,7 +80,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 - **Tracked objects**: satellites, dead satellites, boosters, upper stages, fairings, fragments and rockets in flight, up to 2500.
 - **Conjunctions**: a 3D grid hash finds tracked-tracked approaches. Contact happens at the closest approach within each tick.
 - **Untracked debris**: small debris is a count per band and family, spread through LEO but concentrated round the ring in MEO and GEO, where the traffic is. It hits things through a kinetic-gas flux, `n · σ · v_rel`. Relative speed depends on the angle between planes, so polar debris hits a 28° satellite harder than debris in its own plane.
-- **Breakups**: NASA standard breakup model. A hit above 40 J/g is catastrophic. The fragment count follows `0.1 M^0.75 L^-1.71`, fragments get log-normal Δv, and big fragments become tracked objects while small ones join the untracked cloud.
+- **Breakups**: NASA standard breakup model. A hit above 40 J/g is catastrophic; a weaker one, usual in MEO and GEO, knocks a satellite out and leaves it up there dead. The fragment count follows `0.1 M^0.75 L^-1.71`, fragments get log-normal Δv, and big fragments become tracked objects while small ones join the untracked cloud.
 - **Launches**: they lift off from a 28.5° latitude site on the rotating Earth. Δv depends on the target band and the plane, so polar launches cost more (rocket equation) and the cost is shown on the plane buttons. The flight is:
   - the climb to a 383 km parking orbit, simulated (`AscentProfile`): thrust, fuel burn, gravity and air drag. Straight up, a gravity turn, side boosters off after 150 s, then the core stage steers all the way to orbit, like the rocket that launched Sputnik. It needs about 9.5 km/s, which is what the price is based on;
   - a coast in the parking orbit when needed;
@@ -88,6 +88,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
   - fairing jettison;
   - circularization at apogee (for GEO also the turn onto the equator, then one slow lap to reach its slot).
   The core stage and upper stage stay in orbit as real objects. The side boosters fall into the sea.
+- **Launch price**: a rocket at a fixed price, plus a crowding fee (`SimulationService.GetCrowdingFee`). The fee follows everything in the band: satellites, those on their way, large debris, and small debris (20 pieces count as one object). It equals the rocket's price at 15 objects in LEO, 12 in MEO and 8 in GEO, and climbs with their number to the power 2.5. A lost satellite leaves about as much debris as it was, so losses never make launches cheaper; cleaning up does. The launch button and its tooltip show both parts.
 - **Launch mods**:
   - *Reusable Booster*: no core stage left in orbit. It flies home by itself, simulated (`ReturnProfile`): a braking burn, reentry and a glide back to the pad on fold-out wings, steering like the Space Shuttle. That takes about 11 s. After a polar launch the Earth has turned the pad too far away, so it circles for about a minute (half a day of game time) until the pad comes back under its orbit. It avoids traffic, so it never collides.
   - *Stage Disposal*: the upper stage deorbits.
@@ -111,7 +112,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
   The Moon has its real size, distance and orbit. A ship climbs from the parking orbit to where the Moon will be, falls in once the Moon's pull takes over, brakes into an orbit 110 km up, drops to 15 km and lands at its site, like Apollo. The cheapest flight lands in 11 to 15 minutes, the fastest in about 6 for some 10 to 25% more. On its way up through the bands debris can destroy it.
 - **Auto-launcher**: has its own target band, so selecting another band does not redirect it. It skips launches that would not earn back at least twice their price, and says why it waits: "needs $25K", "band full" or "too much debris".
 - **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. Each of the 19 upgrades has its own job:
-  - *Launch*: *Bulk Contracts* cut every launch price, *Heavy Lifters* slow the price climb as a band fills up. *Pad Turnaround* speeds up launches by hand and by the *Auto-Launcher*. *Clean Separation* catches fairings and small pieces; boosters and upper stages need the add-ons above.
+  - *Launch*: *Bulk Contracts* cut every launch price, *Traffic Control* cuts crowding fees by 5% per level. *Pad Turnaround* speeds up launches by hand and by the *Auto-Launcher*. *Clean Separation* catches fairings and small pieces; boosters and upper stages need the add-ons above.
   - *Satellites*: *Better Transponders* raise all income, *Global Network* pays per band with satellites in it, so losing a band to a cascade costs that share too. *Compact Buses* get hit less, *Collision Avoidance* dodges hits.
   - *Cleanup*: *Capture Nets* pull down large objects in every band, paid per object. *Ground Laser* (LEO), *Debris Tugs* (MEO and GEO) and *Sweeper Drones* (all bands) clear small debris, paid per piece. *Targeting Data* speeds up all four, *Debris Catalog* the sweep by hand. *Salvage Contracts* refund 25% of all cleanup spending per level and pay a bounty for every object cleanup pulls down (bigger in hot bands).
   - Upgrades that were merged (*Solar Arrays*, *Drag Sails*, *Radar Network*) are converted when an older save loads (`GameState.WithRetired`).
@@ -136,6 +137,7 @@ Window > General > Test Runner > EditMode > Run All.
 - The reusable booster's flight home: landing softly on the pad from every orbit, with only gravity and air acting on it after the braking burn.
 - Geostationary satellites hovering, launches without jumps, mining missions meeting their asteroid.
 - Flights to the Moon: one unbroken path from the pad down to the site, cheapest and fastest, cargo lost to debris, bonuses starting at touchdown.
+- The crowding fee: what it counts, crashes in every band not lowering it, and cleaning up lowering it.
 - Launch lifecycle and mods, plane costs, n² collision scaling and inclination-dependent flux.
 - Conjunctions, shields, expiry, v1 migration, save/load and determinism, offline cap.
 - Balance targets: early income, crowding at 5 minutes, dirty LEO runaway at 10–20 minutes, the clean strategy never running away, clean out-earning dirty, and riding the hot zone staying out of runaway within 15% of clean earnings.

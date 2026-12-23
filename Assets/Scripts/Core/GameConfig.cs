@@ -98,6 +98,11 @@ namespace Orbital.Core
         [Tooltip("The auto-launcher only launches satellites expected to earn this many times their price.")]
         public double autoLaunchMinReturn = 2;
 
+        [Tooltip("How fast the crowding fee climbs with the number of objects in a band (the fee is their number to this power).")]
+        public double crowdingPower = 2.5;
+        [Tooltip("Pieces of small debris that add as much to the crowding fee as one large object. A shattered satellite leaves about 20.")]
+        public double crowdingSmallDebris = 20;
+
         [Header("Launch mods (cost = fraction of the base launch cost)")]
         public double shieldCost = 0.15;
         [Tooltip("Chance a shielded satellite or rocket survives a debris hit.")]
@@ -303,19 +308,19 @@ namespace Orbital.Core
             {
                 new ShellConfig
                 {
-                    name = "LEO", launchCost = 9, launchCostGrowth = 1.085, incomePerSatellite = 1, cleanCost = 15, autoCleanCostPerPiece = 1,
+                    name = "LEO", launchCost = 9, crowdingScale = 15, incomePerSatellite = 1, cleanCost = 15, autoCleanCostPerPiece = 1,
                     satelliteLifespan = 240, launchDebris = 1, ringRadius = 1.12, innerRadius = 1.02, outerRadius = 1.35,
                     debrisDecayTime = 450, planeIncome = new[] { 1, 1.05, 1.15 }
                 },
                 new ShellConfig
                 {
-                    name = "MEO", launchCost = 500, launchCostGrowth = 1.09, incomePerSatellite = 12, cleanCost = 600, autoCleanCostPerPiece = 40,
+                    name = "MEO", launchCost = 500, crowdingScale = 12, incomePerSatellite = 12, cleanCost = 600, autoCleanCostPerPiece = 40,
                     satelliteLifespan = 480, launchDebris = 1, ringRadius = 4.1644, innerRadius = 1.35, outerRadius = 5.0,
                     trafficThickness = 0.06, planeIncome = new[] { 1, 1.05, 1.15 }
                 },
                 new ShellConfig
                 {
-                    name = "GEO", launchCost = 25000, launchCostGrowth = 1.12, incomePerSatellite = 150, cleanCost = 30000, autoCleanCostPerPiece = 2000,
+                    name = "GEO", launchCost = 25000, crowdingScale = 8, incomePerSatellite = 150, cleanCost = 30000, autoCleanCostPerPiece = 2000,
                     satelliteLifespan = 900, launchDebris = 1, ringRadius = 6.61106, innerRadius = 5.0, outerRadius = 8.0,
                     trafficThickness = 0.04, equatorial = true, slotSpread = 0, planeIncome = new[] { 1.12, 1, 1.05 }
                 },
@@ -349,8 +354,8 @@ namespace Orbital.Core
                     UpgradeCategory.Launch, UpgradeEffect.LaunchDebrisReduction, 90, 2, 4, 0.20),
                 new UpgradeDefinition("auto_launcher", "Auto-Launcher", "Launches by itself to a band you choose. Extra levels: 20% sooner.",
                     UpgradeCategory.Launch, UpgradeEffect.AutoLauncher, 250, 3, 5, 0.20),
-                new UpgradeDefinition("heavy_lift", "Heavy Lifters", "Launch prices climb 2% slower per level as a band fills up.",
-                    UpgradeCategory.Launch, UpgradeEffect.LaunchCostGrowth, 60000, 2.2, 15, 0.02),
+                new UpgradeDefinition("heavy_lift", "Traffic Control", "Crowding fees are 5% lower per level.",
+                    UpgradeCategory.Launch, UpgradeEffect.CrowdingFee, 60000, 2.2, 15, 0.05),
 
                 // Satellites
                 // Absorbed the retired "solar_arrays" line (GameState.Normalize converts old saves).

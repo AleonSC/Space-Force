@@ -17,8 +17,8 @@ namespace Orbital.Core
     {
         /// <summary>Launch cost x (1 - v)^level.</summary>
         LaunchCostMultiplier,
-        /// <summary>How much each satellite in a band adds to its launch price x (1 - v * level).</summary>
-        LaunchCostGrowth,
+        /// <summary>Crowding fee of every launch x (1 - v * level).</summary>
+        CrowdingFee,
         /// <summary>Manual launch cooldown and auto-launch interval x (1 - v)^level.</summary>
         LaunchCooldownMultiplier,
         /// <summary>Small separation debris and fairings left by a launch x max(0, 1 - v * level).</summary>

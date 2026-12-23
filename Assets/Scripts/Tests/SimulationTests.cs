@@ -41,6 +41,87 @@ namespace Orbital.Tests
         // ------------------------------------------------------------------ launches
 
         [Test]
+        public void CrowdingFee_CountsWhatIsUpThere_OnTopOfAFixedRocketPrice()
+        {
+            double ring = TestConfigs.Default().shells[0].ringRadius;
+            OrbitalElements At(int i) => new OrbitalElements { a = ring, i = 0.9, raan = i * 0.4, m0 = i };
+            SimulationService Band(int satellites, int wrecks) => NewSim(TestConfigs.Default(), s =>
+            {
+                AddSatellites(s, satellites, 0, ring);
+                for (int i = 0; i < wrecks; i++) s.objects.Add(Debris(s.nextId++, At(i)));
+            });
+
+            var empty = Band(0, 0);
+            double rocket = empty.GetRocketPrice(0), meo = empty.GetLaunchCost(1);
+            Assert.AreEqual(rocket, empty.GetLaunchCost(0), 1e-9, "no fee in an empty band");
+            Assert.AreEqual(0, empty.GetCrowdingFee(0), 1e-12);
+
+            var busy = Band(20, 0);
+            Assert.AreEqual(rocket, busy.GetRocketPrice(0), 1e-9, "the rocket always costs the same");
+            Assert.AreEqual(rocket * (1 + busy.GetCrowdingFee(0)), busy.GetLaunchCost(0), 1e-9);
+            Assert.AreEqual(meo, busy.GetLaunchCost(1), 1e-9, "other bands are not affected");
+            Assert.AreEqual(busy.GetLaunchCost(0), Band(12, 8).GetLaunchCost(0), 1e-9, "wrecks count as much as satellites");
+            double last = 0;
+            for (int n = 0; n <= 100; n += 5)
+            {
+                double cost = Band(n, 0).GetLaunchCost(0);
+                Assert.Greater(cost, last, "it climbs all the way");
+                last = cost;
+            }
+
+            // Satellites on their way count from the moment they are paid for.
+            Assert.IsTrue(busy.Launch(0));
+            Assert.AreEqual(21, busy.GetCrowd(0), 0.2);
+
+            // Small debris counts a little: this much is worth ten satellites.
+            var dusty = NewSim(TestConfigs.Default(), s => { AddSatellites(s, 10, 0, ring); s.shells[0].untracked[0] = 200; });
+            Assert.AreEqual(Band(20, 0).GetLaunchCost(0), dusty.GetLaunchCost(0), 1e-9);
+
+            // Debris already on its way down does not count.
+            var falling = NewSim(TestConfigs.Default(), s =>
+                s.objects.Add(Debris(s.nextId++, new OrbitalElements { a = (ring + 1) / 2, e = (ring - 1) / (ring + 1), i = 0.9, m0 = Math.PI })));
+            Assert.AreEqual(1, falling.GetTrackedDebris(0));
+            Assert.AreEqual(0, falling.GetCrowd(0));
+        }
+
+        [Test]
+        public void CrowdingFee_IsNotLoweredByACrash_ButIsByCleaningUp()
+        {
+            for (int shell = 0; shell < 3; shell++)
+            {
+                // Knock out satellites one at a time; drag is off so that only the crashes and the cleanup move the fee.
+                var cfg = TestConfigs.Default();
+                foreach (var c in cfg.shells) c.debrisDecayTime = 0;
+                double ring = cfg.shells[shell].ringRadius;
+                int s0 = shell;
+                var sim = NewSim(cfg, s => { AddSatellites(s, 60, s0, ring); s.shells[s0].untracked[2] = 3000; });
+                double before = sim.GetLaunchCost(shell);
+                for (int t = 0; t < 20000 && sim.State.shells[shell].satellitesLost < 20; t++) sim.Tick();
+                Assert.GreaterOrEqual(sim.State.shells[shell].satellitesLost, 20, "some were lost, shell " + shell);
+                Assert.GreaterOrEqual(sim.GetLaunchCost(shell), before, "the wreckage keeps launches expensive, shell " + shell);
+
+                double dirty = sim.GetLaunchCost(shell);
+                sim.State.cleanCooldown = 0;
+                Assert.IsTrue(sim.Clean(shell));
+                Assert.Less(sim.GetLaunchCost(shell), dirty, "cleaning up makes them cheaper, shell " + shell);
+            }
+        }
+
+        [Test]
+        public void Satellite_KnockedOutByASlowHit_StaysUpAsADeadOne()
+        {
+            // In GEO everything moves slowly: a small piece disables a satellite but cannot shatter it.
+            var cfg = TestConfigs.Default();
+            double ring = cfg.shells[2].ringRadius;
+            var sim = NewSim(cfg, s => { AddSatellites(s, 40, 2, ring); s.shells[2].untracked[0] = 3000; });
+            for (int t = 0; t < 20000 && sim.State.shells[2].satellitesLost == 0; t++) sim.Tick();
+            Assert.AreEqual(1, sim.State.shells[2].satellitesLost);
+            Assert.AreEqual(39, sim.GetSatelliteCount(2));
+            Assert.AreEqual(1, Count(sim, ObjectKind.DeadSatellite));
+            Assert.AreEqual(1, sim.GetLargeDebris(2));
+        }
+
+        [Test]
         public void Launch_FliesAscentTransferAndInsertion_LeavingHardwareInOrbit()
         {
             var sim = NewSim(TestConfigs.Default());
@@ -505,14 +586,16 @@ namespace Orbital.Tests
         }
 
         [Test]
-        public void HeavyLifters_SlowThePriceClimb_NotTheFirstLaunch()
+        public void TrafficControl_LowersTheCrowdingFee_NotTheRocketPrice()
         {
             var empty = WithUpgrade("heavy_lift", 15);
             Assert.AreEqual(NewSim(TestConfigs.Default()).GetLaunchCost(0), empty.GetLaunchCost(0), 1e-9, "an empty band costs the same");
             double ring = _config.shells[0].ringRadius;
             var plain = NewSim(TestConfigs.Default(), s => AddSatellites(s, 40, 0, ring));
             var heavy = WithUpgrade("heavy_lift", 15, s => AddSatellites(s, 40, 0, ring));
-            Assert.AreEqual(plain.GetLaunchCost(0) * Math.Pow((1 + 0.085 * 0.7) / 1.085, 40), heavy.GetLaunchCost(0), 1e-6);
+            double rocket = plain.GetRocketPrice(0);
+            Assert.AreEqual(rocket, heavy.GetRocketPrice(0), 1e-9);
+            Assert.AreEqual((plain.GetLaunchCost(0) - rocket) * 0.25, heavy.GetLaunchCost(0) - rocket, 1e-6);
         }
 
         [Test]
@@ -723,6 +806,7 @@ namespace Orbital.Tests
             Assert.AreEqual(AutoLaunchStatus.TooMuchDebris, dirty.GetAutoLaunchStatus());
             Assert.AreEqual(0, dirty.GetBandToSweep(0));
             Assert.Less(dirty.GetExpectedEarnings(0), dirty.GetCleanEarnings(0));
+            Assert.Greater(dirty.GetLaunchCost(0), dirty.GetCleanLaunchCost(0));
             for (int f = 0; f < cfg.FamilyCount; f++) dirty.State.shells[0].untracked[f] = 0;
             dirty.State.objects.RemoveAll(o => o.IsDebris);
             dirty.State.autoLaunchTimer = 1;
@@ -734,7 +818,7 @@ namespace Orbital.Tests
         [Test]
         public void BandToSweep_IsTheOneThatHelpsTheLaunchMost()
         {
-            // For several mixes of debris: sweep each band in turn and see which raises the launch's earnings most.
+            // For several mixes of debris: sweep each band in turn and see which makes the launch pay best for its price.
             var cfg = TestConfigs.Default();
             double[][] mixes = { new double[] { 1500, 0, 0 }, new double[] { 0, 9000, 0 }, new double[] { 400, 9000, 0 }, new double[] { 1500, 9000, 9000 } };
             foreach (var mix in mixes)
@@ -745,7 +829,7 @@ namespace Orbital.Tests
                     for (int swept = 0; swept < 3; swept++)
                     {
                         var after = NewSim(cfg, s => { for (int b = 0; b < 3; b++) s.shells[b].untracked[0] = b == swept ? 0 : mix[b]; });
-                        double earns = after.GetExpectedEarnings(target) / (1 - after.GetLaunchFailureChance(target));
+                        double earns = after.GetExpectedEarnings(target) / (1 - after.GetLaunchFailureChance(target)) / after.GetLaunchCost(target);
                         if (earns > most * (1 + 1e-9)) { most = earns; best = swept; }
                     }
                     var sim = NewSim(cfg, s => { for (int b = 0; b < 3; b++) s.shells[b].untracked[0] = mix[b]; });
@@ -1425,7 +1509,7 @@ namespace Orbital.Tests
             Assert.AreEqual(baseDebris + cfg.rideshareDebris, sim.GetLaunchDebris(0), 1e-9);
 
             Assert.IsTrue(sim.Launch(0));
-            Assert.AreEqual(cfg.rideshareSatellites, sim.GetInFlightCount(0), "slot pricing counts every payload");
+            Assert.AreEqual(cfg.rideshareSatellites, sim.GetInFlightCount(0), "the crowding fee counts every payload");
             sim.Advance(20);
             Assert.AreEqual(cfg.rideshareSatellites, sim.GetSatelliteCount(0));
             foreach (var o in sim.State.objects)
