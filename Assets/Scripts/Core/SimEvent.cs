@@ -64,7 +64,17 @@ namespace Orbital.Core
         /// <summary>A mining ship reached its asteroid and started loading (id = asteroid, id2 = launch).</summary>
         MiningStarted,
         /// <summary>A reusable core stage touched down (id = launch).</summary>
-        BoosterLanded
+        BoosterLanded,
+        /// <summary>The company is big enough to fly to the Moon (position = the Moon).</summary>
+        MoonOpened,
+        /// <summary>A cargo flight to the Moon was launched (id = launch, value = cost, value2 = building).</summary>
+        MoonCargoSent,
+        /// <summary>A cargo ship came within the Moon's gravity (id = launch, value = building).</summary>
+        MoonReached,
+        /// <summary>A cargo ship landed on the Moon (id = launch, value = building, value2 = its new level).</summary>
+        MoonLanding,
+        /// <summary>Debris destroyed a cargo ship on its way to the Moon (id = launch, value2 = building).</summary>
+        MoonCargoLost
     }
 
     /// <summary>

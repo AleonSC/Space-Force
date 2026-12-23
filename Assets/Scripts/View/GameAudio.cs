@@ -141,12 +141,16 @@ namespace Orbital.View
                 {
                     case SimEventType.Launch: Limited(Sfx.Launch, 0.8f * vol); break;
                     case SimEventType.AutoLaunch: Limited(Sfx.Launch, 0.35f * vol); break;
-                    case SimEventType.RecoveryLaunch: Limited(Sfx.Launch, 0.8f); break;
+                    case SimEventType.RecoveryLaunch:
+                    case SimEventType.MoonCargoSent: Limited(Sfx.Launch, 0.8f); break;
+                    case SimEventType.MoonReached: Limited(Sfx.Chime, 0.5f, 0.75f); break;
+                    case SimEventType.MoonLanding: Limited(Sfx.Fanfare, 0.9f); break;
                     case SimEventType.StageSeparation: Limited(Sfx.Thump, 0.35f * vol); break;
                     case SimEventType.BoosterLanded: Limited(Sfx.Thump, 0.3f * vol, 0.8f); break;
                     case SimEventType.OrbitInsertion: Limited(Sfx.Chime, 0.55f * vol); break;
                     case SimEventType.SatelliteDestroyed:
-                    case SimEventType.LaunchLost: Limited(Sfx.Boom, 0.9f * vol); break;
+                    case SimEventType.LaunchLost:
+                    case SimEventType.MoonCargoLost: Limited(Sfx.Boom, 0.9f * vol); break;
                     case SimEventType.Breakup: Limited(Sfx.Boom, 0.55f * vol, 1.25f); break;
                     case SimEventType.DebrisCollision: Limited(Sfx.Crackle, 0.3f * vol); break;
                     case SimEventType.ShieldHit: Limited(Sfx.Ping, 0.45f * vol); break;

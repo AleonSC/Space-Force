@@ -50,6 +50,12 @@ namespace Orbital.Tests
             sim.Advance(1);
             state.launchCooldown = 0;
             Assert.IsTrue(sim.LaunchMission(sim.PlanMission(state.asteroids[0], MissionPriority.Fastest)));
+            // A building on the Moon, and a cargo ship flying past the edge of its gravity.
+            state.moonOpen = true;
+            state.moonBase[0].level = 2;
+            state.money = 1e12;
+            state.launchCooldown = 0;
+            Assert.IsTrue(sim.SendMoonCargo(sim.PlanMoonFlight(1, MissionPriority.Fastest)));
             sim.Advance(0.5);
             state.lastSaveUnixSeconds = 1700000000;
             return state;
@@ -86,6 +92,39 @@ namespace Orbital.Tests
             Assert.AreEqual(a.shells[0].UntrackedTotal, b.shells[0].UntrackedTotal, 1e-9);
             Assert.AreEqual(a.objects.Count, b.objects.Count);
             Assert.AreEqual(a.rngState, b.rngState);
+        }
+
+        [Test]
+        public void MoonCargo_LandsAtTheSameTime_WhenLoadedOnTheWay()
+        {
+            var a = PlayedState();
+            var ship = a.launches.Find(l => l.IsLunar);
+            var simA = new SimulationService(_config, a);
+            simA.Advance(ship.leaveTime + 1 - a.simTime); // in orbit round the Moon
+            var b = SaveSystem.FromJson(SaveSystem.ToJson(a));
+            var simB = new SimulationService(_config, b);
+            var copy = b.launches.Find(l => l.IsLunar);
+            Assert.AreEqual(3, copy.phase);
+            simA.MoonShipAt(ship, a.simTime + 3, out var p, out _, out _);
+            simB.MoonShipAt(copy, a.simTime + 3, out var q, out _, out _);
+            Assert.Less((p - q).Length, 1e-9);
+            simB.Advance(ship.landTime - b.simTime + 0.2);
+            Assert.AreEqual(1, b.moonBase[1].level);
+        }
+
+        [Test]
+        public void OlderSave_StartsWithAnEmptyMoon()
+        {
+            var state = PlayedState();
+            state.moonBase = null;
+            state.moonOpen = false;
+            state.launches.RemoveAll(l => l.IsLunar);
+            foreach (var l in state.launches) l.moonCargo = null;
+            var loaded = SaveSystem.FromJson(SaveSystem.ToJson(state));
+            var sim = new SimulationService(_config, loaded);
+            Assert.AreEqual(_config.moonBuildings.Length, loaded.moonBase.Count);
+            sim.Advance(5);
+            Assert.AreEqual(0, sim.GetMoonLevel(0));
         }
 
         [Test]
@@ -152,6 +191,9 @@ namespace Orbital.Tests
                 Assert.AreEqual(a.launches[k].apogeeRadius, b.launches[k].apogeeRadius);
                 Assert.AreEqual(a.launches[k].landTime, b.launches[k].landTime);
                 Assert.AreEqual(a.launches[k].payout, b.launches[k].payout);
+                Assert.AreEqual(a.launches[k].IsLunar, b.launches[k].IsLunar);
+                Assert.AreEqual(a.launches[k].meetRadius, b.launches[k].meetRadius);
+                Assert.AreEqual(a.launches[k].arrivalTime, b.launches[k].arrivalTime);
             }
             Assert.AreEqual(1, a.homebound.Count);
             Assert.AreEqual(a.homebound.Count, b.homebound.Count);
@@ -171,6 +213,13 @@ namespace Orbital.Tests
             }
             Assert.AreEqual(a.asteroidTimer, b.asteroidTimer);
             Assert.AreEqual(a.asteroidRngState, b.asteroidRngState);
+            Assert.AreEqual(a.moonOpen, b.moonOpen);
+            Assert.AreEqual(a.moonBase.Count, b.moonBase.Count);
+            for (int i = 0; i < a.moonBase.Count; i++)
+            {
+                Assert.AreEqual(a.moonBase[i].id, b.moonBase[i].id);
+                Assert.AreEqual(a.moonBase[i].level, b.moonBase[i].level);
+            }
             Assert.AreEqual(a.upgrades.Count, b.upgrades.Count);
             for (int i = 0; i < a.upgrades.Count; i++)
             {

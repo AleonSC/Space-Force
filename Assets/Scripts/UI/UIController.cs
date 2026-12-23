@@ -14,7 +14,7 @@ namespace Orbital.UI
     /// Text refreshes run at 10 Hz through <see cref="BufferedText"/> (no allocations); cooldown fills update every frame.
     /// Everything is docked to an edge and the middle stays clear: top bar = money, health, totals, date and view controls;
     /// left = shell cards (also the target picker) over the next goal and mission log; right = tabbed upgrades or, instead of
-    /// them, the satellite tracker, over the mining planner and the launch cam's telemetry; bottom = the action dock (plane,
+    /// them, the satellite tracker or the Moon base, over the mining planner and the launch cam's telemetry; bottom = the action dock (plane,
     /// mission add-ons, Sweep, Launch, Auto). Each is a <see cref="Drawer"/> that can be slid off its edge ([H] for all).
     /// </summary>
     public sealed class UIController : MonoBehaviour
@@ -42,7 +42,7 @@ namespace Orbital.UI
         private BufferedText _money, _healthText, _satsTotal, _debrisTotal, _lostTotal, _salvageTotal;
         private GameObject _salvageRoot;
         private Gauge _health;
-        private ToggleChip _cam, _orbits, _recoveryToggle, _trackerToggle;
+        private ToggleChip _cam, _orbits, _recoveryToggle, _trackerToggle, _moonToggle;
         private Image[] _speedBgs;
 
         // Panels
@@ -76,7 +76,7 @@ namespace Orbital.UI
         private RectTransform _autoKnob;
 
         // Panels that slide off their edge.
-        private Drawer _topDrawer, _shellDrawer, _logDrawer, _upgradeDrawer, _trackerDrawer, _recoveryDrawer, _telemetryDrawer, _dockDrawer;
+        private Drawer _topDrawer, _shellDrawer, _logDrawer, _upgradeDrawer, _trackerDrawer, _moonDrawer, _recoveryDrawer, _telemetryDrawer, _dockDrawer;
         private Drawer[] _drawers;
         private OrbitCamera _camera;
         private TipLayer _tips;
@@ -85,6 +85,7 @@ namespace Orbital.UI
         private FollowDebugPanel _followDebug;
         private RecoveryPanel _recovery;
         private SatelliteTracker _tracker;
+        private MoonPanel _moon;
         private bool _spaceHeld, _spaceCancelled;
         private float _spaceDownTime;
         private float _textTimer;
@@ -120,12 +121,13 @@ namespace Orbital.UI
             BuildShellPanel(root);
             BuildUpgradePanel(root);
             BuildTracker(root);
+            BuildMoon(root);
             BuildRecovery(root);
             BuildTelemetry(root);
             var goal = BuildLog(root);
             BuildDock(root);
             BuildTopBar(root);
-            _drawers = new[] { _topDrawer, _shellDrawer, _logDrawer, _upgradeDrawer, _trackerDrawer, _recoveryDrawer, _telemetryDrawer, _dockDrawer };
+            _drawers = new[] { _topDrawer, _shellDrawer, _logDrawer, _upgradeDrawer, _trackerDrawer, _moonDrawer, _recoveryDrawer, _telemetryDrawer, _dockDrawer };
             HoverInfo.Create(root, controller, () => _menu != null && _menu.IsOpen);
             BuildFeedback(root, goal);
             _tips = new TipLayer(root);
@@ -187,7 +189,7 @@ namespace Orbital.UI
                 ? "<b>Control lost</b>\nThe calendar stopped when the Kessler cascade began." : "Today, counted from Sputnik 1 in October 1957.");
 
             // Right-hand controls, laid out from the right edge.
-            const float h = 40, gap = 8;
+            const float h = 40, gap = 6;
             float right = 16;
             UIFactory.Button("Menu", bar, UIFactory.SegmentColor, () => _menu.Open(), out var menuBg);
             UIFactory.Border(menuBg, UIFactory.StrongLineColor);
@@ -195,22 +197,26 @@ namespace Orbital.UI
             UIFactory.Stretch(UIFactory.Glyph("Icon", menuBg.transform, Icon.Menu, UIFactory.TextColor).rectTransform, 10, 10, 10, 10);
             right += h + gap;
 
-            _cam = new ToggleChip(bar, "Launch cam", "F", Icon.Camera, UIFactory.Cyan, () => _controller.LaunchCamOn = !_controller.LaunchCamOn);
-            PlaceRight(_cam.Root, right, 142, h);
-            right += 142 + gap;
+            _cam = new ToggleChip(bar, "Cam", "F", Icon.Camera, UIFactory.Cyan, () => _controller.LaunchCamOn = !_controller.LaunchCamOn);
+            PlaceRight(_cam.Root, right, 90, h);
+            Tip.Attach(_cam.Root.GetComponent<Image>(), Tip.Side.Below, () => "<b>Launch cam</b>\nFollows the newest launch from close by.");
+            right += 90 + gap;
             _orbits = new ToggleChip(bar, "Orbits", "O", Icon.Orbit, UIFactory.Cyan, () => _controller.ShowOrbits = !_controller.ShowOrbits);
-            PlaceRight(_orbits.Root, right, 106, h);
-            right += 106 + gap;
+            PlaceRight(_orbits.Root, right, 104, h);
+            right += 104 + gap;
             _recoveryToggle = new ToggleChip(bar, "Mining", "M", Icon.Asteroid, UIFactory.Gold, ToggleRecovery);
-            PlaceRight(_recoveryToggle.Root, right, 112, h);
-            right += 112 + gap;
+            PlaceRight(_recoveryToggle.Root, right, 108, h);
+            right += 108 + gap;
+            _moonToggle = new ToggleChip(bar, "Moon", "B", Icon.Moon, UIFactory.Gold, ToggleMoon);
+            PlaceRight(_moonToggle.Root, right, 98, h);
+            right += 98 + gap;
             _trackerToggle = new ToggleChip(bar, "Tracker", "S", Icon.Satellite, UIFactory.Cyan, ToggleTracker);
-            PlaceRight(_trackerToggle.Root, right, 118, h);
-            right += 118 + gap;
+            PlaceRight(_trackerToggle.Root, right, 110, h);
+            right += 110 + gap;
 
             // Time scale: a segmented control, one segment per speed ([T] cycles).
             int speeds = GameController.TimeScales.Length;
-            const float segW = 42f;
+            const float segW = 38f;
             var seg = UIFactory.Plate("Speed", bar, UIFactory.SegmentColor);
             UIFactory.Border(seg, UIFactory.LineColor);
             PlaceRight(seg.rectTransform, right, segW * speeds + 6, h);
@@ -360,6 +366,15 @@ namespace Orbital.UI
             var panel = SidePanel("SatelliteTracker", root, false, RightWidth, Icon.Satellite, "SATELLITE TRACKER");
             _tracker = new SatelliteTracker(panel, RightWidth - Edge - Pad * 2, _controller);
             _trackerDrawer = new Drawer("satellite tracker", panel, Drawer.Side.Right, Edge, Icon.Satellite, 14, 0, 0f) { InUse = false };
+        }
+
+        /// <summary>The Moon base, in the same place.</summary>
+        private void BuildMoon(RectTransform root)
+        {
+            var panel = SidePanel("MoonBase", root, false, RightWidth, Icon.Moon, "MOON BASE");
+            panel.sizeDelta = new Vector2(panel.sizeDelta.x, MoonPanel.HeightFor(_controller.Config.moonBuildings.Length));
+            _moon = new MoonPanel(panel, RightWidth - Edge - Pad * 2, _controller);
+            _moonDrawer = new Drawer("moon base", panel, Drawer.Side.Right, Edge, Icon.Moon, 14, 0, 0f) { InUse = false };
         }
 
         /// <summary>Asteroid mining planner, bottom right.</summary>
@@ -744,24 +759,26 @@ namespace Orbital.UI
             _tracker.Update(dt, SideSpace);
             FitUpgradePanel(dt);
             _tips.Update(dt);
-            if (!_menu.IsOpen) _recovery.Update(dt);
+            if (!_menu.IsOpen) { _recovery.Update(dt); _moon.Update(dt); }
             RefreshButtons();
         }
 
         /// <summary>Slides panels in and out, and keeps the planet in the middle of the space they leave.</summary>
         private void UpdateDrawers(float dt)
         {
-            bool tracker = _controller.TrackerOpen, mining = _controller.RecoveryMode;
+            bool tracker = _controller.TrackerOpen, mining = _controller.RecoveryMode, moon = _controller.MoonMode;
             // Asked for by name: these open even if they were slid away last time.
             if (tracker && !_trackerDrawer.InUse) _trackerDrawer.SetCollapsed(false);
+            if (moon && !_moonDrawer.InUse) _moonDrawer.SetCollapsed(false);
             if (mining && !_recoveryDrawer.InUse) _recoveryDrawer.SetCollapsed(false);
             _trackerDrawer.InUse = tracker;
-            _upgradeDrawer.InUse = !tracker;
+            _moonDrawer.InUse = moon;
+            _upgradeDrawer.InUse = !tracker && !moon;
             _recoveryDrawer.InUse = mining;
             _telemetryDrawer.InUse = _followDebug.Active;
             foreach (var d in _drawers) d.Update(dt);
 
-            float left = _shellDrawer.Open, right = Mathf.Min(1f, _upgradeDrawer.Open + _trackerDrawer.Open); // these two trade places
+            float left = _shellDrawer.Open, right = Mathf.Min(1f, _upgradeDrawer.Open + _trackerDrawer.Open + _moonDrawer.Open); // these trade places
             _camera.SetInsets(left * LeftWidth, right * RightWidth, _topDrawer.Open * TopBarHeight, _dockDrawer.Open * (DockHeight + Edge * 2));
             float view = (left * LeftWidth - right * RightWidth) * 0.5f;
             _topDrawer.MoveAlong(view);
@@ -782,6 +799,13 @@ namespace Orbital.UI
         {
             if (_controller.TrackerOpen && _trackerDrawer.Collapsed) _trackerDrawer.SetCollapsed(false);
             else _controller.TrackerOpen = !_controller.TrackerOpen;
+        }
+
+        /// <summary>The same for the Moon base.</summary>
+        private void ToggleMoon()
+        {
+            if (_controller.MoonMode && _moonDrawer.Collapsed) _moonDrawer.SetCollapsed(false);
+            else _controller.MoonMode = !_controller.MoonMode;
         }
 
         /// <summary>The same for the mining planner.</summary>
@@ -876,7 +900,17 @@ namespace Orbital.UI
                             close ? UIFactory.Red : UIFactory.Gold, Icon.Asteroid, close ? Sfx.Alarm : Sfx.Ping);
                         break;
                     }
+                    case SimEventType.MoonLanding:
+                    {
+                        var def = sim.Config.moonBuildings[(int)e.value];
+                        _banner.Show("TOUCHDOWN ON THE MOON", def.displayName + " level " + (int)e.value2, UIFactory.Gold, MoonPanel.IconFor(def.id), null);
+                        break;
+                    }
+                    case SimEventType.MoonCargoLost:
+                        _banner.Show("CARGO SHIP LOST", "Debris hit it on the way out of low orbit", UIFactory.Red, Icon.Warning, null);
+                        break;
                     case SimEventType.Launch:
+                    case SimEventType.MoonCargoSent:
                     case SimEventType.RecoveryLaunch:
                     case SimEventType.UpgradeBought:
                     case SimEventType.ModuleFitted:
@@ -920,6 +954,7 @@ namespace Orbital.UI
             {
                 if (_menu.IsOpen) _menu.Close();
                 else if (_controller.LaunchCamOn) _controller.LaunchCamOn = false;
+                else if (_controller.MoonMode) _controller.MoonMode = false;
                 else if (_controller.RecoveryMode) _controller.RecoveryMode = false;
                 else if (_controller.TrackerOpen) _controller.TrackerOpen = false;
                 else _menu.Open();
@@ -946,6 +981,7 @@ namespace Orbital.UI
             if (GameInput.Down(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
             if (GameInput.Down(KeyCode.S)) ToggleTracker();
             if (GameInput.Down(KeyCode.M)) ToggleRecovery();
+            if (GameInput.Down(KeyCode.B)) ToggleMoon();
             for (int i = 0; i < _controller.Config.shells.Length && i < 9; i++)
                 if (GameInput.Down(KeyCode.Alpha1 + i)) _controller.SelectShell(i);
         }
@@ -1009,6 +1045,7 @@ namespace Orbital.UI
             _orbits.Set(_controller.ShowOrbits);
             _cam.Set(_controller.LaunchCamOn);
             _recoveryToggle.Set(_controller.RecoveryMode);
+            _moonToggle.Set(_controller.MoonMode);
             _trackerToggle.Set(_controller.TrackerOpen);
         }
 
@@ -1150,6 +1187,7 @@ namespace Orbital.UI
 
             _followDebug.Refresh(_controller);
             _recovery.Refresh();
+            _moon.Refresh();
         }
 
         private static string CategoryName(UpgradeCategory c)

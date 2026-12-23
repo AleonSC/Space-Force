@@ -64,7 +64,8 @@ namespace Orbital.Core
     /// <summary>
     /// A launch in progress: ascent, perhaps a coast round the parking orbit, then half a transfer orbit up to its
     /// apogee, and a burn there. A satellite launch makes its orbit round and is done; a mining mission
-    /// (<see cref="targetAsteroid"/>) meets its asteroid there, loads ore, and falls back to Earth with it.
+    /// (<see cref="targetAsteroid"/>) meets its asteroid there, loads ore, and falls back to Earth with it. A cargo ship
+    /// (<see cref="moonCargo"/>) is caught by the Moon on the way and lands there.
     /// <see cref="t0"/> can lie in the future (the ship waits on the pad for its launch window).
     /// </summary>
     [Serializable]
@@ -81,12 +82,13 @@ namespace Orbital.Core
         /// (moves the burn, and so the apogee, further round the orbit).</summary>
         public double coast;
         public double fairingTime;
-        /// <summary>Apogee of the transfer: the satellite's insertion, or the meeting with the asteroid.</summary>
+        /// <summary>Apogee of the transfer: the satellite's insertion, or the meeting with the asteroid. Cargo for the Moon:
+        /// when the ship comes within the Moon's gravity.</summary>
         public double arrivalTime;
         /// <summary>Orbit plane and the argument of latitude of the transfer perigee, at the transfer burn.</summary>
         public double raan, inclination, perigeeU;
         /// <summary>0 = ascent, 1 = coasting with fairing, 2 = coasting, fairing gone, 3 = loading ore at the asteroid,
-        /// 4 = falling back to Earth with it.</summary>
+        /// 4 = falling back to Earth with it. Cargo for the Moon: 1 = on the way, 3 = in the Moon's gravity.</summary>
         public int phase;
         public int rocketId;
         /// <summary>Apogee of the transfer orbit (0 in older saves: the shell's ring radius).</summary>
@@ -99,8 +101,16 @@ namespace Orbital.Core
         public int targetAsteroid;
         /// <summary>Mining missions: when the ship leaves the asteroid and when it lands, and what its ore pays then.</summary>
         public double leaveTime, landTime, payout;
+        /// <summary>Cargo flights: id of the Moon building on board (empty for other launches). It brakes into orbit round the
+        /// Moon at <see cref="leaveTime"/> and touches down at <see cref="landTime"/>.</summary>
+        public string moonCargo = "";
+        /// <summary>Quick flights reach their goal on the way up, at this radius (0 = at the apogee).</summary>
+        public double meetRadius;
+        /// <summary>The part of a cargo flight near the Moon, worked out from the rest when needed.</summary>
+        [NonSerialized] public LunarPath lunar;
 
         public bool IsRecovery => targetAsteroid > 0;
+        public bool IsLunar => !string.IsNullOrEmpty(moonCargo);
     }
 
     /// <summary>A reusable core stage on its way back to the launch site.</summary>

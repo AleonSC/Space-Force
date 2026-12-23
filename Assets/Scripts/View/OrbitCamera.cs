@@ -1,4 +1,5 @@
 using Orbital.Core;
+using Orbital.Physics;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
@@ -7,7 +8,8 @@ namespace Orbital.View
     /// <summary>
     /// Perspective camera orbiting a pivot. Overview: the pivot is the Earth's centre, seen from above the equator so
     /// the continents, the day/night line and the orbital bands all show; dragging orbits it freely in any direction
-    /// (no pole limit, can roll over the top). A new game opens with a short swoop into this view. Close-up: the pivot
+    /// (no pole limit, can roll over the top). A new game opens with a short swoop into this view. Moon view: the same
+    /// round the Moon, while its base is open; it travels there and back by zooming out and in again. Close-up: the pivot
     /// is a moving target (see <see cref="LaunchCam"/>) and the camera chases it from close range. Drag (left or right
     /// mouse, outside the UI) to rotate, scroll to zoom, R to reset. The projection is shifted so the pivot sits in
     /// the middle of the area between the UI panels.
@@ -50,6 +52,24 @@ namespace Orbital.View
         private float _followYaw, _followPitch, _followDistance = FollowDistance, _followTargetDistance = FollowDistance;
         private Vector3 _switchOffset; // decays to zero after a Retarget
 
+        // Moon view: its own pivot, which moves and turns under the camera, and its own angle and zoom.
+        private const float MoonTravelTime = 2.6f;
+        /// <summary>Furthest out: the Earth and the whole flight to the Moon are in sight.</summary>
+        private const float MoonMaxDistance = 190f;
+        private Vector3 _moon;
+        private Quaternion _moonFrame = Quaternion.identity;
+        private float _moonRadius = 0.27f, _moonBlend, _moonDistance, _moonTargetDistance;
+        private Quaternion _moonRotation = Quaternion.identity, _moonGoal = Quaternion.identity; // in the Moon's own frame
+        private bool _moonTurning;
+        private int _moonFacing = -1;
+        private Quaternion _followFrame = Quaternion.identity;
+
+        /// <summary>The Moon takes the Earth's place in the middle of the overview.</summary>
+        public bool MoonSelected { get; set; }
+
+        /// <summary>Which way is up in the close-up: north near the Earth, away from the ground near the Moon.</summary>
+        public Vector3 FollowUp { get; set; } = Vector3.up;
+
         // Screen shake: "trauma" (0..1) added by big events, decays over time; the shake is trauma squared, so
         // small bumps stay subtle and big ones kick. Applied as a small rotation, so it reads the same at any zoom.
         private const float MaxShakeDegrees = 1.6f, TraumaDecay = 1.4f;
@@ -66,6 +86,12 @@ namespace Orbital.View
 
         /// <summary>World size that is <paramref name="pixels"/> pixels tall at point <paramref name="p"/>.</summary>
         public float PixelsAt(Vector3 p, float pixels) => (transform.position - p).magnitude * PixelAngle * pixels;
+
+        /// <summary>
+        /// Distance that sets the size of something drawn a few pixels across. From out near the Moon, what circles the Earth
+        /// would cover it up: beyond this it shrinks with the Earth.
+        /// </summary>
+        public static float SizeDistance(Vector3 p, float distance) => distance > 30f && p.sqrMagnitude < 144f ? 30f : distance;
 
         /// <summary>
         /// Size of the object the launch cam is chasing: shown as a model a few percent of the view tall, while
@@ -99,6 +125,8 @@ namespace Orbital.View
             _targetDistance = Mathf.Max(MinDistance, _targetDistance * k);
             _defaultDistance = Mathf.Max(MinDistance, _defaultDistance * k);
             _overviewDistance = Mathf.Max(MinDistance, _overviewDistance * k);
+            _moonDistance *= k;
+            _moonTargetDistance *= k;
         }
 
         public static OrbitCamera Create(GameConfig config)
@@ -126,31 +154,64 @@ namespace Orbital.View
             rig._post = PostFx.Attach(cam);
             rig._intro = 0f;
             rig._rotation = DefaultRotation;
-            // Allow zooming out to well past the widest asteroid orbit; start framed on LEO (EarthView reframes on band change).
-            double widest = config.asteroidOrbitMax * (1 + config.asteroidMaxEccentricity) / (1 - config.asteroidMaxEccentricity);
-            rig._maxDistance = (float)widest * FrameMargin / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.7f;
+            // Allow zooming out until the Moon's orbit fits; start framed on LEO (EarthView reframes on band change).
+            double widest = MoonOrbit.DistanceKm * (1 + MoonOrbit.Eccentricity) / PhysicsConstants.EarthRadiusKm;
+            rig._maxDistance = (float)widest * FrameMargin / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.2f;
             rig.FrameRadius((float)config.shells[0].outerRadius);
             rig._distance = rig._targetDistance;
             rig.Apply(true);
             return rig;
         }
 
+        // ------------------------------------------------------------------ Moon view API
+
+        /// <summary>Where the Moon is and how it is turned (every frame, before this camera moves).</summary>
+        public void SetMoon(Vector3 centre, Quaternion frame, float radius)
+        {
+            _moon = centre;
+            _moonFrame = frame;
+            _moonRadius = radius;
+            if (_moonDistance <= 0f) _moonDistance = _moonTargetDistance = MoonFramed;
+        }
+
+        /// <summary>Distance at which the Moon fills most of the usable area.</summary>
+        private float MoonFramed => _moonRadius * 1.45f / (Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * UsableHeight);
+
+        /// <summary>
+        /// Turns the Moon view to a place on the Moon (a direction in the Moon's own frame), seen at a slant. Does nothing
+        /// while <paramref name="id"/> stays the same, so the player can look around.
+        /// </summary>
+        public void FaceMoon(Vector3 place, int id)
+        {
+            if (id == _moonFacing) return;
+            _moonFacing = id;
+            // From a little towards the equator and to the side, north up.
+            Vector3 side = Vector3.Cross(Vector3.up, Mathf.Abs(place.y) < 0.95f ? place : Vector3.right).normalized;
+            Vector3 from = (place + side * 0.30f + new Vector3(0, -0.62f * place.y, 0) + (Mathf.Abs(place.y) > 0.95f ? Vector3.right * 0.75f : Vector3.up * 0.22f)).normalized;
+            _moonGoal = Quaternion.LookRotation(-from, Vector3.up);
+            _moonTurning = true;
+            if (_moonBlend > 0f) return;
+            _moonRotation = _moonGoal; // not there yet: nothing to turn from
+            _moonDistance = _moonTargetDistance = MoonFramed;
+        }
+
         // ------------------------------------------------------------------ close-up API
 
         /// <summary>
-        /// Starts (or keeps) chasing a target. <paramref name="outward"/> and <paramref name="velocity"/> pick a
-        /// good first angle (behind and above the target, Earth below) when the chase starts.
+        /// Starts (or keeps) chasing a target. <paramref name="outward"/> (away from the ground) and
+        /// <paramref name="velocity"/> pick a good first angle (behind and above the target) when the chase starts.
         /// </summary>
-        public void Follow(Vector3 target, Vector3 velocity)
+        public void Follow(Vector3 target, Vector3 outward, Vector3 velocity)
         {
             _target = target;
             if (_following) return;
+            _followFrame = Quaternion.FromToRotation(Vector3.up, FollowUp);
             _following = true;
             _overviewRotation = _rotation;
             _overviewDistance = _targetDistance;
-            Vector3 outward = target.sqrMagnitude > 1e-6f ? target.normalized : Vector3.up;
+            outward = outward.sqrMagnitude > 1e-6f ? outward.normalized : Vector3.up;
             Vector3 back = velocity.sqrMagnitude > 1e-8f ? -velocity.normalized : Vector3.Cross(outward, Vector3.up).normalized;
-            Vector3 offset = (outward * 0.75f + back * 0.65f).normalized; // pivot -> camera
+            Vector3 offset = Quaternion.Inverse(_followFrame) * (outward * 0.75f + back * 0.65f).normalized; // pivot -> camera
             _followPitch = Mathf.Asin(Mathf.Clamp(offset.y, -1f, 1f)) * Mathf.Rad2Deg;
             _followYaw = Mathf.Atan2(-offset.x, -offset.z) * Mathf.Rad2Deg;
             _followDistance = _followTargetDistance = FollowDistance;
@@ -188,6 +249,16 @@ namespace Orbital.View
             _followDistance = Mathf.Lerp(_followDistance, _followTargetDistance, k);
             _switchOffset *= Mathf.Exp(-dt * 3f);
             _blend = Mathf.MoveTowards(_blend, _following ? 1f : 0f, dt / TransitionTime);
+            _moonBlend = Mathf.MoveTowards(_moonBlend, MoonSelected ? 1f : 0f, Mathf.Min(dt, 0.05f) / MoonTravelTime);
+            if (!MoonSelected && _moonBlend <= 0f) _moonFacing = -1;
+            _moonDistance = Mathf.Lerp(_moonDistance, _moonTargetDistance, k);
+            if (_moonTurning)
+            {
+                _moonRotation = Quaternion.Slerp(_moonRotation, _moonGoal, 1f - Mathf.Exp(-dt * 3.5f));
+                if (Quaternion.Angle(_moonRotation, _moonGoal) < 0.05f) _moonTurning = false;
+            }
+            var level = Quaternion.FromToRotation(_followFrame * Vector3.up, FollowUp) * _followFrame;
+            _followFrame = Quaternion.Slerp(_followFrame, level, 1f - Mathf.Exp(-dt * 2.5f));
             _trauma = Mathf.Max(0f, _trauma - dt * TraumaDecay);
             _post.Kick = _trauma;
             _intro = Mathf.MoveTowards(_intro, 1f, Mathf.Min(dt, 0.05f) / IntroTime); // a slow first frame does not skip it
@@ -216,6 +287,11 @@ namespace Orbital.View
                         _followYaw -= d.x * k;
                         _followPitch = Mathf.Clamp(_followPitch - d.y * k, -MaxPitch, MaxPitch);
                     }
+                    else if (MoonSelected)
+                    {
+                        _moonTurning = false;
+                        _moonRotation = (_moonRotation * Quaternion.AngleAxis(-d.x * k, Vector3.up) * Quaternion.AngleAxis(-d.y * k, Vector3.right)).normalized;
+                    }
                     else
                     {
                         // Rotate about the camera's own up and right axes: a free trackball orbit.
@@ -230,9 +306,15 @@ namespace Orbital.View
             {
                 float f = Mathf.Pow(0.88f, scroll);
                 if (_following) _followTargetDistance = Mathf.Clamp(_followTargetDistance * f, FollowMin, FollowMax);
+                else if (MoonSelected) _moonTargetDistance = Mathf.Clamp(_moonTargetDistance * f, _moonRadius * 1.3f, MoonMaxDistance);
                 else _targetDistance = Mathf.Clamp(_targetDistance * f, MinDistance, _maxDistance);
             }
-            if (GameInput.Down(KeyCode.R) && !_following)
+            if (GameInput.Down(KeyCode.R) && !_following && MoonSelected)
+            {
+                _moonTurning = true;
+                _moonTargetDistance = MoonFramed;
+            }
+            else if (GameInput.Down(KeyCode.R) && !_following)
             {
                 _rotation = DefaultRotation;
                 _targetDistance = _defaultDistance;
@@ -241,21 +323,35 @@ namespace Orbital.View
 
         private void Apply(bool snap)
         {
-            // Overview pose around the Earth's centre, close-up pose around the target; blend between them.
+            // Overview pose around the Earth's or the Moon's centre, close-up pose around the target; blend between them.
             float away = (1f - _intro) * (1f - _intro) * (1f - _intro); // the opening swoop: fast, then settling
             var overRot = Quaternion.AngleAxis(IntroTurn * away, Vector3.up) * _rotation;
             Vector3 overPos = overRot * new Vector3(0, 0, -_distance * (1f + IntroPull * away));
-            var followRot = Quaternion.Euler(_followPitch, _followYaw, 0);
+            Vector3 centre = Vector3.zero;
+            if (_moonBlend > 0f)
+            {
+                // Away from the one, across, and in to the other: far enough out in between to see where it is going.
+                float s = Smooth(_moonBlend), from = Mathf.Log(overPos.magnitude), to = Mathf.Log(_moonDistance);
+                float rise = Mathf.Max(0f, Mathf.Log(_moon.magnitude * 1.3f) - 0.5f * (from + to));
+                float distance = Mathf.Exp(Mathf.Lerp(from, to, s) + rise * Mathf.Sin(s * Mathf.PI));
+                centre = Vector3.Lerp(Vector3.zero, _moon, Smooth(Mathf.Clamp01((s - 0.15f) / 0.7f)));
+                overRot = Quaternion.Slerp(overRot, _moonFrame * _moonRotation, s);
+                overPos = centre + overRot * new Vector3(0, 0, -distance);
+            }
+            var followRot = _followFrame * Quaternion.Euler(_followPitch, _followYaw, 0);
             Vector3 target = _target + _switchOffset;
             Vector3 followPos = target + followRot * new Vector3(0, 0, -_followDistance);
-            // Never inside the Earth.
+            // Never inside the Earth or the Moon.
             if (followPos.magnitude < 1.03f) followPos = followPos.normalized * 1.03f;
+            Vector3 overMoon = followPos - _moon;
+            if (overMoon.magnitude < _moonRadius * 1.03f) followPos = _moon + overMoon.normalized * (_moonRadius * 1.03f);
 
             float b = Smooth(_blend);
-            Vector3 pivot = Vector3.Lerp(Vector3.zero, target, b);
+            Vector3 pivot = Vector3.Lerp(centre, target, b);
             Vector3 pos = Vector3.Lerp(overPos, followPos, b);
             // Arc out during the transition instead of cutting through the planet.
-            pos += pos.normalized * (Mathf.Sin(b * Mathf.PI) * 1.2f);
+            float arc = Mathf.Sin(b * Mathf.PI), nearEarth = 1f - Mathf.InverseLerp(8f, 14f, pos.magnitude), nearMoon = 1f - Mathf.InverseLerp(2f, 5f, (pos - _moon).magnitude);
+            pos += pos.normalized * (arc * 1.2f * nearEarth) + (pos - _moon).normalized * (arc * 0.3f * nearMoon);
             transform.position = pos;
             Vector3 up = Vector3.Slerp(overRot * Vector3.up, followRot * Vector3.up, b);
             Vector3 look = pivot - pos;

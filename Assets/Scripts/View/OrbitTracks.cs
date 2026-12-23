@@ -45,7 +45,7 @@ namespace Orbital.View
 
             // Followed object: every frame (it may be manoeuvring).
             SpaceObject followed = null;
-            bool hero = _controller.FollowedObjectId >= 0 && sim.TryGetObject(_controller.FollowedObjectId, out followed);
+            bool hero = _controller.FollowedObjectId >= 0 && _controller.FollowedMoonShip == null /* has its own lines */ && sim.TryGetObject(_controller.FollowedObjectId, out followed);
             _hero.enabled = hero;
             if (hero)
             {

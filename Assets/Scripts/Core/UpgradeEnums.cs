@@ -47,6 +47,8 @@ namespace Orbital.Core
         /// <summary>Cleanup spending refunded at v * level; each tracked object cleanup pulls down pays a bounty per level.</summary>
         Salvage,
         /// <summary>Ore a mining ship brings home from an asteroid x (1 + v * level).</summary>
-        AsteroidIncome
+        AsteroidIncome,
+        /// <summary>Debris hits on satellites that are not dodged x (1 - v)^level.</summary>
+        HitReduction
     }
 }

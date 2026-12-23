@@ -44,6 +44,11 @@ namespace Orbital.Core
         public int selectedFamily;
         public List<UpgradeLevel> upgrades = new List<UpgradeLevel>();
 
+        /// <summary>The Moon can be flown to (see GameConfig.moonUnlockEarned).</summary>
+        public bool moonOpen;
+        /// <summary>Levels of the Moon base's buildings, in the order of GameConfig.moonBuildings.</summary>
+        public List<UpgradeLevel> moonBase = new List<UpgradeLevel>();
+
         /// <summary>Target shell for manual and auto launches / manual clean.</summary>
         public int selectedShell;
         /// <summary>Launch loadout: <see cref="LaunchMod"/> bitmask fitted to every launch.</summary>
@@ -125,6 +130,14 @@ namespace Orbital.Core
                 ordered.Add(new UpgradeLevel { id = def.id, level = level });
             }
             upgrades = ordered;
+
+            var built = moonBase ?? new List<UpgradeLevel>(); // older saves: nothing there
+            moonBase = new List<UpgradeLevel>(config.moonBuildings.Length);
+            foreach (var def in config.moonBuildings)
+            {
+                var had = built.Find(b => b != null && b.id == def.id);
+                moonBase.Add(new UpgradeLevel { id = def.id, level = had == null ? 0 : Math.Max(0, Math.Min(def.maxLevel, had.level)) });
+            }
 
             if (selectedShell < 0 || selectedShell >= shells.Length) selectedShell = 0;
             if (selectedFamily < 0 || selectedFamily >= config.FamilyCount) selectedFamily = 0;

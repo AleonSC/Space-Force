@@ -10,10 +10,10 @@ using UnityEngine.UI;
 namespace Orbital.UI
 {
     /// <summary>
-    /// Hover the mouse over anything in space (satellites, stages, fairings, fragments, rockets, asteroids) to get
+    /// Hover the mouse over anything in space (satellites, stages, fairings, fragments, rockets, asteroids, the Moon base) to get
     /// a small box saying what it is, with its band, altitude, speed and orbit. Picking is done in screen space:
     /// every object is projected and the nearest one within a few pixels of the cursor wins (objects behind the
-    /// Earth are skipped). A bracket closes in on the hovered object.
+    /// Earth or the Moon are skipped). A bracket closes in on the hovered object.
     /// </summary>
     public sealed class HoverInfo : MonoBehaviour
     {
@@ -22,7 +22,7 @@ namespace Orbital.UI
         private const float BoxWidth = 312f, TextLeft = 48f, PadRight = 12f, PadY = 12f;
         private const float RefreshInterval = 0.1f;
 
-        private enum TargetType { None, Object, Ascent, Booster, Asteroid }
+        private enum TargetType { None, Object, Ascent, Booster, Asteroid, MoonShip, MoonSite, Moon }
 
         private GameController _controller;
         private System.Func<bool> _blocked;
@@ -118,6 +118,7 @@ namespace Orbital.UI
             switch (_type)
             {
                 case TargetType.Object: return _controller.Sim.State.objects[_index].id;
+                case TargetType.MoonShip:
                 case TargetType.Ascent: return _controller.Sim.State.launches[_index].id;
                 case TargetType.Booster: return _controller.Sim.State.homebound[_index].flight.id;
                 default: return _index;
@@ -136,6 +137,8 @@ namespace Orbital.UI
             var state = sim.State;
             var k = sim.Physics;
             double t = _controller.RenderTime;
+            Vector3 moon = WorldSpace.ToUnity(sim.Moon.PositionAt(t));
+            _moon = new Vector4(moon.x, moon.y, moon.z, (float)sim.Moon.Radius);
 
             var list = state.objects;
             for (int i = 0; i < list.Count; i++)
@@ -154,6 +157,12 @@ namespace Orbital.UI
                     Vector3 p = Trajectory.Ascent(sim, l, t, out Vector3 dir);
                     if (Consider(cam, camPos, mouse, p, ref best)) Set(TargetType.Ascent, i, p, dir);
                 }
+                else if (l.phase == 3 && l.IsLunar)
+                {
+                    sim.MoonShipAt(l, t, out Vec3d pd, out Vec3d vd, out _);
+                    Vector3 p = WorldSpace.ToUnity(pd);
+                    if (Consider(cam, camPos, mouse, p, ref best)) Set(TargetType.MoonShip, i, p, WorldSpace.ToUnity(vd));
+                }
             }
             for (int i = 0; i < state.homebound.Count; i++)
             {
@@ -170,8 +179,31 @@ namespace Orbital.UI
                     if (rocks.TryGet(i, out Vector3 p, out Vector3 v, out _, out _) && Consider(cam, camPos, mouse, p, ref best))
                         Set(TargetType.Asteroid, i, p, v);
 
-            return _type != TargetType.None;
+            if (_type != TargetType.None) return true;
+            // The Moon base's sites, with a wider reach (they are larger), and last the Moon as a whole while it is small.
+            float pixel = 2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Screen.height;
+            best = Mathf.Pow(26f * Screen.height / 1080f, 2);
+            if (MoonView.Current != null)
+                for (int i = 0; i < _controller.Config.moonBuildings.Length; i++)
+                {
+                    if (sim.GetMoonLevel(i) == 0 && !_controller.MoonMode) continue;
+                    Vector3 p = MoonView.Current.SitePosition(i);
+                    if ((p - camPos).magnitude * pixel < 0.02f && Consider(cam, camPos, mouse, p, ref best)) Set(TargetType.MoonSite, i, p, Vector3.zero);
+                }
+            if (_type != TargetType.None) return true;
+            float across = _moon.w / ((moon - camPos).magnitude * pixel);
+            best = Mathf.Pow(Mathf.Max(across, PickRadius * Screen.height / 1080f), 2);
+            Vector4 whole = _moon;
+            _moon.w = 0; // it does not hide itself
+            bool hit = across < 90f * Screen.height / 1080f && Consider(cam, camPos, mouse, moon, ref best);
+            _moon = whole;
+            if (!hit) return false;
+            sim.Moon.StateAt(t, out _, out Vec3d moonSpeed);
+            Set(TargetType.Moon, 0, moon, WorldSpace.ToUnity(moonSpeed));
+            return true;
         }
+
+        private Vector4 _moon; // centre and radius
 
         private void Set(TargetType type, int index, Vector3 pos, Vector3 vel)
         {
@@ -181,25 +213,26 @@ namespace Orbital.UI
             _targetVel = vel;
         }
 
-        /// <summary>True if p is on screen, in front of the Earth, and closer to the cursor than the best so far.</summary>
-        private static bool Consider(Camera cam, Vector3 camPos, Vector2 mouse, Vector3 p, ref float bestSqr)
+        /// <summary>True if p is on screen, in front of the Earth and the Moon, and closer to the cursor than the best so far.</summary>
+        private bool Consider(Camera cam, Vector3 camPos, Vector2 mouse, Vector3 p, ref float bestSqr)
         {
             Vector3 s = cam.WorldToScreenPoint(p);
             if (s.z <= 0) return false;
             float dx = s.x - mouse.x, dy = s.y - mouse.y;
             float d2 = dx * dx + dy * dy;
             if (d2 >= bestSqr) return false;
-            if (BehindEarth(camPos, p)) return false;
+            Vector3 m = _moon;
+            if (Behind(camPos, p, 0.98f) || Behind(camPos - m, p - m, _moon.w * _moon.w * 0.98f)) return false;
             bestSqr = d2;
             return true;
         }
 
-        /// <summary>Does the line of sight from the camera to p pass through the Earth (radius 1)?</summary>
-        private static bool BehindEarth(Vector3 c, Vector3 p)
+        /// <summary>Does the line of sight from the camera to p pass through a ball in the origin (radius squared)?</summary>
+        private static bool Behind(Vector3 c, Vector3 p, float radius2)
         {
             Vector3 d = p - c;
             float t = Mathf.Clamp01(-Vector3.Dot(c, d) / Mathf.Max(d.sqrMagnitude, 1e-9f));
-            return t < 1f && (c + d * t).sqrMagnitude < 0.98f;
+            return t < 1f && (c + d * t).sqrMagnitude < radius2;
         }
 
         // ------------------------------------------------------------------ text
@@ -215,7 +248,7 @@ namespace Orbital.UI
                 {
                     var o = sim.State.objects[_index];
                     _sb.Append("<b>").Append(KindName(o.kind)).Append("</b>  <color=#8AA0C0>#").Append(o.id).Append("</color>\n");
-                    if (o.kind == ObjectKind.Rocket && MiningStep(o) is string step) _sb.Append(step).Append('\n');
+                    if (o.kind == ObjectKind.Rocket && ShipStep(o) is string step) _sb.Append(step).Append('\n');
                     else if (o.kind == ObjectKind.Rocket)
                         _sb.Append("Heading to ").Append(cfg.shells[Mathf.Clamp(LaunchShell(o), 0, cfg.shells.Length - 1)].name).Append(" (transfer coast)\n");
                     AppendPositionLine(BandName(_targetPos.magnitude));
@@ -240,7 +273,8 @@ namespace Orbital.UI
                 {
                     var l = sim.State.launches[_index];
                     _sb.Append("<b>Rocket</b>  <color=#8AA0C0>launch #").Append(l.id).Append("</color>\n");
-                    if (l.IsRecovery) _sb.Append("Mining ship, on its way to the asteroid\n");
+                    if (l.IsLunar) _sb.Append(MoonCargo(l)).Append(", on its way to the Moon\n");
+                    else if (l.IsRecovery) _sb.Append("Mining ship, on its way to the asteroid\n");
                     else _sb.Append("Climbing to ").Append(cfg.shells[l.shell].name).Append('\n');
                     _sb.Append("Altitude ").Append(Km(_targetPos.magnitude)).Append(" km");
                     break;
@@ -259,6 +293,36 @@ namespace Orbital.UI
                     _sb.Append("Lands in ").Append(Duration(b.landTime - t));
                     break;
                 }
+                case TargetType.MoonShip:
+                {
+                    var l = sim.State.launches[_index];
+                    var path = sim.GetLunarPath(l);
+                    double t = _controller.RenderTime;
+                    _sb.Append("<b>").Append(MoonCargo(l)).Append("</b>\n");
+                    _sb.Append(t < path.CaptureTime ? "Falling towards the Moon\n" : t < path.DropTime ? "In orbit round the Moon\n" : t < path.BrakingTime ? "Coming down\n" : "Landing\n");
+                    _sb.Append("Height ").Append((System.Math.Max(0, path.HeightAt(t)) * PhysicsConstants.EarthRadiusKm).ToString("#,0")).Append(" km · ")
+                        .Append((_targetVel.magnitude * sim.Physics.kmPerSecondPerUnit).ToString("0.0")).Append(" km/s\n");
+                    _sb.Append("Lands in ").Append(Duration(l.landTime - t));
+                    break;
+                }
+                case TargetType.MoonSite:
+                {
+                    var d = cfg.moonBuildings[_index];
+                    int level = sim.GetMoonLevel(_index);
+                    _sb.Append("<b>").Append(d.displayName).Append("</b>  <color=#8AA0C0>").Append(level > 0 ? "level " + level : "not built yet").Append("</color>\n");
+                    _sb.Append(d.siteName).Append('\n').Append(d.description).Append(level > 0 ? " per level" : "");
+                    break;
+                }
+                case TargetType.Moon:
+                {
+                    _sb.Append("<b>The Moon</b>  <color=#8AA0C0>3,475 km across</color>\n");
+                    _sb.Append(Km(_targetPos.magnitude)).Append(" km away · ").Append((_targetVel.magnitude * sim.Physics.kmPerSecondPerUnit).ToString("0.0")).Append(" km/s");
+                    int built = 0;
+                    foreach (var b in sim.State.moonBase) if (b.level > 0) built++;
+                    if (!sim.State.moonOpen) _sb.Append("\n<color=#8AA0C0>Out of reach for now</color>");
+                    else _sb.Append("\n").Append(built).Append(built == 1 ? " building" : " buildings").Append(" · [B]");
+                    break;
+                }
                 case TargetType.Asteroid:
                 {
                     var rocks = AsteroidView.Current;
@@ -272,10 +336,17 @@ namespace Orbital.UI
             return _sb.ToString();
         }
 
+        private string MoonCargo(LaunchRecord l)
+        {
+            int building = _controller.Sim.FindMoonBuilding(l.moonCargo);
+            return "Cargo ship" + (building >= 0 ? " with the " + _controller.Config.moonBuildings[building].displayName : "");
+        }
+
         private Icon IconFor(out Color tint)
         {
             tint = UIFactory.Cyan;
             if (_type == TargetType.Asteroid) { tint = UIFactory.Gold; return Icon.Asteroid; }
+            if (_type == TargetType.Moon || _type == TargetType.MoonSite) return Icon.Moon;
             if (_type != TargetType.Object) { tint = UIFactory.Amber; return Icon.Rocket; }
             var o = _controller.Sim.State.objects[_index];
             if (o.kind == ObjectKind.Rocket) { tint = UIFactory.Amber; return Icon.Rocket; }
@@ -298,11 +369,12 @@ namespace Orbital.UI
             return "Beyond " + shells[shells.Length - 1].name;
         }
 
-        /// <summary>What a mining ship is doing, or null for other rockets.</summary>
-        private string MiningStep(SpaceObject rocket)
+        /// <summary>What a mining or cargo ship is doing, or null for other rockets.</summary>
+        private string ShipStep(SpaceObject rocket)
         {
             foreach (var l in _controller.Sim.State.launches)
-                if (l.id == rocket.launchId && l.IsRecovery)
+                if (l.id == rocket.launchId && l.IsLunar) return MoonCargo(l) + ", on its way to the Moon";
+                else if (l.id == rocket.launchId && l.IsRecovery)
                     return l.phase < 3 ? "Mining ship, on its way to the asteroid" : l.phase == 3 ? "Mining ship, loading ore" : "Mining ship, bringing its ore home";
             return null;
         }
