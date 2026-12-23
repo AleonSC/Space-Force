@@ -5,7 +5,7 @@ namespace Orbital.Core
         /// <summary>Lift-off. id = launch id, flags = mods, value = family, value2 = cost paid.</summary>
         Launch,
         AutoLaunch,
-        /// <summary>Main-engine cut-off: the first stage separates (id = launch, id2 = booster object or 0 if it flies home).</summary>
+        /// <summary>The core stage separates (id = launch, id2 = booster object or 0 if it flies home).</summary>
         StageSeparation,
         /// <summary>Fairing halves jettisoned (id = launch).</summary>
         FairingJettison,
@@ -61,7 +61,9 @@ namespace Orbital.Core
         /// ore would pay now, flags = 1 if it will pass close to the Earth).</summary>
         AsteroidSpotted,
         /// <summary>A mining ship reached its asteroid and started loading (id = asteroid, id2 = launch).</summary>
-        MiningStarted
+        MiningStarted,
+        /// <summary>A reusable core stage touched down (id = launch).</summary>
+        BoosterLanded
     }
 
     /// <summary>

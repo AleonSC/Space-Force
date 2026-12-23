@@ -14,7 +14,7 @@ namespace Orbital.Core
         /// <summary>Satellite module. Energy shield: survives most debris hits, but burns lifespan faster while it is
         /// on (<see cref="SpaceObject.shieldOff"/> switches it). Protects the rocket on the way up too.</summary>
         Shield = 1,
-        /// <summary>The first stage flies back and lands instead of staying in orbit: less launch debris.</summary>
+        /// <summary>The core stage flies back and lands instead of staying in orbit: less launch debris.</summary>
         ReusableBooster = 2,
         /// <summary>The upper stage burns back into the atmosphere after insertion: less launch debris.</summary>
         StageDisposal = 4,

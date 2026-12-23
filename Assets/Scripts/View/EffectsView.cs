@@ -172,6 +172,13 @@ namespace Orbital.View
             Emit(pos, dir * 0.12f + jitter, objectSize * 2.2f, 0.9f, Smoke);
         }
 
+        /// <summary>Glowing air around something coming in at orbital speed, left behind as a fading streak.</summary>
+        public void Plasma(Vector3 pos, Vector3 velocity, float objectSize, float glow)
+        {
+            Emit(pos, velocity * 0.6f + RandomDir() * objectSize * 0.3f, objectSize * (0.9f + glow), 0.25f, Color.Lerp(Fire, Hot, glow));
+            Emit(pos, velocity * 0.1f + RandomDir() * objectSize * 0.2f, objectSize * (0.4f + 0.5f * glow), 0.9f * glow, Fire);
+        }
+
         /// <summary>Smoke rolling away over the ground from a rocket that has just left its pad.</summary>
         public void PadSmoke(Vector3 pos, float objectSize, Vector3 wind)
         {
@@ -258,6 +265,10 @@ namespace Orbital.View
                     case SimEventType.StageSeparation:
                         Flash(p, Hot, 0.8f);
                         Burst(p, Vector3.zero, 6, 0.06f, Smoke, 0.3f, 0.8f);
+                        break;
+                    case SimEventType.BoosterLanded:
+                        Burst(p * 1.003f, outward * 0.02f, 8, 0.04f, Dust, 0.3f, 1f);
+                        Flash(p * 1.005f, Green, 0.8f, 0.4f);
                         break;
                     case SimEventType.FairingJettison:
                         Burst(p, Vector3.zero, 5, 0.05f, Smoke, 0.25f, 0.7f);

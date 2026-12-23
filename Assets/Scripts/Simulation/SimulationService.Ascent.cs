@@ -6,7 +6,7 @@ using Orbital.Physics;
 namespace Orbital.Simulation
 {
     /// <summary>
-    /// The powered climb from the pad to the parking orbit. The flight itself is <see cref="AscentProfile"/>, in real
+    /// The powered climb from the pad to the parking orbit, and a reusable core stage's flight back down. The flight itself is <see cref="AscentProfile"/>, in real
     /// seconds: nine minutes, which would be over in less than one game second. It is therefore shown in slow motion:
     /// the climb's own clock starts slowly on the pad and speeds up until, at engine cut-off, it runs at game speed and
     /// the rocket glides onto its orbit without a jump.
@@ -17,6 +17,8 @@ namespace Orbital.Simulation
         private const double SlowShare = 0.5;
 
         private readonly Dictionary<(double inc, bool ascending), AscentProfile> _climbs = new Dictionary<(double, bool), AscentProfile>();
+
+        private readonly Dictionary<(double inc, bool ascending, double coast), ReturnProfile> _returns = new Dictionary<(double, bool, double), ReturnProfile>();
 
         /// <summary>Real seconds that pass in one game second.</summary>
         public double RealSecondsPerSecond => PhysicsConstants.SiderealDaySeconds / _k.earthRotationPeriod;
@@ -33,13 +35,46 @@ namespace Orbital.Simulation
         /// <summary>The simulated climb of a launch (worked out once per direction, then remembered).</summary>
         public AscentProfile GetClimb(LaunchRecord l)
         {
-            // The pad is on the northbound or the southbound half of the orbit: see where the climb ends, less its length.
-            var parking = ParkingOrbit(l);
-            double u0 = l.perigeeU - l.coast * (parking.meanMotion + parking.argpDot) - AscentDownrange(l.inclination);
-            var key = (l.inclination, Math.Cos(u0) >= -1e-6);
+            var key = (l.inclination, IsNorthbound(l));
             if (_climbs.TryGetValue(key, out var climb)) return climb;
             if (_climbs.Count > 64) _climbs.Clear();
             return _climbs[key] = new AscentProfile(Config.LaunchLatitude, l.inclination, key.Item2, Config.parkingRadius);
+        }
+
+        /// <summary>Whether the pad is on the northbound or the southbound half of a launch's orbit.</summary>
+        private bool IsNorthbound(LaunchRecord l)
+        {
+            // See where the climb ends, less its length.
+            var parking = ParkingOrbit(l);
+            double u0 = l.perigeeU - l.coast * (parking.meanMotion + parking.argpDot) - AscentDownrange(l.inclination);
+            return Math.Cos(u0) >= -1e-6;
+        }
+
+        /// <summary>The simulated flight home of a launch's reusable core stage (worked out once per kind of launch).</summary>
+        public ReturnProfile GetReturn(LaunchRecord l)
+        {
+            var key = (l.inclination, IsNorthbound(l), Math.Round(l.coast, 6));
+            if (_returns.TryGetValue(key, out var home)) return home;
+            if (_returns.Count > 64) _returns.Clear();
+            return _returns[key] = new ReturnProfile(Config.LaunchLatitude, l.inclination, key.Item2, l.coast * RealSecondsPerSecond, Config.parkingRadius, _k.j2);
+        }
+
+        /// <summary>Game time at which a launch's reusable core stage touches down.</summary>
+        public double GetLandingTime(LaunchRecord l) => l.ascentEnd - l.coast + (GetReturn(l).LandTime - AscentProfile.BurnTime) / RealSecondsPerSecond;
+
+        /// <summary>
+        /// A launch's reusable core stage at game time <paramref name="t"/>, after it let go of the rocket: position, velocity
+        /// (km/s), where its nose points and which way its back faces.
+        /// </summary>
+        public void BoosterAt(LaunchRecord l, double t, out Vec3d position, out Vec3d velocity, out Vec3d nose, out Vec3d back)
+        {
+            double time = GetClimbTime(l, Math.Max(t, l.ascentEnd));
+            GetReturn(l).At(time, out Vec3d p, out Vec3d v, out Vec3d n, out Vec3d b);
+            Turn(Math.Max(t, l.ascentEnd), time, out double cos, out double sin);
+            position = TurnZ(p, cos, sin);
+            velocity = TurnZ(v, cos, sin);
+            nose = TurnZ(n, cos, sin);
+            back = TurnZ(b, cos, sin);
         }
 
         /// <summary>The climb's own clock: real seconds since lift-off at game time <paramref name="t"/>.</summary>

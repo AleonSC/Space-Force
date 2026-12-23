@@ -114,6 +114,49 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void ReusableBooster_FliesHomeToThePad()
+        {
+            _config = TestConfigs.Default();
+            int bands = _config.shells.Length;
+            for (int shell = 0; shell < bands; shell++)
+                for (int family = 0; family < 3; family++)
+                {
+                    string which = "shell " + shell + ", plane " + family;
+                    UnityEngine.Object.DestroyImmediate(_config);
+                    var cfg = TestConfigs.Default();
+                    var sim = NewSim(cfg, s => { s.money = 1e9; s.launchMods = (int)LaunchMod.ReusableBooster; s.selectedFamily = family; });
+                    Assert.IsTrue(sim.Launch(shell), which);
+                    var l = sim.State.launches[0];
+                    sim.Advance(l.ascentEnd - sim.State.simTime + 0.15);
+                    Assert.AreEqual(0, Count(sim, ObjectKind.Booster), which);
+                    Assert.AreEqual(1, sim.State.homebound.Count, which);
+                    var b = sim.State.homebound[0];
+
+                    // It leaves the rocket where the rocket is, without a jump in speed.
+                    sim.ParkingOrbit(l).StateAt(l.ascentEnd, sim.Physics, out Vec3d p, out Vec3d v);
+                    sim.BoosterAt(b.flight, l.ascentEnd, out Vec3d q, out Vec3d u, out _, out _);
+                    Assert.Less((p - q).Length, 1e-6, "starts at the rocket, " + which);
+                    Assert.Less((v * sim.Physics.kmPerSecondPerUnit - u).Length, 1e-3, "at its speed, " + which);
+                    // Moves on smoothly all the way.
+                    for (double t = l.ascentEnd; t < b.landTime; t += 0.05)
+                    {
+                        sim.BoosterAt(b.flight, t, out q, out _, out _, out _);
+                        Assert.Less((q - p).Length, 0.05 * v.Length * 1.05, "at " + t + ", " + which);
+                        p = q;
+                    }
+                    sim.BoosterAt(b.flight, b.landTime, out q, out _, out _, out _);
+                    Assert.Less((q - sim.SitePosition(b.landTime)).Length, 1e-6, "lands on the pad, " + which);
+
+                    sim.Advance(b.landTime - sim.State.simTime - 0.2);
+                    Assert.AreEqual(1, sim.State.homebound.Count, which);
+                    long before = sim.Events.Head;
+                    sim.Advance(0.4);
+                    Assert.AreEqual(0, sim.State.homebound.Count, which);
+                    Assert.AreEqual(1, CountEvents(sim, before, SimEventType.BoosterLanded), which);
+                }
+        }
+
+        [Test]
         public void Climb_CostsWhatTheLaunchPriceAssumes()
         {
             var sim = NewSim(TestConfigs.Default());
