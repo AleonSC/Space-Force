@@ -281,6 +281,7 @@ namespace Orbital.View
                         break;
                     case SimEventType.SatelliteDestroyed:
                     case SimEventType.LaunchLost:
+                    case SimEventType.RecoveryMissed:
                     case SimEventType.Breakup:
                         Flash(p, Hot, 3f, 0.5f);
                         Flash(p, Fire, 2f, 0.9f);
