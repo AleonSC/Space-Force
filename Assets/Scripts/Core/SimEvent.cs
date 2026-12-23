@@ -25,7 +25,8 @@ namespace Orbital.Core
         ShieldHit,
         SatelliteExpired,
         SatelliteDeorbited,
-        /// <summary>A tracked object reentered and burned up (id, position = last position).</summary>
+        /// <summary>A tracked object reentered and burned up (id, position = last position). Deliberately silent and
+        /// unseen: from orbit it would not be noticed, and a flash reads as a collision.</summary>
         Reentry,
         /// <summary>Cleanup tech pushed a tracked object into a decaying orbit (id).</summary>
         CleanupDeorbit,

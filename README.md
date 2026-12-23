@@ -27,7 +27,7 @@ Controls:
 - **Sound**: every sound is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
 - **Popups**: `+$x/s` where a satellite starts earning, `-$x/s` where one is lost, `+$x` for an asteroid, `-N debris` while sweeping, and `-$cost` beside the money counter for each spend.
 - **Money counter**: rolls towards the real figure, punches on income, flashes red on spends. A launch you can't afford shakes the button.
-- **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, ore landings and runaway.
+- **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, ore landings and runaway. In orbit, an explosion always means a collision; reentering debris vanishes without a flash or a sound.
 - **Danger**: as a band nears runaway, its ring throbs, the edges of the view pulse red and a heartbeat speeds up. Banners warn when a band becomes crowded and again when it nears a cascade.
 - **Milestones**: a "next goal" strip above the mission log (satellite counts, new bands, money earned, asteroids, clean busy bands). Reaching one plays a fanfare banner. They are cosmetic, with no rewards, so balance is unchanged.
 
