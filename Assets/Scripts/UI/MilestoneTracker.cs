@@ -3,13 +3,12 @@ using Orbital.Simulation;
 using Orbital.View;
 using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace Orbital.UI
 {
     /// <summary>
     /// Celebrates <see cref="Milestones"/> with a banner and fanfare, and keeps a "next goal" strip with a progress bar
-    /// under the date so there is always a near target. Milestones already met when the game loads (older saves,
+    /// on the date plate so there is always a near target. Milestones already met when the game loads (older saves,
     /// offline progress) are marked quietly.
     /// </summary>
     public sealed class MilestoneTracker
@@ -19,37 +18,22 @@ namespace Orbital.UI
         private readonly GameController _controller;
         private readonly Banner _banner;
         private readonly BufferedText _goal;
-        private readonly Image _fill;
-        private readonly RectTransform _strip;
+        private readonly Meter _progress;
+        private readonly RectTransform _plate;
         private float _timer, _punch;
 
-        public MilestoneTracker(RectTransform root, GameController controller, Banner banner, float centerX, float top)
+        /// <summary>Fills the lower half of the date plate.</summary>
+        public MilestoneTracker(RectTransform plate, GameController controller, Banner banner)
         {
             _controller = controller;
             _banner = banner;
-
-            var bg = UIFactory.Panel("NextGoal", root, UIFactory.Hex(0x0B111C, 0.8f));
-            bg.raycastTarget = false;
-            UIFactory.Border(bg, UIFactory.LineColor);
-            _strip = bg.rectTransform;
-            _strip.anchorMin = _strip.anchorMax = new Vector2(0.5f, 1);
-            _strip.pivot = new Vector2(0.5f, 1);
-            _strip.anchoredPosition = new Vector2(centerX, -top);
-            _strip.sizeDelta = new Vector2(360, 34);
-
-            var t = UIFactory.Text("Goal", _strip, 13, UIFactory.DimTextColor, TextAlignmentOptions.Center);
-            UIFactory.Stretch(t.rectTransform, 8, 2, 8, 8);
+            _plate = plate;
+            var t = UIFactory.Text("Goal", plate, 14, UIFactory.DimTextColor, TextAlignmentOptions.Center);
+            t.textWrappingMode = TextWrappingModes.NoWrap;
+            UIFactory.Stretch(t.rectTransform, 8, 46, 8, 20);
             _goal = new BufferedText(t);
-            _fill = UIFactory.Bar("Progress", _strip, UIFactory.LineColor, 0f);
-            var bar = (RectTransform)_fill.transform.parent;
-            bar.GetComponent<Image>().raycastTarget = false;
-            _fill.raycastTarget = false;
-            _fill.color = UIFactory.Gold;
-            bar.anchorMin = new Vector2(0, 0);
-            bar.anchorMax = new Vector2(1, 0);
-            bar.pivot = new Vector2(0.5f, 0);
-            bar.offsetMin = new Vector2(10, 5);
-            bar.offsetMax = new Vector2(-10, 9);
+            _progress = new Meter("Progress", plate, UIFactory.Gold);
+            UIFactory.Pin(_progress.Track, new Vector2(0.5f, 0), 0, 11, 340, 5);
 
             // Quietly mark what is already done.
             var sim = controller.Sim;
@@ -69,13 +53,13 @@ namespace Orbital.UI
                 {
                     if (Milestones.IsMarked(sim.State.milestones, i) || !Milestones.IsReached(sim, i)) continue;
                     sim.State.milestones |= 1 << i;
-                    _banner.Show("MILESTONE", Milestones.All[i].title, UIFactory.Gold, Sfx.Milestone);
+                    _banner.Show("MILESTONE", Milestones.All[i].title, UIFactory.Gold, Icon.Star, Sfx.Milestone);
                     _punch = 1f;
                 }
                 Refresh();
             }
             _punch = Mathf.Max(0f, _punch - dt * 2f);
-            _strip.localScale = Vector3.one * (1f + 0.08f * _punch * _punch);
+            _plate.localScale = Vector3.one * (1f + 0.06f * _punch * _punch);
         }
 
         private void Refresh()
@@ -86,17 +70,17 @@ namespace Orbital.UI
             if (next < 0)
             {
                 g.Append("<color=#FFD27A>All goals complete</color>");
-                _fill.fillAmount = 1f;
+                _progress.Set(1f);
             }
             else
             {
                 var m = Milestones.All[next];
                 double p = System.Math.Min(m.progress(sim), m.target);
-                g.Append("<color=#8FA0B8>NEXT</color>  ").Append(m.goal).Append("  <color=#FFD27A>");
+                g.Append("<color=#8AA0C0>Next goal</color>  ").Append(m.goal).Append("  <color=#FFD27A>");
                 if (m.target >= 1000) g.AppendNumber(p).Append('/').AppendNumber(m.target);
                 else g.AppendInt((long)p).Append('/').AppendInt((long)m.target);
                 g.Append("</color>");
-                _fill.fillAmount = (float)(p / m.target);
+                _progress.Set((float)(p / m.target));
             }
             _goal.Commit();
         }

@@ -13,14 +13,13 @@ namespace Orbital.UI
     /// Hover the mouse over anything in space (satellites, stages, fairings, fragments, rockets, asteroids) to get
     /// a small box saying what it is, with its band, altitude, speed and orbit. Picking is done in screen space:
     /// every object is projected and the nearest one within a few pixels of the cursor wins (objects behind the
-    /// Earth are skipped). A bracket marks the hovered object.
+    /// Earth are skipped). A bracket closes in on the hovered object.
     /// </summary>
     public sealed class HoverInfo : MonoBehaviour
     {
         /// <summary>Pick radius in reference (1080p) pixels.</summary>
         private const float PickRadius = 14f;
-        private const float BoxWidth = 270f;
-        private const float Padding = 8f;
+        private const float BoxWidth = 312f, TextLeft = 48f, PadRight = 12f, PadY = 12f;
         private const float RefreshInterval = 0.1f;
         private const double KmPerEarthRadius = 6371.0;
 
@@ -30,11 +29,12 @@ namespace Orbital.UI
         private System.Func<bool> _blocked;
         private RectTransform _box, _marker;
         private TextMeshProUGUI _text;
+        private Image _icon;
         private readonly StringBuilder _sb = new StringBuilder(256);
         private TargetType _type, _shownType;
         private int _index, _shownId = -1;
         private Vector3 _targetPos, _targetVel;
-        private float _refresh;
+        private float _refresh, _lock;
 
         public static HoverInfo Create(RectTransform root, GameController controller, System.Func<bool> blocked)
         {
@@ -51,32 +51,15 @@ namespace Orbital.UI
         {
             UIFactory.Stretch(rt, 0, 0, 0, 0);
 
-            // Target bracket: four thin edges of a hollow square.
-            _marker = UIFactory.Rect("Marker", rt);
-            _marker.anchorMin = _marker.anchorMax = Vector2.zero;
-            _marker.pivot = new Vector2(0.5f, 0.5f);
-            _marker.sizeDelta = new Vector2(22, 22);
-            var edge = new Color(0.55f, 0.9f, 1f, 0.9f);
-            for (int i = 0; i < 4; i++)
-            {
-                var img = UIFactory.Panel("Edge", _marker, edge);
-                img.raycastTarget = false;
-                var e = img.rectTransform;
-                bool vertical = i >= 2;
-                e.anchorMin = vertical ? new Vector2(i == 2 ? 0 : 1, 0) : new Vector2(0, i == 0 ? 0 : 1);
-                e.anchorMax = vertical ? new Vector2(i == 2 ? 0 : 1, 1) : new Vector2(1, i == 0 ? 0 : 1);
-                e.pivot = new Vector2(0.5f, 0.5f);
-                e.sizeDelta = vertical ? new Vector2(2, 0) : new Vector2(0, 2);
-                e.anchoredPosition = Vector2.zero;
-            }
+            _marker = UIFactory.Panel("Marker", rt, UIFactory.Cyan, UITheme.Bracket).rectTransform;
+            UIFactory.Pin(_marker, new Vector2(0.5f, 0.5f), 0, 0, 24, 24);
 
-            var panel = UIFactory.Panel("Box", rt, new Color(0.05f, 0.07f, 0.12f, 0.94f));
-            panel.raycastTarget = false;
-            _box = panel.rectTransform;
-            _box.anchorMin = _box.anchorMax = Vector2.zero;
-            _box.sizeDelta = new Vector2(BoxWidth, 60);
-            _text = UIFactory.Text("Text", _box, 15, UIFactory.TextColor);
-            UIFactory.Stretch(_text.rectTransform, Padding, Padding, Padding, Padding);
+            var glass = UIFactory.Glass("Box", rt, UITheme.Cut.Large, false);
+            _box = UIFactory.Pin(glass.rectTransform, Vector2.zero, 0, 0, BoxWidth, 60);
+            _icon = UIFactory.Glyph("Icon", _box, Icon.Satellite, UIFactory.Cyan);
+            UIFactory.Place(_icon.rectTransform, 14, 13, 24, 24);
+            _text = UIFactory.Text("Text", _box, 14.5f, UIFactory.TextColor);
+            UIFactory.Stretch(_text.rectTransform, TextLeft, PadY, PadRight, PadY);
 
             Show(false);
         }
@@ -89,8 +72,7 @@ namespace Orbital.UI
 
         private void LateUpdate()
         {
-#if ENABLE_LEGACY_INPUT_MANAGER
-            Vector2 mouse = Input.mousePosition;
+            Vector2 mouse = GameInput.MousePosition;
             bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
             var cam = Camera.main;
             if (cam == null || _blocked() || overUi || !Pick(cam, mouse))
@@ -107,13 +89,18 @@ namespace Orbital.UI
             // Refresh the text at 10 Hz, or at once when the target changes.
             _refresh -= Time.unscaledDeltaTime;
             int id = TargetId();
+            // The bracket closes in on a new target.
+            _lock = id != _shownId || _type != _shownType || !_marker.gameObject.activeSelf ? 1f : Mathf.MoveTowards(_lock, 0f, Time.unscaledDeltaTime * 6f);
+            _marker.sizeDelta = Vector2.one * (24f + 26f * _lock * _lock);
             if (_refresh <= 0 || id != _shownId || _type != _shownType)
             {
                 _refresh = RefreshInterval;
                 _shownId = id;
                 _shownType = _type;
                 _text.text = Describe();
-                float h = _text.GetPreferredValues(_text.text, BoxWidth - Padding * 2, 0).y + Padding * 2;
+                _icon.sprite = UIIcons.Get(IconFor(out Color tint));
+                _icon.color = tint;
+                float h = _text.GetPreferredValues(_text.text, BoxWidth - TextLeft - PadRight, 0).y + PadY * 2;
                 _box.sizeDelta = new Vector2(BoxWidth, h);
             }
             Show(true);
@@ -125,9 +112,6 @@ namespace Orbital.UI
             bool down = mouse.y + gap + size.y > Screen.height;
             _box.pivot = new Vector2(left ? 1 : 0, down ? 1 : 0);
             _box.position = new Vector3(mouse.x + (left ? -gap : gap), mouse.y + (down ? -gap : gap), 0);
-#else
-            Show(false);
-#endif
         }
 
         private int TargetId()
@@ -228,7 +212,7 @@ namespace Orbital.UI
                 case TargetType.Object:
                 {
                     var o = sim.State.objects[_index];
-                    _sb.Append("<b>").Append(KindName(o.kind)).Append("</b>  <color=#8a94a8>#").Append(o.id).Append("</color>\n");
+                    _sb.Append("<b>").Append(KindName(o.kind)).Append("</b>  <color=#8AA0C0>#").Append(o.id).Append("</color>\n");
                     if (o.kind == ObjectKind.Rocket)
                         _sb.Append("Heading to ").Append(cfg.shells[Mathf.Clamp(LaunchShell(o), 0, cfg.shells.Length - 1)].name).Append(" (transfer coast)\n");
                     AppendPositionLine(cfg.shells[Mathf.Clamp(o.shell, 0, cfg.shells.Length - 1)].name);
@@ -242,13 +226,13 @@ namespace Orbital.UI
                         for (int m = 0; m < LaunchMods.Count; m++)
                             if (LaunchMods.Has(o.mods, LaunchMods.At(m))) _sb.Append(" · ").Append(LaunchMods.Name(LaunchMods.At(m)));
                     }
-                    if (o.IsDebris) _sb.Append("\n<color=#e08a70>Debris: a collision hazard</color>");
+                    if (o.IsDebris) _sb.Append("\n<color=#FF8A7A>Debris: a collision hazard</color>");
                     break;
                 }
                 case TargetType.Ascent:
                 {
                     var l = sim.State.launches[_index];
-                    _sb.Append("<b>Rocket</b>  <color=#8a94a8>launch #").Append(l.id).Append("</color>\n");
+                    _sb.Append("<b>Rocket</b>  <color=#8AA0C0>launch #").Append(l.id).Append("</color>\n");
                     _sb.Append("Climbing to ").Append(cfg.shells[l.shell].name).Append('\n');
                     _sb.Append("Altitude ").Append(Km(_targetPos.magnitude)).Append(" km");
                     break;
@@ -256,7 +240,7 @@ namespace Orbital.UI
                 case TargetType.Booster:
                 {
                     var l = sim.State.launches[_index];
-                    _sb.Append("<b>Reusable booster</b>  <color=#8a94a8>launch #").Append(l.id).Append("</color>\n");
+                    _sb.Append("<b>Reusable booster</b>  <color=#8AA0C0>launch #").Append(l.id).Append("</color>\n");
                     _sb.Append("Flying back to the launch site\n");
                     _sb.Append("Altitude ").Append(Km(_targetPos.magnitude)).Append(" km");
                     break;
@@ -265,13 +249,25 @@ namespace Orbital.UI
                 {
                     var rocks = AsteroidView.Current;
                     if (rocks == null || !rocks.TryGet(_index, out _, out _, out float diameter, out string status)) break;
-                    _sb.Append("<b>Asteroid</b>  <color=#8a94a8>~").Append(diameter.ToString("0")).Append(" m across</color>\n");
+                    _sb.Append("<b>Asteroid</b>  <color=#8AA0C0>~").Append(diameter.ToString("0")).Append(" m across</color>\n");
                     _sb.Append(status).Append('\n');
                     AppendPositionLine(BandName(_targetPos.magnitude));
                     break;
                 }
             }
             return _sb.ToString();
+        }
+
+        private Icon IconFor(out Color tint)
+        {
+            tint = UIFactory.Cyan;
+            if (_type == TargetType.Asteroid) { tint = UIFactory.Gold; return Icon.Asteroid; }
+            if (_type != TargetType.Object) { tint = UIFactory.Amber; return Icon.Rocket; }
+            var o = _controller.Sim.State.objects[_index];
+            if (o.kind == ObjectKind.Rocket) { tint = UIFactory.Amber; return Icon.Rocket; }
+            if (!o.IsDebris) return Icon.Satellite;
+            tint = UIFactory.Red;
+            return Icon.Debris;
         }
 
         private void AppendPositionLine(string band)

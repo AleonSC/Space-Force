@@ -33,13 +33,10 @@ namespace Orbital.UI
 
         public FollowDebugPanel(RectTransform canvas, float xOffset)
         {
-            var panel = UIFactory.Panel("FollowDebug", canvas, new Color(0.03f, 0.05f, 0.1f, 0.82f)).rectTransform;
-            panel.anchorMin = panel.anchorMax = new Vector2(0.5f, 1);
-            panel.pivot = new Vector2(0.5f, 1);
-            panel.anchoredPosition = new Vector2(xOffset, -144); // below the top bar and the date strip
-            panel.sizeDelta = new Vector2(470, 232);
-            var t = UIFactory.Text("Text", panel, 15, UIFactory.TextColor, TextAlignmentOptions.TopLeft);
-            UIFactory.Stretch(t.rectTransform, 12, 8, 12, 8);
+            var panel = UIFactory.Glass("FollowDebug", canvas, UITheme.Cut.Large, false).rectTransform;
+            UIFactory.Pin(panel, new Vector2(0.5f, 1), xOffset, -186, 470, 150); // below the top bar and the date plate
+            var t = UIFactory.Text("Text", panel, 15, UIFactory.TextColor);
+            UIFactory.Stretch(t.rectTransform, 20, 14, 14, 10);
             _text = new BufferedText(t, 1024);
             _root = panel.gameObject;
             _root.SetActive(false);
@@ -56,7 +53,7 @@ namespace Orbital.UI
             var b = _text.Begin();
             if (controller.FollowedObjectId < 0) Ascent(b, sim, controller.FollowedLaunchId);
             else if (sim.TryGetObject(controller.FollowedObjectId, out var o)) Orbit(b, sim, o);
-            else b.Append("<b><color=#ff8a5a>CONTACT LOST</color></b>  #").AppendInt(controller.FollowedObjectId)
+            else b.Append("<b><color=#FF9C6B>CONTACT LOST</color></b>  #").AppendInt(controller.FollowedObjectId)
                   .Append("\nDestroyed or reentered.");
             _text.Commit();
         }
@@ -70,10 +67,10 @@ namespace Orbital.UI
                 double p = Math.Max(0, Math.Min(1, (sim.State.simTime - l.t0) / Math.Max(1e-6, l.ascentEnd - l.t0)));
                 b.Append("Powered flight to ").Append(sim.Config.shells[l.shell].name).Append(", ").Append(sim.Config.FamilyName(l.family))
                  .Append("\nProgress ").AppendPercent(p).Append("   cut-off at r ").AppendFixed2(sim.Config.parkingRadius).Append(" R\n")
-                 .Append("<color=#8fa0bf>Not a free orbit yet: orbital checks start at cut-off.</color>");
+                 .Append("<color=#8AA0C0>Not a free orbit yet: orbital checks start at cut-off.</color>");
                 return;
             }
-            b.Append("<color=#8fa0bf>Staging...</color>");
+            b.Append("<color=#8AA0C0>Staging...</color>");
         }
 
         private void Orbit(CharBuffer b, SimulationService sim, SpaceObject o)
@@ -106,32 +103,32 @@ namespace Orbital.UI
             _maxDrift = Math.Max(_maxDrift, Math.Abs(drift));
 
             double km = k.kmPerSecondPerUnit;
-            b.Append("<b><color=#7fd4ff>").Append(KindName(o.kind)).Append("</color></b>  #").AppendInt(o.id)
-             .Append("   <color=#8fa0bf>").Append(sim.Config.shells[sim.BandOf(rl)].name).Append(", ")
+            b.Append("<b><color=#4FD8FF>").Append(KindName(o.kind)).Append("</color></b>  #").AppendInt(o.id)
+             .Append("   <color=#8AA0C0>").Append(sim.Config.shells[sim.BandOf(rl)].name).Append(", ")
              .Append(sim.Config.FamilyName(o.family)).Append("</color>\n");
             b.Append("r ").AppendFixed2(rl).Append(" R   v ").AppendFixed2(vl * km).Append(" km/s   i ")
              .AppendFixed1(el.i * 180 / Math.PI).Append("°\n");
             b.Append("peri ").AppendFixed2(el.Periapsis).Append(" R   apo ").AppendFixed2(el.Apoapsis).Append(" R   e ")
              .AppendFixed3(el.e).Append("   T ").AppendFixed1(el.Period).Append(" s\n");
 
-            b.Append("Energy ").AppendSci(eState).Append("  vis-viva ").Append(visViva < 1e-9 ? "<color=#5cd97a>" : "<color=#ff4a3a>")
+            b.Append("Energy ").AppendSci(eState).Append("  vis-viva ").Append(visViva < 1e-9 ? "<color=#5CF0AE>" : "<color=#FF7A7A>")
              .AppendSci(visViva).Append(visViva < 1e-9 ? " OK" : " MISMATCH").Append("</color>\n");
 
             b.Append("Drift ").AppendSci(drift).Append(" (max ").AppendSci(_maxDrift).Append(")  ");
-            if (_drag) b.Append(drift <= 1e-12 ? "<color=#ffd24a>drag: falling</color>" : "<color=#ff4a3a>drag but rising!</color>");
-            else b.Append(_maxDrift < 1e-9 ? "<color=#5cd97a>conserved</color>" : "<color=#ff4a3a>NOT conserved</color>");
+            if (_drag) b.Append(drift <= 1e-12 ? "<color=#FFD27A>drag: falling</color>" : "<color=#FF7A7A>drag but rising!</color>");
+            else b.Append(_maxDrift < 1e-9 ? "<color=#5CF0AE>conserved</color>" : "<color=#FF7A7A>NOT conserved</color>");
             b.Append('\n');
 
             b.Append("RK4 vs Kepler ");
-            if (_drag) b.Append("<color=#8fa0bf>n/a under drag</color>");
+            if (_drag) b.Append("<color=#8AA0C0>n/a under drag</color>");
             else
             {
                 double dev = StepIntegrator(t, k);
                 _maxDeviation = Math.Max(_maxDeviation, dev);
-                b.Append(dev < 1e-4 ? "<color=#5cd97a>" : "<color=#ff4a3a>").AppendSci(dev).Append(" R")
+                b.Append(dev < 1e-4 ? "<color=#5CF0AE>" : "<color=#FF7A7A>").AppendSci(dev).Append(" R")
                  .Append(dev < 1e-4 ? " agree" : " DIVERGE").Append("</color>  (max ").AppendSci(_maxDeviation).Append(")");
             }
-            b.Append("\n<size=12><color=#8fa0bf>Watched ").AppendFixed1(t - _tStart).Append(" s. J2 off for the RK4 check.</color></size>");
+            b.Append("\n<size=12><color=#8AA0C0>Watched ").AppendFixed1(t - _tStart).Append(" s. J2 off for the RK4 check.</color></size>");
         }
 
         private double _tStart;

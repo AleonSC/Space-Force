@@ -26,15 +26,11 @@ namespace Orbital.View
             var p = go.AddComponent<LaunchPreview>();
             p._controller = controller;
             p._camera = camera;
-            p._ascent = WorldSpace.Line("Ascent", go.transform, new Color(1f, 0.7f, 0.3f, 0.95f), 0.01f, false);
-            p._transfer = WorldSpace.Line("Transfer", go.transform, new Color(1f, 0.9f, 0.5f, 0.9f), 0.01f, false);
-            p._orbit = WorldSpace.Line("Orbit", go.transform, new Color(0.5f, 0.95f, 1f, 0.7f), 0.01f, true);
-            p._booster = WorldSpace.Line("Booster", go.transform, new Color(1f, 0.45f, 0.35f, 0.5f), 0.01f, false);
-            var marker = new GameObject("Insertion");
-            marker.transform.SetParent(go.transform, false);
-            marker.AddComponent<MeshFilter>().sharedMesh = WorldSpace.Sphere;
-            marker.AddComponent<MeshRenderer>().sharedMaterial = WorldSpace.Unlit(new Color(0.6f, 1f, 1f, 0.8f));
-            p._marker = marker.transform;
+            p._ascent = WorldSpace.Line("Ascent", go.transform, new Color(1f, 0.62f, 0.22f, 0.95f), false);
+            p._transfer = WorldSpace.Line("Transfer", go.transform, new Color(1f, 0.86f, 0.42f, 0.95f), false, WorldSpace.Glow(1.8f, 26f, 2.5f));
+            p._orbit = WorldSpace.Line("Orbit", go.transform, new Color(0.32f, 0.86f, 1f, 0.75f), true);
+            p._booster = WorldSpace.Line("Booster", go.transform, new Color(1f, 0.36f, 0.26f, 0.6f), false, WorldSpace.Glow(1.2f, 40f));
+            p._marker = WorldSpace.MeshObject("Insertion", go.transform, WorldSpace.Sphere, WorldSpace.Bubble(new Color(0.5f, 1.4f, 1.6f), 0.35f, 1.4f));
             p.SetVisible(false);
             return p;
         }
@@ -57,8 +53,9 @@ namespace Orbital.View
             var k = sim.Physics;
             double t = _controller.RenderTime;
             var l = sim.PlanLaunch(state.selectedShell, state.selectedFamily, t);
-            float width = 0.0028f * _camera.Distance;
-            _ascent.widthMultiplier = _transfer.widthMultiplier = _orbit.widthMultiplier = width;
+            float unit = 0.0019f * _camera.Distance, width = unit * WorldSpace.GlowWidth;
+            _ascent.widthMultiplier = _transfer.widthMultiplier = width;
+            _orbit.widthMultiplier = width * 0.85f;
             _booster.widthMultiplier = width * 0.6f;
 
             _ascent.positionCount = AscentPoints;
@@ -79,7 +76,7 @@ namespace Orbital.View
             _orbit.positionCount = OrbitPoints;
             _orbit.SetPositions(_buffer);
             _marker.localPosition = WorldSpace.ToUnity(apogee.Normalized * r);
-            _marker.localScale = Vector3.one * (width * 5f * (1f + 0.25f * Mathf.Sin(Time.unscaledTime * 6f)));
+            _marker.localScale = Vector3.one * (unit * 9f * (1f + 0.25f * Mathf.Sin(Time.unscaledTime * 6f)));
 
             if (LaunchMods.Has(l.mods, LaunchMod.ReusableBooster)) _booster.positionCount = 0;
             else

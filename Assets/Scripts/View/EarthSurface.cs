@@ -6,14 +6,14 @@ namespace Orbital.View
     /// <summary>
     /// Procedural Earth maps, generated off the main thread in pure C# (no Unity types, so it is thread-safe):
     /// albedo with biomes (ice caps, tundra, forests, grassland, savanna, deserts, mountains, snow, ocean depth
-    /// and shallow shelves), a relief normal map, a gloss map (shiny oceans, matte land) and a cloud layer.
-    /// Maps are RGBA32 byte arrays, rows bottom to top, equirectangular: u = longitude 0..2π from +x toward +z
+    /// and shallow shelves) and city lights in its alpha, a relief normal map, a water mask and a cloud layer.
+    /// Maps are RGBA32 byte arrays (the water mask is one byte per pixel), rows bottom to top, equirectangular: u = longitude 0..2π from +x toward +z
     /// (matching the simulation), v = latitude south to north. The launch site's coast is guaranteed to be land.
     /// </summary>
     public sealed class EarthSurface
     {
         public int width, height, cloudWidth, cloudHeight;
-        public byte[] albedo, normal, gloss, clouds;
+        public byte[] albedo, normal, water, clouds;
 
         private const float SeaLevel = 0.04f;
         private const float Pi = (float)Math.PI;
@@ -50,7 +50,7 @@ namespace Orbital.View
             int n = width * height;
             s.albedo = new byte[n * 4];
             s.normal = new byte[n * 4];
-            s.gloss = new byte[n * 4];
+            s.water = new byte[n];
             var elevation = new float[n];
             var site = Dir(siteLat, siteLon);
 
@@ -65,8 +65,8 @@ namespace Orbital.View
                     int i = y * width + x;
                     float h = Elevation(p, site, out float mountain);
                     elevation[i] = h;
-                    Put(s.albedo, i, Colour(p, h, mountain, latDeg, out byte smooth), 255);
-                    s.gloss[i * 4 + 3] = smooth; // metallic 0 (RGB), smoothness in alpha
+                    Put(s.albedo, i, Colour(p, h, mountain, latDeg, out byte water, out float habitable), (byte)(CityLights(p, h, habitable) * 255));
+                    s.water[i] = water;
                 }
             });
 
@@ -134,16 +134,17 @@ namespace Orbital.View
 
         private static float Land(float h) => Math.Max(h, SeaLevel);
 
-        private static Rgb Colour(V3 p, float h, float mountain, float latDeg, out byte smoothness)
+        private static Rgb Colour(V3 p, float h, float mountain, float latDeg, out byte water, out float habitable)
         {
             float detail = Noise3D.Fbm(p.x * 40, p.y * 40, p.z * 40, 2) * 0.06f;
             float wobble = Noise3D.Fbm(p.x * 4 + 90, p.y * 4, p.z * 4, 3) * 8f; // ragged ice edges, degrees
+            habitable = 0;
             if (h < SeaLevel)
             {
                 float depth = Clamp01((SeaLevel - h) / 0.2f);
-                if (latDeg > 74 + wobble) { smoothness = 110; return new Rgb(0.86f, 0.91f, 0.95f); } // sea ice
+                if (latDeg > 74 + wobble) { water = 40; return new Rgb(0.86f, 0.91f, 0.95f); } // sea ice
                 Rgb c = Rgb.Lerp(new Rgb(0.09f, 0.36f, 0.50f), new Rgb(0.04f, 0.15f, 0.34f), (float)Math.Sqrt(depth));
-                smoothness = 200;
+                water = 255;
                 return Rgb.Lerp(c, new Rgb(0.015f, 0.05f, 0.16f), depth * depth);
             }
 
@@ -166,8 +167,23 @@ namespace Orbital.View
             if (alt < 0.008f && moisture < 0.6f) col = Rgb.Lerp(col, new Rgb(0.76f, 0.7f, 0.52f), 0.6f);            // beaches
             col = Rgb.Lerp(col, new Rgb(0.42f, 0.38f, 0.34f), InverseLerp(0.22f, 0.42f, mountain));                  // mountain ranges
             if (mountain > 0.5f + detail && temperature < 0.7f) col = new Rgb(0.93f, 0.94f, 0.96f);                         // snowy peaks
-            smoothness = (byte)(temperature < 0.05f ? 90 : 25);
+            water = 0;
+            // People settle where it is mild and not too dry, off the high mountains.
+            habitable = SmoothStep(InverseLerp(0.12f, 0.35f, temperature)) * SmoothStep(InverseLerp(0.14f, 0.36f, moisture))
+                        * (1 - 0.6f * InverseLerp(0.62f, 0.85f, moisture)) * (1 - InverseLerp(0.2f, 0.4f, mountain));
             return col * (1 + detail * 2);
+        }
+
+        /// <summary>Night lights 0..1: bright grains bunched into cities, strung along faint roads, thickest near coasts.</summary>
+        private static float CityLights(V3 p, float h, float habitable)
+        {
+            if (habitable <= 0.01f) return 0;
+            float coast = 1 - InverseLerp(0.0f, 0.07f, h - SeaLevel);
+            float region = Clamp01(Noise3D.Fbm(p.x * 5 + 17, p.y * 5, p.z * 5, 3) * 1.6f + 0.18f + coast * 0.32f);
+            float cluster = SmoothStep(InverseLerp(0.12f, 0.5f, Noise3D.Fbm(p.x * 26, p.y * 26 + 8, p.z * 26, 3) + region * 0.28f));
+            float grain = SmoothStep(InverseLerp(-0.1f, 0.6f, Noise3D.Sample(p.x * 150, p.y * 150, p.z * 150)));
+            float roads = SmoothStep(InverseLerp(0.80f, 0.97f, 1 - Math.Abs(Noise3D.Sample(p.x * 34 + 5, p.y * 34, p.z * 34)) * 2.2f));
+            return Clamp01(habitable * region * (cluster * (0.25f + 0.95f * grain) + roads * 0.22f * (0.4f + 0.6f * grain)));
         }
 
         private static void Put(byte[] px, int i, Rgb c, byte alpha)

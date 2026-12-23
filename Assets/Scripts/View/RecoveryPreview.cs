@@ -23,7 +23,7 @@ namespace Orbital.View
         private AsteroidView _asteroids;
         private LineRenderer _ascent, _search, _rockOrbit, _gap;
         private Transform _shipMarker, _rockMarker, _bubble, _selection;
-        private Material _bubbleMat, _selectionMat;
+        private Material _bubbleMat;
         private readonly Vector3[] _buffer = new Vector3[OrbitPoints];
 
         public static RecoveryPreview Create(Transform parent, GameController controller, OrbitCamera camera, AsteroidView asteroids)
@@ -34,28 +34,21 @@ namespace Orbital.View
             p._controller = controller;
             p._camera = camera;
             p._asteroids = asteroids;
-            p._ascent = WorldSpace.Line("Ascent", go.transform, new Color(1f, 0.7f, 0.3f, 0.95f), 0.01f, false);
-            p._search = WorldSpace.Line("Search", go.transform, new Color(1f, 0.9f, 0.5f, 0.9f), 0.01f, false);
-            p._rockOrbit = WorldSpace.Line("AsteroidOrbit", go.transform, new Color(0.85f, 0.75f, 0.6f, 0.55f), 0.01f, true);
-            p._gap = WorldSpace.Line("Gap", go.transform, Miss, 0.01f, false);
-            p._shipMarker = Marker("Ship", go.transform, WorldSpace.Unlit(new Color(1f, 0.9f, 0.5f, 0.9f)));
-            p._rockMarker = Marker("AsteroidThen", go.transform, WorldSpace.Unlit(new Color(0.85f, 0.75f, 0.6f, 0.9f)));
-            p._bubbleMat = WorldSpace.Unlit(new Color(1f, 0.55f, 0.3f, 0.12f));
+            p._ascent = WorldSpace.Line("Ascent", go.transform, new Color(1f, 0.62f, 0.22f, 0.95f), false);
+            p._search = WorldSpace.Line("Search", go.transform, new Color(1f, 0.86f, 0.42f, 0.9f), false, WorldSpace.Glow(1.8f, 40f, 2.5f));
+            p._rockOrbit = WorldSpace.Line("AsteroidOrbit", go.transform, new Color(0.85f, 0.70f, 0.52f, 0.5f), true);
+            p._gap = WorldSpace.Line("Gap", go.transform, Miss, false, WorldSpace.Glow(1.6f, 9f, 1f));
+            p._shipMarker = Marker("Ship", go.transform, WorldSpace.Bubble(new Color(1.7f, 1.4f, 0.6f), 0.35f, 1.4f));
+            p._rockMarker = Marker("AsteroidThen", go.transform, WorldSpace.Bubble(new Color(1.2f, 1.0f, 0.75f), 0.35f, 1.4f));
+            p._bubbleMat = WorldSpace.Bubble(Miss, 0.06f, 2f);
             p._bubble = Marker("CaptureRange", go.transform, p._bubbleMat);
-            p._selectionMat = WorldSpace.Unlit(new Color(1f, 0.85f, 0.4f, 0.25f));
-            p._selection = Marker("Selection", go.transform, p._selectionMat);
+            p._selection = Marker("Selection", go.transform, WorldSpace.Bubble(new Color(1.3f, 1f, 0.4f), 0.05f, 2.2f));
             p.SetVisible(false);
             return p;
         }
 
-        private static Transform Marker(string name, Transform parent, Material material)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(parent, false);
-            go.AddComponent<MeshFilter>().sharedMesh = WorldSpace.Sphere;
-            go.AddComponent<MeshRenderer>().sharedMaterial = material;
-            return go.transform;
-        }
+        private static Transform Marker(string name, Transform parent, Material material) =>
+            WorldSpace.MeshObject(name, parent, WorldSpace.Sphere, material);
 
         private void SetVisible(bool on)
         {
@@ -82,7 +75,7 @@ namespace Orbital.View
                 if (flight.targetAsteroid == a.id) { l = flight; break; }
             l ??= _controller.PlanRecovery();
 
-            float width = 0.0028f * _camera.Distance;
+            float unit = 0.0019f * _camera.Distance, width = unit * WorldSpace.GlowWidth;
             _ascent.widthMultiplier = _search.widthMultiplier = width;
             _rockOrbit.widthMultiplier = _gap.widthMultiplier = width * 0.8f;
             float pulse = 1f + 0.25f * Mathf.Sin(Time.unscaledTime * 6f);
@@ -133,14 +126,12 @@ namespace Orbital.View
             _gap.SetPosition(0, shipThen);
             _gap.SetPosition(1, rockThen);
             _shipMarker.localPosition = shipThen;
-            _shipMarker.localScale = Vector3.one * (width * 5f * pulse);
+            _shipMarker.localScale = Vector3.one * (unit * 9f * pulse);
             _rockMarker.localPosition = rockThen;
-            _rockMarker.localScale = Vector3.one * (width * 4f);
+            _rockMarker.localScale = Vector3.one * (unit * 7f);
             _bubble.localPosition = rockThen;
             _bubble.localScale = Vector3.one * (float)(2 * sim.CaptureRange(a));
-            var bc = c;
-            bc.a = 0.14f;
-            _bubbleMat.color = bc;
+            _bubbleMat.SetColor("_Color", c);
         }
     }
 }

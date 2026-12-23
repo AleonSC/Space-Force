@@ -101,7 +101,7 @@ namespace Orbital.View
                 v._meshes[i] = MakeRockMesh(i);
                 v._matrices[i] = new Matrix4x4[MaxDrawn];
             }
-            v._material = WorldSpace.Lit(new Color(0.52f, 0.47f, 0.43f), 0.12f, 0.05f);
+            v._material = WorldSpace.Lit(Color.white, 0.1f, null, 0.12f);
             return v;
         }
 
@@ -121,19 +121,24 @@ namespace Orbital.View
                 amps[k] = (float)(rng.NextDouble() * 0.5 - 0.22); // mostly dents (craters), some bulges
             }
             var stretch = new Vector3(1f + (float)rng.NextDouble() * 0.5f, 0.75f + (float)rng.NextDouble() * 0.2f, 0.85f + (float)rng.NextDouble() * 0.2f);
+            var colors = new Color[verts.Length];
+            Color high = new Color(0.56f, 0.49f, 0.43f), low = new Color(0.27f, 0.23f, 0.21f);
+            bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
             for (int i = 0; i < verts.Length; i++)
             {
                 Vector3 d = verts[i].normalized;
                 float r = 1f;
                 for (int k = 0; k < lumps; k++)
                 {
-                    float c = Vector3.Dot(d, dirs[k]);
-                    if (c > 0.55f) r += amps[k] * Mathf.SmoothStep(0f, 1f, (c - 0.55f) / 0.45f);
+                    float dot = Vector3.Dot(d, dirs[k]);
+                    if (dot > 0.55f) r += amps[k] * Mathf.SmoothStep(0f, 1f, (dot - 0.55f) / 0.45f);
                 }
                 r += 0.04f * Mathf.Sin(d.x * 9f + seed) * Mathf.Sin(d.y * 7f) * Mathf.Sin(d.z * 8f - seed);
                 verts[i] = Vector3.Scale(d * (0.5f * r), stretch);
+                Color c = Color.Lerp(low, high, Mathf.InverseLerp(0.8f, 1.08f, r)); // dark crater floors, lighter ridges
+                colors[i] = linear ? c.linear : c;
             }
-            var mesh = new Mesh { name = "Asteroid" + seed, vertices = verts, triangles = src.triangles, uv = src.uv };
+            var mesh = new Mesh { name = "Asteroid" + seed, vertices = verts, triangles = src.triangles, colors = colors };
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;
@@ -214,7 +219,7 @@ namespace Orbital.View
 
             for (int v = 0; v < Variants; v++)
                 if (_counts[v] > 0)
-                    Graphics.DrawMeshInstanced(_meshes[v], 0, _material, _matrices[v], _counts[v], null, ShadowCastingMode.Off, true);
+                    Graphics.DrawMeshInstanced(_meshes[v], 0, _material, _matrices[v], _counts[v], null, ShadowCastingMode.Off, false);
         }
 
         /// <summary>

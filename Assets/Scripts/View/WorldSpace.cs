@@ -5,83 +5,70 @@ namespace Orbital.View
 {
     /// <summary>
     /// Shared helpers for the 3D view: the mapping from the simulation's inertial frame (z = north, units of
-    /// Earth radii) to Unity world space (y = up), runtime materials, primitive meshes and a soft dot texture.
-    /// Everything is created at runtime, so no assets are needed. For player builds, add "Standard" and
-    /// "Sprites/Default" to Project Settings > Graphics > Always Included Shaders (the editor finds them anyway).
+    /// Earth radii) to Unity world space (y = up), materials for the game's own shaders, and primitive meshes.
+    /// The shaders are in Resources/Orbital/Shaders, so player builds include them without any project settings.
     /// </summary>
     public static class WorldSpace
     {
         /// <summary>Simulation frame (x, y, z-north) to Unity (x, y-up, z). Earth radius = 1 world unit.</summary>
         public static Vector3 ToUnity(in Vec3d p) => new Vector3((float)p.x, (float)p.z, (float)p.y);
 
-        private static Shader _lit, _unlit;
+        private static readonly System.Collections.Generic.Dictionary<string, Shader> Shaders = new System.Collections.Generic.Dictionary<string, Shader>();
         private static Mesh _cube, _sphere, _cylinder, _quad;
-        private static Texture2D _dot;
+        private static Material _line;
 
-        public static Shader LitShader => _lit != null ? _lit : _lit = FindShader("Standard", "Legacy Shaders/Diffuse", "Sprites/Default");
-        public static Shader UnlitShader => _unlit != null ? _unlit : _unlit = FindShader("Sprites/Default", "Unlit/Color", "Standard");
-
-        private static Shader FindShader(params string[] names)
+        /// <summary>A shader from Resources/Orbital/Shaders by file name (falls back to a plain one if it is missing).</summary>
+        public static Shader GetShader(string name)
         {
-            foreach (var n in names)
+            if (Shaders.TryGetValue(name, out var s) && s != null) return s;
+            s = Resources.Load<Shader>("Orbital/Shaders/" + name);
+            if (s == null)
             {
-                var s = Shader.Find(n);
-                if (s != null) return s;
+                Debug.LogError("[Orbital] Shader missing: Resources/Orbital/Shaders/" + name);
+                s = Shader.Find("Sprites/Default");
             }
-            return Shader.Find("Hidden/InternalErrorShader");
+            return Shaders[name] = s;
         }
 
-        /// <summary>Opaque lit material, GPU-instancing enabled.</summary>
-        public static Material Lit(Color color, float smoothness = 0.35f, float metallic = 0.2f, Color? emission = null)
+        /// <summary>Opaque, sunlit, instanced. Meshes carry their own colours; <paramref name="tint"/> multiplies them.</summary>
+        public static Material Lit(Color tint, float gloss = 0.35f, Color? emission = null, float ambient = 0.16f)
         {
-            var m = new Material(LitShader) { color = color, enableInstancing = true };
-            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
-            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
-            if (emission.HasValue && m.HasProperty("_EmissionColor"))
-            {
-                m.EnableKeyword("_EMISSION");
-                m.SetColor("_EmissionColor", emission.Value);
-            }
+            var m = new Material(GetShader("Object")) { enableInstancing = true };
+            m.SetColor("_Color", tint);
+            m.SetFloat("_Gloss", gloss);
+            m.SetFloat("_Ambient", ambient);
+            m.SetColor("_Emission", emission ?? Color.black);
             return m;
         }
 
-        /// <summary>Switches a Standard material to its "Fade" mode (lit and alpha-blended, e.g. clouds).</summary>
-        public static Material MakeFade(Material m)
+        /// <summary>Lines and ribbons of light. Dashes (count along the line) flow at <paramref name="flow"/> dashes per second.</summary>
+        public static Material Glow(float intensity = 1.6f, float dashes = 0f, float flow = 0f)
         {
-            if (!m.HasProperty("_Mode")) return m;
-            m.SetFloat("_Mode", 2);
-            m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            m.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            m.SetInt("_ZWrite", 0);
-            m.DisableKeyword("_ALPHATEST_ON");
-            m.EnableKeyword("_ALPHABLEND_ON");
-            m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-            m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            var m = new Material(GetShader("GlowLine"));
+            m.SetFloat("_Intensity", intensity);
+            m.SetFloat("_Dashes", dashes);
+            m.SetFloat("_Flow", flow);
             return m;
         }
 
-        /// <summary>Radial texture: alpha follows <paramref name="profile"/>(r) for r = 0 (centre) .. 1 (edge).</summary>
-        public static Texture2D Radial(string name, int size, System.Func<float, float> profile)
+        /// <summary>Soft round sprites: light (additive) or, for smoke, alpha-blended.</summary>
+        public static Material Sprite(Color tint, float intensity, float sharpness, bool smoke = false)
         {
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, name = name };
-            var px = new Color32[size * size];
-            for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-            {
-                float dx = (x + 0.5f) / size * 2 - 1, dy = (y + 0.5f) / size * 2 - 1;
-                float a = Mathf.Clamp01(profile(Mathf.Sqrt(dx * dx + dy * dy)));
-                px[y * size + x] = new Color32(255, 255, 255, (byte)(a * 255));
-            }
-            tex.SetPixels32(px);
-            tex.Apply(true);
-            return tex;
+            var m = new Material(GetShader("Particle")) { enableInstancing = true };
+            m.SetColor("_Color", tint);
+            m.SetFloat("_Intensity", intensity);
+            m.SetFloat("_Sharpness", sharpness);
+            if (smoke) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            return m;
         }
 
-        /// <summary>Unlit alpha-blended material (lines, glows, particles).</summary>
-        public static Material Unlit(Color color, Texture texture = null)
+        /// <summary>Energy bubble for spheres: bright rim, <paramref name="fill"/> inside.</summary>
+        public static Material Bubble(Color color, float fill = 0.08f, float power = 2.4f)
         {
-            var m = new Material(UnlitShader) { color = color, enableInstancing = true };
-            if (texture != null) m.mainTexture = texture;
+            var m = new Material(GetShader("Bubble")) { enableInstancing = true };
+            m.SetColor("_Color", color);
+            m.SetFloat("_Fill", fill);
+            m.SetFloat("_Power", power);
             return m;
         }
 
@@ -98,58 +85,75 @@ namespace Orbital.View
             return mesh;
         }
 
-        /// <summary>Combines (mesh, local transform) parts into one mesh.</summary>
-        public static Mesh Combine(string name, params (Mesh mesh, Matrix4x4 m)[] parts)
+        /// <summary>One coloured piece of a combined mesh; <c>glow</c> is how strongly it takes the material's self light.</summary>
+        public readonly struct Part
+        {
+            public readonly Mesh mesh;
+            public readonly Matrix4x4 matrix;
+            public readonly Color color;
+
+            public Part(Mesh mesh, Matrix4x4 matrix, Color color, float glow = 0f)
+            {
+                this.mesh = mesh;
+                this.matrix = matrix;
+                // Vertex colours reach the shader as they are: convert here, so palettes are written as seen on screen.
+                Color c = QualitySettings.activeColorSpace == ColorSpace.Linear ? color.linear : color;
+                this.color = new Color(c.r, c.g, c.b, glow);
+            }
+        }
+
+        /// <summary>Combines coloured parts into one mesh.</summary>
+        public static Mesh Combine(string name, params Part[] parts)
         {
             var ci = new CombineInstance[parts.Length];
-            for (int i = 0; i < parts.Length; i++) ci[i] = new CombineInstance { mesh = parts[i].mesh, transform = parts[i].m };
+            int total = 0;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                ci[i] = new CombineInstance { mesh = parts[i].mesh, transform = parts[i].matrix };
+                total += parts[i].mesh.vertexCount;
+            }
             var mesh = new Mesh { name = name };
             mesh.CombineMeshes(ci, true, true);
+            var colors = new Color[total];
+            for (int i = 0, v = 0; i < parts.Length; i++)
+                for (int n = parts[i].mesh.vertexCount; n > 0; n--) colors[v++] = parts[i].color;
+            mesh.colors = colors;
             mesh.RecalculateBounds();
             return mesh;
         }
 
         public static Matrix4x4 TRS(Vector3 pos, Vector3 euler, Vector3 scale) => Matrix4x4.TRS(pos, Quaternion.Euler(euler), scale);
 
-        /// <summary>Radial soft dot, white with alpha falloff (particles, glows, stars).</summary>
-        public static Texture2D Dot
-        {
-            get
-            {
-                if (_dot != null) return _dot;
-                const int size = 64;
-                _dot = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Dot" };
-                var px = new Color32[size * size];
-                for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float dx = (x + 0.5f) / size * 2 - 1, dy = (y + 0.5f) / size * 2 - 1;
-                    float d = Mathf.Sqrt(dx * dx + dy * dy);
-                    float a = Mathf.Clamp01(1 - d);
-                    a = a * a * (3 - 2 * a);
-                    px[y * size + x] = new Color32(255, 255, 255, (byte)(a * 255));
-                }
-                _dot.SetPixels32(px);
-                _dot.Apply();
-                return _dot;
-            }
-        }
+        /// <summary>The glow around a line's core takes most of its width: multiply a wanted core width by this.</summary>
+        public const float GlowWidth = 3.2f;
 
-        /// <summary>A LineRenderer with an unlit material, world space.</summary>
-        public static LineRenderer Line(string name, Transform parent, Color color, float width, bool loop)
+        /// <summary>A LineRenderer that draws a line of light, world space.</summary>
+        public static LineRenderer Line(string name, Transform parent, Color color, bool loop, Material material = null)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             var lr = go.AddComponent<LineRenderer>();
             lr.useWorldSpace = true;
             lr.loop = loop;
-            lr.widthMultiplier = width;
-            lr.sharedMaterial = Unlit(Color.white);
+            lr.textureMode = LineTextureMode.Stretch;
+            lr.sharedMaterial = material != null ? material : _line != null ? _line : _line = Glow();
             lr.startColor = lr.endColor = color;
-            lr.numCapVertices = 2;
             lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             lr.receiveShadows = false;
             return lr;
+        }
+
+        /// <summary>A plain mesh object with no shadows.</summary>
+        public static Transform MeshObject(string name, Transform parent, Mesh mesh, Material material)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = material;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            return go.transform;
         }
 
         /// <summary>Stable pseudo-random [0,1) from an integer (for per-object spin, colour jitter).</summary>

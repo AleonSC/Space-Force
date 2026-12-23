@@ -14,8 +14,8 @@ namespace Orbital.UI
     /// </summary>
     public sealed class RecoveryPanel
     {
-        public const float Width = 600f, Height = 318f;
-        private const float RowH = 36f, RepeatDelay = 0.35f, RepeatInterval = 0.06f;
+        public const float Width = 600f, Height = 350f;
+        private const float RowH = 38f, RepeatDelay = 0.35f, RepeatInterval = 0.06f;
         private const double Deg = System.Math.PI / 180;
 
         private readonly GameController _controller;
@@ -36,47 +36,51 @@ namespace Orbital.UI
         public RecoveryPanel(RectTransform parent, GameController controller, float right, float bottom)
         {
             _controller = controller;
-            var bg = UIFactory.Panel("RecoveryPanel", parent, UIFactory.PanelColor);
-            UIFactory.Border(bg, UIFactory.LineColor);
-            _root = bg.rectTransform;
-            _root.anchorMin = _root.anchorMax = new Vector2(1, 0);
-            _root.pivot = new Vector2(1, 0);
-            _root.anchoredPosition = new Vector2(-right, bottom);
-            _root.sizeDelta = new Vector2(Width, Height);
+            _root = UIFactory.Glass("RecoveryPanel", parent).rectTransform;
+            UIFactory.Pin(_root, new Vector2(1, 0), -right, bottom, Width, Height);
 
-            var title = UIFactory.Text("Title", _root, 16, UIFactory.DimTextColor, TextAlignmentOptions.TopLeft,
-                "ASTEROID RECOVERY  <size=13>shape the flight until the gap turns green  [M] close</size>");
-            UIFactory.Place(title.rectTransform, 12, 6, Width - 24, 22);
+            UIFactory.Place(UIFactory.Glyph("Icon", _root, Icon.Asteroid, UIFactory.Gold).rectTransform, 18, 13, 20, 20);
+            var title = UIFactory.Label("Title", _root, "ASTEROID RECOVERY", 14);
+            title.color = UIFactory.TextColor;
+            UIFactory.Place(title.rectTransform, 48, 14, 220, 20);
+            var hint = UIFactory.Text("Hint", _root, 13, UIFactory.LabelColor, TextAlignmentOptions.TopRight, "steer until the gap turns green  ·  [M] closes");
+            UIFactory.Place(hint.rectTransform, 260, 15, Width - 276, 20);
 
             for (int row = 0; row < 5; row++)
             {
-                float y = 30 + row * (RowH + 4);
-                var label = UIFactory.Text("Label", _root, 15, UIFactory.DimTextColor, TextAlignmentOptions.MidlineLeft,
-                    "<b>" + Labels[row] + "</b>\n<size=11>" + Keys[row] + "</size>");
-                UIFactory.Place(label.rectTransform, 12, y, 70, RowH);
+                float y = 42 + row * (RowH + 4);
+                var strip = UIFactory.Plate("Row", _root, UIFactory.SegmentColor);
+                UIFactory.Place(strip.rectTransform, 14, y, Width - 28, RowH);
+                var label = UIFactory.Text("Label", _root, 14, UIFactory.TextColor, TextAlignmentOptions.MidlineLeft,
+                    "<b>" + Labels[row] + "</b> <size=12><color=#8AA0C0>" + Keys[row] + "</color></size>");
+                UIFactory.Place(label.rectTransform, 26, y, 84, RowH);
                 int r = row;
-                StepButton(r, "<<", 86, y, -1, true);
-                StepButton(r, "<", 132, y, -1, false);
-                var value = UIFactory.Text("Value", _root, 16, UIFactory.TextColor, TextAlignmentOptions.Center);
-                UIFactory.Place(value.rectTransform, 174, y, Width - 174 - 98, RowH);
+                StepButton(r, "<<", 108, y, -1, true);
+                StepButton(r, "<", 144, y, -1, false);
+                var value = UIFactory.Text("Value", _root, 15.5f, UIFactory.TextColor, TextAlignmentOptions.Center);
+                value.lineSpacing = -8;
+                UIFactory.Place(value.rectTransform, 180, y, Width - 180 - 90, RowH);
                 _values[row] = new BufferedText(value, 256);
-                StepButton(r, ">", Width - 94, y, 1, false);
-                StepButton(r, ">>", Width - 52, y, 1, true);
+                StepButton(r, ">", Width - 86, y, 1, false);
+                StepButton(r, ">>", Width - 50, y, 1, true);
             }
 
-            _status = new BufferedText(UIFactory.Text("Status", _root, 15, UIFactory.TextColor, TextAlignmentOptions.TopLeft), 384);
-            UIFactory.Place(_status.Target.rectTransform, 12, 232, Width - 24, 36);
+            _status = new BufferedText(UIFactory.Text("Status", _root, 15, UIFactory.TextColor), 384);
+            UIFactory.Place(_status.Target.rectTransform, 20, 254, Width - 40, 36);
 
-            _windowButton = UIFactory.Button("FindWindow", _root, UIFactory.RowColor, () => _controller.FindRecoveryWindow(), out var wbg);
-            UIFactory.Place(wbg.rectTransform, 12, Height - 48, 190, 40);
-            var wt = UIFactory.Text("Label", wbg.transform, 15, Color.white, TextAlignmentOptions.Center,
-                "<b>FIND WINDOW</b> <size=12>[N]</size>\n<size=11>best launch time for this plane</size>");
+            _windowButton = UIFactory.Button("FindWindow", _root, UIFactory.Hex(0x1E4E70, 0.85f), () => _controller.FindRecoveryWindow(), out var wbg);
+            UIFactory.Border(wbg, UIFactory.Alpha(UIFactory.Cyan, 0.7f));
+            UIFactory.Place(wbg.rectTransform, 14, Height - 58, 192, 44);
+            var wt = UIFactory.Display("Label", wbg.transform, 15, Color.white, TextAlignmentOptions.Center,
+                "<b>FIND WINDOW</b> <size=12>[N]</size>\n<size=11.5>best launch time for this plane</size>");
             UIFactory.Stretch(wt.rectTransform, 2, 2, 2, 2);
 
-            _launchButton = UIFactory.Button("LaunchRecovery", _root, new Color(0.62f, 0.45f, 0.12f), () => _controller.LaunchRecovery(), out var lbg);
-            UIFactory.Place(lbg.rectTransform, 210, Height - 48, Width - 222, 40);
-            _launchCooldown = UIFactory.CooldownOverlay(lbg.transform);
-            var lt = UIFactory.Text("Label", lbg.transform, 17, Color.white, TextAlignmentOptions.Center);
+            _launchButton = UIFactory.Button("LaunchRecovery", _root, UIFactory.Amber, () => _controller.LaunchRecovery(), out var lbg);
+            UIFactory.Shade(lbg, new Color(1.25f, 1.25f, 1.25f), new Color(0.88f, 0.7f, 0.55f));
+            UIFactory.Place(lbg.rectTransform, 216, Height - 58, Width - 230, 44);
+            _launchCooldown = UIFactory.Cover(lbg.transform, UIFactory.Hex(0x1A0D04, 0.72f));
+            UIFactory.Border(lbg, UIFactory.Hex(0xFFE0A8, 0.8f));
+            var lt = UIFactory.Display("Label", lbg.transform, 16, UIFactory.Ink, TextAlignmentOptions.Center);
             UIFactory.Stretch(lt.rectTransform, 4, 2, 4, 2);
             _launchLabel = new BufferedText(lt);
 
@@ -85,10 +89,11 @@ namespace Orbital.UI
 
         private void StepButton(int row, string text, float x, float y, int dir, bool coarse)
         {
-            UIFactory.Button(text, _root, UIFactory.RowColor, () => Step(row, dir, coarse), out var bg);
-            UIFactory.Place(bg.rectTransform, x, y, 40, RowH);
-            var t = UIFactory.Text("Label", bg.transform, 16, UIFactory.TextColor, TextAlignmentOptions.Center, text);
-            UIFactory.Stretch(t.rectTransform, 0, 0, 0, 0);
+            UIFactory.Button(text, _root, UIFactory.Hex(0x1C3454, 0.9f), () => Step(row, dir, coarse), out var bg);
+            UIFactory.Border(bg, UIFactory.LineColor);
+            UIFactory.Place(bg.rectTransform, x, y + 4, 33, RowH - 8);
+            var t = UIFactory.Display("Label", bg.transform, 15, UIFactory.TextColor, TextAlignmentOptions.Center, text);
+            UIFactory.Stretch(t.rectTransform);
         }
 
         /// <summary>One step of a setting: fine, or coarse (5-10x).</summary>
@@ -117,7 +122,7 @@ namespace Orbital.UI
             HandleKeys(dt);
             var sim = Sim;
             double duration = sim.GetLaunchCooldownDuration();
-            _launchCooldown.fillAmount = duration > 0 ? (float)(sim.State.launchCooldown / duration) : 0;
+            UIFactory.SetCover(_launchCooldown, duration > 0 ? (float)(sim.State.launchCooldown / duration) : 0);
             bool target = _controller.TryGetRecoveryTarget(out _);
             Set(_launchButton, target && !ShipEnRoute() && sim.CanLaunchRecovery(_controller.RecoveryApogee));
             Set(_windowButton, target);
@@ -137,11 +142,10 @@ namespace Orbital.UI
 
         private void HandleKeys(float dt)
         {
-#if ENABLE_LEGACY_INPUT_MANAGER
-            bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            if (Input.GetKeyDown(KeyCode.Tab)) _controller.CycleRecoveryTarget(shift ? -1 : 1);
-            if (Input.GetKeyDown(KeyCode.N)) _controller.FindRecoveryWindow();
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) _controller.LaunchRecovery();
+            bool shift = GameInput.Held(KeyCode.LeftShift) || GameInput.Held(KeyCode.RightShift);
+            if (GameInput.Down(KeyCode.Tab)) _controller.CycleRecoveryTarget(shift ? -1 : 1);
+            if (GameInput.Down(KeyCode.N)) _controller.FindRecoveryWindow();
+            if (GameInput.Down(KeyCode.Return) || GameInput.Down(KeyCode.KeypadEnter)) _controller.LaunchRecovery();
             Repeat(KeyCode.LeftBracket, 1, -1, shift, dt);
             Repeat(KeyCode.RightBracket, 1, 1, shift, dt);
             Repeat(KeyCode.Semicolon, 2, -1, shift, dt);
@@ -150,14 +154,12 @@ namespace Orbital.UI
             Repeat(KeyCode.Period, 3, 1, shift, dt);
             Repeat(KeyCode.Minus, 4, -1, shift, dt);
             Repeat(KeyCode.Equals, 4, 1, shift, dt);
-#endif
         }
 
-#if ENABLE_LEGACY_INPUT_MANAGER
         /// <summary>A step on key down, then repeated steps while the key stays held.</summary>
         private void Repeat(KeyCode key, int row, int dir, bool coarse, float dt)
         {
-            if (Input.GetKeyDown(key))
+            if (GameInput.Down(key))
             {
                 Step(row, dir, coarse);
                 _repeatKey = key;
@@ -165,13 +167,12 @@ namespace Orbital.UI
                 return;
             }
             if (_repeatKey != key) return;
-            if (!Input.GetKey(key)) { _repeatKey = KeyCode.None; return; }
+            if (!GameInput.Held(key)) { _repeatKey = KeyCode.None; return; }
             _repeatTimer -= dt;
             if (_repeatTimer > 0) return;
             _repeatTimer = RepeatInterval;
             Step(row, dir, coarse);
         }
-#endif
 
         // ------------------------------------------------------------------ 10 Hz text
 
@@ -185,13 +186,13 @@ namespace Orbital.UI
             bool has = _controller.TryGetRecoveryTarget(out var a);
 
             var v = _values[0].Begin();
-            if (!has) v.Append(state.asteroids.Count == 0 ? "<color=#8fa0bf>No asteroids yet - wait for one to fall in</color>" : "<color=#8fa0bf>None</color>");
+            if (!has) v.Append(state.asteroids.Count == 0 ? "<color=#8AA0C0>No asteroids yet - wait for one to fall in</color>" : "<color=#8AA0C0>None</color>");
             else
             {
                 int band = sim.BandOf(a.orbit.a);
                 v.Append("<b>Asteroid ").AppendInt(a.id).Append("</b>  ").Append(cfg.shells[band].name).Append(' ')
                  .AppendInt((long)((a.orbit.a - cfg.earthRadius) * 6371)).Append(" km  ")
-                 .AppendFixed1(a.orbit.i / Deg).Append("°  <color=#ffd24a>$").AppendNumber(sim.GetRecoveryPayout(a)).Append("</color>\n<size=12><color=#8fa0bf>");
+                 .AppendFixed1(a.orbit.i / Deg).Append("°  <color=#FFD27A>$").AppendNumber(sim.GetRecoveryPayout(a)).Append("</color>\n<size=12><color=#8AA0C0>");
                 if (now < a.arrival) v.Append("falling in, captured in ").AppendFixed1(a.arrival - now).Append('s');
                 else v.Append("leaves in ").AppendInt((long)(a.departure - now)).Append('s');
                 v.Append("  (").AppendInt(state.asteroids.Count).Append(" in sky)</color></size>");
@@ -202,29 +203,29 @@ namespace Orbital.UI
             var t = _values[1].Begin();
             if (launchIn <= 0.05) t.Append("<b>NOW</b>");
             else t.Append("<b>T-").AppendFixed1(launchIn).Append("s</b>");
-            t.Append("\n<size=12><color=#8fa0bf>the launch site turns with the Earth: timing sets the plane</color></size>");
+            t.Append("\n<size=12><color=#8AA0C0>the launch site turns with the Earth: timing sets the plane</color></size>");
             _values[1].Commit();
 
             double inc = _controller.RecoveryInclination / Deg;
             var p = _values[2].Begin();
             p.Append("<b>").AppendFixed1(inc).Append("°</b>");
-            if (has) p.Append("  <size=13><color=#8fa0bf>asteroid ").AppendFixed1(a.orbit.i / Deg).Append("°</color></size>");
-            p.Append("\n<size=12><color=#8fa0bf>").Append(inc > 90 ? "retrograde: flies against the Earth's spin"
+            if (has) p.Append("  <size=13><color=#8AA0C0>asteroid ").AppendFixed1(a.orbit.i / Deg).Append("°</color></size>");
+            p.Append("\n<size=12><color=#8AA0C0>").Append(inc > 90 ? "retrograde: flies against the Earth's spin"
                 : "tilt of the orbit (the site's latitude is the lowest you can fly)").Append("</color></size>");
             _values[2].Commit();
 
             double coast = _controller.RecoveryCoast, period = sim.ParkingPeriod;
             var c = _values[3].Begin();
-            c.Append("<b>").AppendFixed1(coast).Append("s</b>  <size=13><color=#8fa0bf>").AppendInt((long)(coast / period * 360)).Append("° round the parking orbit</color></size>")
-             .Append("\n<size=12><color=#8fa0bf>wait before the transfer burn: moves where the apogee is</color></size>");
+            c.Append("<b>").AppendFixed1(coast).Append("s</b>  <size=13><color=#8AA0C0>").AppendInt((long)(coast / period * 360)).Append("° round the parking orbit</color></size>")
+             .Append("\n<size=12><color=#8AA0C0>wait before the transfer burn: moves where the apogee is</color></size>");
             _values[3].Commit();
 
             double apo = _controller.RecoveryApogee;
             var ap = _values[4].Begin();
-            ap.Append("<b>").AppendInt((long)((apo - cfg.earthRadius) * 6371)).Append(" km</b>  <size=13><color=#8fa0bf>")
+            ap.Append("<b>").AppendInt((long)((apo - cfg.earthRadius) * 6371)).Append(" km</b>  <size=13><color=#8AA0C0>")
               .Append(cfg.shells[sim.BandOf(apo)].name);
             if (has) ap.Append(", asteroid ").AppendInt((long)((a.orbit.Periapsis - cfg.earthRadius) * 6371)).Append('-').AppendInt((long)((a.orbit.Apoapsis - cfg.earthRadius) * 6371)).Append(" km");
-            ap.Append("</color></size>\n<size=12><color=#8fa0bf>highest point of the transfer: longer climbs take longer</color></size>");
+            ap.Append("</color></size>\n<size=12><color=#8AA0C0>highest point of the transfer: longer climbs take longer</color></size>");
             _values[4].Commit();
 
             var s = _status.Begin();
@@ -237,15 +238,15 @@ namespace Orbital.UI
                 var l = flight ?? _controller.PlanRecovery();
                 double miss = sim.PredictMiss(l, a, out double tMin);
                 double range = sim.CaptureRange(a);
-                if (double.IsInfinity(miss)) s.Append("<color=#ff8a5a>The ship's search ends before the asteroid is captured: launch later</color>");
+                if (double.IsInfinity(miss)) s.Append("<color=#FF9C6B>The ship's search ends before the asteroid is captured: launch later</color>");
                 else
                 {
                     bool hit = miss <= range;
-                    s.Append(flight != null ? "<b>Ship en route</b>  " : "").Append(hit ? "<color=#5cd97a><b>ON TARGET</b> " : "<color=#ff8a5a><b>MISS</b> ")
+                    s.Append(flight != null ? "<b>Ship en route</b>  " : "").Append(hit ? "<color=#5CF0AE><b>ON TARGET</b> " : "<color=#FF9C6B><b>MISS</b> ")
                      .Append("closest pass ").AppendInt((long)(miss * 6371)).Append(" km</color> (capture ").AppendInt((long)(range * 6371))
                      .Append(" km), in ").AppendFixed1(System.Math.Max(0, tMin - now)).Append('s');
                     if (flight == null && !double.IsInfinity(_controller.RecoveryWindowMiss))
-                        s.Append("\n<size=12><color=#8fa0bf>last window search: best pass ").AppendInt((long)(_controller.RecoveryWindowMiss * 6371))
+                        s.Append("\n<size=12><color=#8AA0C0>last window search: best pass ").AppendInt((long)(_controller.RecoveryWindowMiss * 6371))
                          .Append(" km. Still far? Change the plane, coast or apogee and search again</color></size>");
                 }
             }
@@ -254,7 +255,7 @@ namespace Orbital.UI
             double cost = sim.GetRecoveryCost(apo);
             var lb = _launchLabel.Begin();
             lb.Append("<b>LAUNCH RECOVERY</b> <size=13>[Enter]</size>  ")
-              .Append(state.money >= cost ? "<color=#ffffff>$" : "<color=#ffb0a0>$").AppendNumber(cost).Append("</color>");
+              .Append(state.money >= cost ? "<color=#1C0F02>$" : "<color=#8E1000>$").AppendNumber(cost).Append("</color>");
             if (has)
             {
                 lb.Append("\n<size=12>pays $").AppendNumber(sim.GetRecoveryPayout(a));

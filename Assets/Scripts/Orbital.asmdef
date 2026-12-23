@@ -2,6 +2,7 @@
     "name": "Orbital",
     "rootNamespace": "Orbital",
     "references": [
+        "Unity.InputSystem",
         "Unity.TextMeshPro",
         "UnityEngine.UI"
     ],

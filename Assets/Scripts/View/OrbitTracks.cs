@@ -31,7 +31,7 @@ namespace Orbital.View
             var v = go.AddComponent<OrbitTracks>();
             v._controller = controller;
             v._camera = camera;
-            v._hero = WorldSpace.Line("FollowedOrbit", go.transform, new Color(0.55f, 1f, 0.85f, 0.85f), 0.01f, true);
+            v._hero = WorldSpace.Line("FollowedOrbit", go.transform, new Color(0.45f, 1f, 0.82f, 0.9f), true, WorldSpace.Glow(1.5f, 48f, 1.5f));
             v._hero.enabled = false;
             return v;
         }
@@ -41,7 +41,7 @@ namespace Orbital.View
             var sim = _controller.Sim;
             var k = sim.Physics;
             double t = _controller.RenderTime;
-            float width = 0.0016f * _camera.Distance;
+            float width = 0.0011f * WorldSpace.GlowWidth * _camera.Distance;
 
             // Followed object: every frame (it may be manoeuvring).
             SpaceObject followed = null;
@@ -65,9 +65,9 @@ namespace Orbital.View
                 {
                     if (used == MaxTracks) break;
                     if (o.kind != ObjectKind.Satellite || o.shell != shell) continue;
-                    var lr = _tracks[used] ?? (_tracks[used] = WorldSpace.Line("Track", transform, Color.white, 0.01f, true));
+                    var lr = _tracks[used] ?? (_tracks[used] = WorldSpace.Line("Track", transform, Color.white, true));
                     float h = WorldSpace.Hash01(o.id);
-                    lr.startColor = lr.endColor = Color.HSVToRGB(0.5f + 0.12f * h, 0.45f, 1f) * new Color(1, 1, 1, 0.28f);
+                    lr.startColor = lr.endColor = Color.HSVToRGB(0.5f + 0.12f * h, 0.45f, 1f) * new Color(1, 1, 1, 0.13f);
                     lr.widthMultiplier = width;
                     lr.enabled = true;
                     Sample(o.orbit, t, k, lr);
