@@ -6,7 +6,7 @@ namespace Orbital.View
     /// <summary>High-resolution UV sphere laid out like <see cref="EarthSurface"/>'s maps.</summary>
     public static class SphereMesh
     {
-        /// <summary>UV sphere matching the maps' layout (u = longitude from +x toward +z, v = latitude), outward faces, tangents.</summary>
+        /// <summary>UV sphere matching the maps' layout (u = longitude from +x toward +z, v = latitude), outward faces.</summary>
         public static Mesh Build(int segments, int rings)
         {
             var verts = new Vector3[(segments + 1) * (rings + 1)];
@@ -35,7 +35,6 @@ namespace Orbital.View
             mesh.uv = uvs;
             mesh.triangles = tris;
             mesh.normals = Array.ConvertAll(verts, v => v.normalized);
-            mesh.RecalculateTangents();
             mesh.RecalculateBounds();
             return mesh;
         }

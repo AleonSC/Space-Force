@@ -44,8 +44,8 @@ namespace Orbital.View
                 v._slots[b] = new OrbitalElements[MaxPerBin];
                 v._rngs[b] = new System.Random(1000 + b * 7919);
             }
-            v._mesh = WorldSpace.Cube;
-            v._material = WorldSpace.Lit(new Color(0.62f, 0.6f, 0.58f), 0.2f, 0.4f, new Color(0.08f, 0.07f, 0.06f));
+            v._mesh = WorldSpace.Combine("Debris", new WorldSpace.Part(WorldSpace.Cube, Matrix4x4.identity, new Color(0.78f, 0.66f, 0.54f), 1f));
+            v._material = WorldSpace.Lit(Color.white, 0.55f, new Color(0.16f, 0.09f, 0.05f));
             v._spins = new Quaternion[64];
             var rng = new System.Random(3);
             for (int i = 0; i < v._spins.Length; i++)
@@ -60,8 +60,8 @@ namespace Orbital.View
             var k = sim.Physics;
             double t = _controller.RenderTime;
             int families = cfg.FamilyCount;
-            // ~1.6 px per piece wherever it is, so the real gaps between pieces show at every zoom.
-            float pixel = _camera.PixelAngle * 1.6f;
+            // ~1.8 px per piece wherever it is, so the real gaps between pieces show at every zoom.
+            float pixel = _camera.PixelAngle * 1.8f;
             Vector3 camPos = _camera.transform.position;
             int total = 0;
 

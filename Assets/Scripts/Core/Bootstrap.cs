@@ -15,18 +15,14 @@ namespace Orbital.Core
         private static void Initialize()
         {
             if (GameObject.Find("NoOrbitalBootstrap") != null) return;
-#if UNITY_2022_2_OR_NEWER
             if (Object.FindAnyObjectByType<GameController>() != null) return;
-#else
-            if (Object.FindObjectOfType<GameController>() != null) return;
-#endif
             Application.targetFrameRate = 60;
             Build(GameConfig.LoadOrCreateDefault());
         }
 
         /// <summary>
         /// Starts over: deletes the save, tears down the current game (controller, world views, UI) and builds a
-        /// fresh one. The camera, sun and event system are reused.
+        /// fresh one. The camera and event system are reused.
         /// </summary>
         public static void NewGame(GameController current)
         {
@@ -48,6 +44,7 @@ namespace Orbital.Core
 
             var world = new GameObject("World");
             world.transform.SetParent(root.transform, false);
+            SpaceBackdrop.Create(world.transform, camera);
             EarthView.Create(world.transform, controller, camera);
             var fx = EffectsView.Create(world.transform, controller, camera);
             ObjectsView.Create(world.transform, controller, camera, fx);
@@ -57,6 +54,7 @@ namespace Orbital.Core
             LaunchPreview.Create(world.transform, controller, camera);
             LaunchCam.Create(world.transform, controller, camera);
             OrbitTracks.Create(world.transform, controller, camera);
+            TrailsView.Create(world.transform, controller, camera);
             GameAudio.Create(world.transform, controller, camera.Camera);
 
             UIController.Create(root.transform, controller);

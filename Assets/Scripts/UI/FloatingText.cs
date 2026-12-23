@@ -9,7 +9,7 @@ namespace Orbital.UI
 {
     /// <summary>
     /// Numbers that pop up where things happen and drift up: "+$1/s" when a satellite starts earning, "-$1/s" when
-    /// one is lost, "+$250" for an asteroid, "-12 debris" while sweeping. Spends ("-$10") pop under the money
+    /// one is lost, "+$250" for an asteroid, "-12 debris" while sweeping. Spends ("-$10") pop beside the money
     /// counter. A fixed pool: when it is full (a cascade at 8x), new popups are dropped rather than queued.
     /// </summary>
     public sealed class FloatingText
@@ -25,14 +25,15 @@ namespace Orbital.UI
             public bool active;
         }
 
-        private readonly RectTransform _root;
+        private readonly RectTransform _world, _front; // over the scene but under the panels; over the panels
         private readonly GameController _controller;
         private readonly Popup[] _pool = new Popup[PoolSize];
         private long _cursor;
         private double _sweptPending;
         private float _sweepTimer;
+        private int _lastSpend = -1;
 
-        /// <summary>Screen point (pixels) spends pop from: just under the money counter. Set by the UI.</summary>
+        /// <summary>Screen point (pixels) spends pop from: beside the money counter. Set by the UI.</summary>
         public System.Func<Vector2> MoneyAnchor;
         /// <summary>Screen point sweep results pop from: above the Clean button. Set by the UI.</summary>
         public System.Func<Vector2> SweepAnchor;
@@ -40,46 +41,50 @@ namespace Orbital.UI
         public FloatingText(RectTransform canvasRoot, GameController controller)
         {
             _controller = controller;
-            _root = UIFactory.Rect("FloatingText", canvasRoot);
-            UIFactory.Stretch(_root, 0, 0, 0, 0);
-            _root.pivot = new Vector2(0.5f, 0.5f);
+            _world = Layer("WorldPopups", canvasRoot);
+            _world.SetAsFirstSibling();
+            _front = Layer("Popups", canvasRoot);
             for (int i = 0; i < PoolSize; i++)
             {
-                var t = UIFactory.Text("Popup", _root, 20, Color.white, TextAlignmentOptions.Center);
+                var t = UIFactory.Display("Popup", _front, 21, Color.white, TextAlignmentOptions.Center);
                 var rt = t.rectTransform;
                 rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
                 rt.sizeDelta = new Vector2(260, 40);
-#if UNITY_6000_0_OR_NEWER
                 t.textWrappingMode = TextWrappingModes.NoWrap;
-#else
-                t.enableWordWrapping = false;
-#endif
-                t.outlineWidth = 0.18f;
-                t.outlineColor = new Color32(0, 0, 0, 200);
                 t.gameObject.SetActive(false);
                 _pool[i].text = t;
             }
             _cursor = controller.Sim.Events.Head;
         }
 
-        /// <summary>Pops text at a screen point (pixels).</summary>
-        public void SpawnScreen(Vector2 screen, string text, Color color, float scale = 1f, bool sink = false)
+        private static RectTransform Layer(string name, RectTransform root)
+        {
+            var rt = UIFactory.Rect(name, root);
+            UIFactory.Stretch(rt, 0, 0, 0, 0);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            return rt;
+        }
+
+        /// <summary>Pops text at a screen point (pixels), over the panels or under them. <paramref name="dir"/> scales the rise.</summary>
+        public int SpawnScreen(Vector2 screen, string text, Color color, float scale = 1f, float dir = 1f, bool front = true)
         {
             int slot = -1;
             for (int i = 0; i < PoolSize; i++)
                 if (!_pool[i].active) { slot = i; break; }
-            if (slot < 0) return;
-            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_root, screen, null, out var local)) return;
+            if (slot < 0) return slot;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(front ? _front : _world, screen, null, out var local)) return -1;
             ref var p = ref _pool[slot];
             p.active = true;
             p.start = local;
             p.born = Time.unscaledTime;
             p.scale = scale;
-            p.dir = sink ? -0.5f : 1f;
+            p.dir = dir;
+            p.text.rectTransform.SetParent(front ? _front : _world, false);
             p.text.text = text;
             p.text.color = color;
             p.text.gameObject.SetActive(true);
             p.text.rectTransform.anchoredPosition = local;
+            return slot;
         }
 
         /// <summary>Pops text over a point in the orbital frame (skipped when it is behind the camera).</summary>
@@ -90,7 +95,7 @@ namespace Orbital.UI
             Vector3 world = WorldSpace.ToUnity(new Vec3d(e.x, e.y, e.z));
             Vector3 sp = cam.WorldToScreenPoint(world);
             if (sp.z <= 0) return;
-            SpawnScreen(new Vector2(sp.x, sp.y + lift), text, color, scale);
+            SpawnScreen(new Vector2(sp.x, sp.y + lift), text, color, scale, 1f, false);
         }
 
         public void Update(float dt)
@@ -117,6 +122,7 @@ namespace Orbital.UI
                 {
                     p.active = false;
                     p.text.gameObject.SetActive(false);
+                    if (i == _lastSpend) _lastSpend = -1;
                     continue;
                 }
                 float rise = 1f - (1f - t) * (1f - t);
@@ -182,8 +188,16 @@ namespace Orbital.UI
             }
         }
 
-        private void Spend(double amount) =>
-            SpawnScreen(MoneyAnchor(), "-$" + NumberFormatter.Format(amount), UIFactory.Red, 0.85f, true);
+        /// <summary>A new spend replaces the last one: they all pop in the same place.</summary>
+        private void Spend(double amount)
+        {
+            if (_lastSpend >= 0 && _pool[_lastSpend].active)
+            {
+                _pool[_lastSpend].active = false;
+                _pool[_lastSpend].text.gameObject.SetActive(false);
+            }
+            _lastSpend = SpawnScreen(MoneyAnchor(), "-$" + NumberFormatter.Format(amount), UIFactory.Red, 0.85f, -0.25f);
+        }
 
         /// <summary>What one satellite in the band earns per second right now (after the dirty-sky multiplier).</summary>
         private static double PerSatellite(SimulationService sim, int shell) =>

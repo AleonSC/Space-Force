@@ -1,4 +1,5 @@
 using Orbital.Core;
+using Orbital.View;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -6,18 +7,21 @@ using UnityEngine.UI;
 namespace Orbital.UI
 {
     /// <summary>
-    /// Esc / MENU overlay: Resume, New Game (asks for a second click, since it wipes the save) and Quit.
-    /// The simulation is paused while it is open.
+    /// Esc / menu overlay: Resume, New Game (asks for a second click, since it wipes the save) and Quit.
+    /// The simulation is paused and the scene goes out of focus while it is open.
     /// </summary>
     public sealed class PauseMenu
     {
-        private const float ConfirmWindow = 3f;
+        private const float ConfirmWindow = 3f, Width = 440f;
+        private static readonly Color NewGameColor = UIFactory.Hex(0x4A2230, 0.85f);
 
         private readonly GameController _controller;
         private readonly GameObject _root;
+        private readonly CanvasGroup _group;
+        private readonly RectTransform _panel;
         private readonly TextMeshProUGUI _newGameLabel;
         private readonly Image _newGameBg;
-        private float _confirmUntil = -1;
+        private float _confirmUntil = -1, _shown;
 
         public bool IsOpen => _root.activeSelf;
 
@@ -26,33 +30,42 @@ namespace Orbital.UI
             _controller = controller;
 
             // Full-screen dimmer that also swallows clicks on the HUD behind it.
-            var dim = UIFactory.Panel("PauseMenu", canvas, new Color(0f, 0.01f, 0.03f, 0.72f));
-            UIFactory.Stretch(dim.rectTransform, 0, 0, 0, 0);
+            var dim = UIFactory.Panel("PauseMenu", canvas, UIFactory.Hex(0x02060E, 0.62f), null, true);
+            UIFactory.Stretch(dim.rectTransform);
             _root = dim.gameObject;
+            _group = _root.AddComponent<CanvasGroup>();
 
-            var panel = UIFactory.Panel("Panel", dim.transform, UIFactory.PanelColor).rectTransform;
-            panel.anchorMin = panel.anchorMax = panel.pivot = new Vector2(0.5f, 0.5f);
-            panel.sizeDelta = new Vector2(420, 380);
+            var glass = UIFactory.Glass("Panel", dim.transform);
+            UIFactory.Glow(glass, UIFactory.Alpha(UIFactory.Cyan, 0.35f), UITheme.Cut.Large);
+            _panel = UIFactory.Pin(glass.rectTransform, new Vector2(0.5f, 0.5f), 0, 0, Width, 404);
 
-            var title = UIFactory.Text("Title", panel, 40, UIFactory.TextColor, TextAlignmentOptions.Center, "PAUSED");
-            UIFactory.Place(title.rectTransform, 0, 22, 420, 50);
+            var kicker = UIFactory.Label("Kicker", _panel, "ORBITAL", 13);
+            kicker.alignment = TextAlignmentOptions.Top;
+            kicker.color = UIFactory.Cyan;
+            UIFactory.Place(kicker.rectTransform, 0, 30, Width, 18);
+            var title = UIFactory.Display("Title", _panel, 42, UIFactory.TextColor, TextAlignmentOptions.Center, "<b>PAUSED</b>");
+            title.characterSpacing = 10;
+            UIFactory.Place(title.rectTransform, 0, 48, Width, 54);
+            UIFactory.Place(UIFactory.Panel("Line", _panel, UIFactory.Alpha(UIFactory.Cyan, 0.5f), UITheme.FadeRight).rectTransform, Width / 2, 112, 150, 1);
+            var mirrored = UIFactory.Place(UIFactory.Panel("Line", _panel, UIFactory.Alpha(UIFactory.Cyan, 0.5f), UITheme.FadeRight).rectTransform, Width / 2, 112, 150, 1);
+            mirrored.localScale = new Vector3(-1, 1, 1);
 
-            AddButton(panel, "Resume", 96, new Color(0.2f, 0.42f, 0.7f), Close, out _);
-            _newGameLabel = AddButton(panel, "New Game", 176, new Color(0.55f, 0.22f, 0.16f), OnNewGame, out _newGameBg);
-            AddButton(panel, "Quit", 256, UIFactory.RowColor, Quit, out _);
+            AddButton("Resume", 136, UIFactory.Hex(0x1E5E86, 0.9f), UIFactory.Cyan, Close, out _);
+            _newGameLabel = AddButton("New Game", 208, NewGameColor, UIFactory.Red, OnNewGame, out _newGameBg);
+            AddButton("Quit", 280, UIFactory.RowColor, UIFactory.StrongLineColor, Quit, out _);
 
-            var hint = UIFactory.Text("Hint", panel, 15, UIFactory.DimTextColor, TextAlignmentOptions.Center, "Esc to resume. Progress autosaves.");
-            UIFactory.Place(hint.rectTransform, 0, 336, 420, 26);
+            var hint = UIFactory.Text("Hint", _panel, 14, UIFactory.LabelColor, TextAlignmentOptions.Center, "[Esc] to resume  ·  progress saves by itself");
+            UIFactory.Place(hint.rectTransform, 0, 354, Width, 26);
 
             _root.SetActive(false);
         }
 
-        private static TextMeshProUGUI AddButton(RectTransform panel, string label, float y, Color color,
-            UnityEngine.Events.UnityAction onClick, out Image bg)
+        private TextMeshProUGUI AddButton(string label, float y, Color color, Color edge, UnityEngine.Events.UnityAction onClick, out Image bg)
         {
-            UIFactory.Button(label, panel, color, onClick, out bg);
-            UIFactory.Place(bg.rectTransform, 60, y, 300, 64);
-            var t = UIFactory.Text("Label", bg.transform, 24, Color.white, TextAlignmentOptions.Center, label);
+            UIFactory.Button(label, _panel, color, onClick, out bg);
+            UIFactory.Border(bg, UIFactory.Alpha(edge, 0.7f));
+            UIFactory.Place(bg.rectTransform, 60, y, Width - 120, 58);
+            var t = UIFactory.Display("Label", bg.transform, 20, Color.white, TextAlignmentOptions.Center, label);
             UIFactory.Stretch(t.rectTransform, 4, 4, 4, 4);
             return t;
         }
@@ -62,6 +75,9 @@ namespace Orbital.UI
             _root.SetActive(true);
             _root.transform.SetAsLastSibling(); // above the HUD
             _controller.Paused = true;
+            _shown = 0f;
+            Animate();
+            if (PostFx.Current != null) PostFx.Current.DefocusTarget = 1f;
             ResetConfirm();
         }
 
@@ -69,6 +85,7 @@ namespace Orbital.UI
         {
             _root.SetActive(false);
             _controller.Paused = false;
+            if (PostFx.Current != null) PostFx.Current.DefocusTarget = 0f;
         }
 
         public void Toggle()
@@ -77,10 +94,22 @@ namespace Orbital.UI
             else Open();
         }
 
-        /// <summary>Per frame while open: the confirm prompt times out.</summary>
+        /// <summary>Per frame while open: the opening motion, and the confirm prompt timing out.</summary>
         public void Update()
         {
+            if (_shown < 1f)
+            {
+                _shown = Mathf.MoveTowards(_shown, 1f, Time.unscaledDeltaTime * 6f);
+                Animate();
+            }
             if (_confirmUntil >= 0 && Time.unscaledTime > _confirmUntil) ResetConfirm();
+        }
+
+        private void Animate()
+        {
+            float k = 1f - (1f - _shown) * (1f - _shown);
+            _group.alpha = k;
+            _panel.localScale = Vector3.one * Mathf.Lerp(0.94f, 1f, k);
         }
 
         private void OnNewGame()
@@ -88,8 +117,8 @@ namespace Orbital.UI
             if (_confirmUntil < 0)
             {
                 _confirmUntil = Time.unscaledTime + ConfirmWindow;
-                _newGameLabel.text = "Sure? Click again\n<size=15>this deletes your save</size>";
-                _newGameBg.color = new Color(0.85f, 0.25f, 0.15f);
+                _newGameLabel.text = "Sure? Click again\n<size=13>this deletes your save</size>";
+                _newGameBg.color = UIFactory.Hex(0xB83434);
                 return;
             }
             _controller.Paused = false;
@@ -100,7 +129,7 @@ namespace Orbital.UI
         {
             _confirmUntil = -1;
             _newGameLabel.text = "New Game";
-            _newGameBg.color = new Color(0.55f, 0.22f, 0.16f);
+            _newGameBg.color = NewGameColor;
         }
 
         private void Quit()

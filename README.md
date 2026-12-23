@@ -1,11 +1,11 @@
 # Orbital: Launch & Debris
 
-Unity 2022.3 LTS+ incremental game (C#, built-in render pipeline, no paid or imported assets).
+Unity 6.7 LTS incremental game (C#, built-in render pipeline). Planet, sky, icons, panels and sounds are all generated in code; the only imported assets are two open-licence fonts.
 Launch satellites for income. Every launch leaves hardware in orbit, and debris collisions can cascade (Kessler syndrome).
 The world is 3D with real orbital mechanics: every tracked object flies its own Kepler orbit.
 
 ## Run
-1. Open this folder with Unity 2022.3 LTS or newer.
+1. Open this folder with Unity **6000.7.1f1** (6.7 LTS). The first open downloads packages and imports the TextMeshPro essentials. If Unity asks to enable the new input backends, either answer works.
 2. Press **Play** in any scene, including the default empty one. `Bootstrap` builds the camera, simulation, views and UI at runtime.
 
 Controls:
@@ -27,33 +27,38 @@ Controls:
 
 ### Feedback
 - **Sound**: every sound is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
-- **Popups**: `+$x/s` where a satellite starts earning, `-$x/s` where one is lost, `+$x` for an asteroid, `-N debris` while sweeping, and `-$cost` under the money counter for each spend.
+- **Popups**: `+$x/s` where a satellite starts earning, `-$x/s` where one is lost, `+$x` for an asteroid, `-N debris` while sweeping, and `-$cost` beside the money counter for each spend.
 - **Money counter**: rolls towards the real figure, punches on income, flashes red on spends. A launch you can't afford shakes the button.
 - **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, asteroid catches and runaway.
-- **Danger**: as a band nears runaway, its ring throbs, a red vignette pulses around the view and a heartbeat speeds up. Banners warn when a band becomes crowded and again when it nears a cascade.
+- **Danger**: as a band nears runaway, its ring throbs, the edges of the view pulse red and a heartbeat speeds up. Banners warn when a band becomes crowded and again when it nears a cascade.
 - **Milestones**: a "next goal" strip under the date (satellite counts, new bands, money earned, asteroids, clean busy bands). Reaching one plays a fanfare banner. They are cosmetic, with no rewards, so balance is unchanged.
 
 ### Manual editor steps
 - If you made `Assets/Resources/GameConfig.asset` with an earlier version, delete or recreate it (**Tools > Orbital > Create GameConfig Asset**). An old asset keeps the old compressed distances and gravity, which overrides the real-scale defaults.
-- For player builds only: add **Standard** and **Sprites/Default** to *Project Settings > Graphics > Always Included Shaders*. The views create their materials at runtime; the editor finds the shaders either way.
-- Camera controls use the legacy Input Manager (Unity's default). With the Input System package only, the camera stays at its default view.
+- None for colours, input or player builds: the project switches itself to linear colour space, reads input through whichever system is enabled, and ships its shaders from `Resources`.
+
+### Look
+- **Scene**: day and night Earth with city lights, clouds and scattering atmosphere, Milky Way sky, satellite trails, and a post stack (HDR bloom, tone mapping, vignette, grain) in `Assets/Resources/Orbital/Shaders`.
+- **Interface**: frosted-glass panels over the live scene. The canvas is 1920x1080 at 16:9 and grows on wider or taller screens, so panels never overlap.
+- **Fonts**: Chakra Petch and Saira Semi Condensed, both under the SIL Open Font License (texts next to the fonts in `Assets/Resources/Orbital/Fonts`).
+- **Render pipeline**: Unity 6.7 still supports the built-in pipeline but marks it deprecated. Moving to URP would mean porting the shaders and `PostFx`.
 
 ## Layout
 ```
 Assets/Scripts/
   Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach),
                BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
-  Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, GameState, ShellState,
+  Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, GameInput, GameState, ShellState,
                SimEvent(Buffer), UpgradeDefinition, SaveSystem, GameController, Bootstrap, ...
   Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Recovery: asteroids,
                recovery planning, miss prediction, capture), Modifiers,
                BalanceSimulator, BalanceTargets
-  View/        OrbitCamera, LaunchCam, EarthView (+ EarthSurface, Noise3D, SphereMesh), OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
+  View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
                LaunchPreview, RecoveryPreview, AsteroidView, Trajectory, WorldSpace, ViewColors
-  UI/          UIFactory, UIController, RecoveryPanel, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
-               FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (vignette + warnings)
-  Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter
-  Tests/       PhysicsTests, SimulationTests, SaveSystemTests (EditMode)
+  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
+               FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings)
+  Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space)
+  Tests/       PhysicsTests, SimulationTests, SaveSystemTests, GameCalendarTests (EditMode)
 ```
 The simulation is authoritative and deterministic. Views only read `State.objects`, `State.launches` and events, and propagate orbits to a smooth render time. Commands go through `GameController`.
 

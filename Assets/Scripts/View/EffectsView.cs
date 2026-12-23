@@ -14,7 +14,7 @@ namespace Orbital.View
     {
         private GameController _controller;
         private OrbitCamera _camera;
-        private ParticleSystem _ps;
+        private ParticleSystem _light, _smoke, _sparks;
         private long _cursor;
         private readonly System.Random _rng = new System.Random(29);
 
@@ -22,7 +22,7 @@ namespace Orbital.View
         private static readonly Color Hot = new Color(1f, 0.9f, 0.6f);
         private static readonly Color Cyan = new Color(0.45f, 0.9f, 1f);
         private static readonly Color Green = new Color(0.4f, 1f, 0.7f);
-        private static readonly Color Smoke = new Color(0.75f, 0.75f, 0.78f, 0.5f);
+        private static readonly Color Smoke = new Color(0.62f, 0.64f, 0.70f, 0.32f);
         private static readonly Color Dust = new Color(0.62f, 0.56f, 0.5f, 0.6f);
         private static readonly Color Gold = new Color(1f, 0.85f, 0.4f);
         private static readonly Color Laser = new Color(1f, 0.28f, 0.38f);
@@ -30,6 +30,7 @@ namespace Orbital.View
 
         /// <summary>Set by the bootstrap: lets cleanup lasers aim at the debris pieces actually removed.</summary>
         public DebrisCloudView Debris { get; set; }
+        private Material _laserMaterial;
 
         // Ground-based cleanup lasers: each shot climbs from a site on the surface, burns its target, then fades.
         private const float LaserTravel = 0.12f, LaserHold = 0.16f, LaserFade = 0.22f, LaserStagger = 0.07f;
@@ -74,19 +75,28 @@ namespace Orbital.View
             var fx = go.AddComponent<EffectsView>();
             fx._controller = controller;
             fx._camera = camera;
-            fx._ps = BuildParticles(go);
+            fx._light = BuildParticles(go.transform, "Light", WorldSpace.Sprite(Color.white, 3f, 4f), 6000);
+            fx._smoke = BuildParticles(go.transform, "Smoke", WorldSpace.Sprite(Color.white, 0.6f, 2.2f, true), 3000);
+            fx._sparks = BuildParticles(go.transform, "Sparks", WorldSpace.Sprite(Color.white, 5f, 5f), 3000);
+            var streaks = fx._sparks.GetComponent<ParticleSystemRenderer>();
+            streaks.renderMode = ParticleSystemRenderMode.Stretch; // sparks draw as streaks along their flight
+            streaks.lengthScale = 1.5f;
+            streaks.velocityScale = 0.16f;
+            fx._laserMaterial = WorldSpace.Glow(3.5f);
             fx._cursor = controller.Sim.Events.Head; // startup/offline events are not replayed visually
             return fx;
         }
 
-        private static ParticleSystem BuildParticles(GameObject go)
+        private static ParticleSystem BuildParticles(Transform parent, string name, Material material, int max)
         {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main;
             main.playOnAwake = false;
             main.loop = false;
-            main.maxParticles = 8000;
+            main.maxParticles = max;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.useUnscaledTime = true;
             var emission = ps.emission;
@@ -97,13 +107,13 @@ namespace Orbital.View
             col.enabled = true;
             var g = new Gradient();
             g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) },
-                new[] { new GradientAlphaKey(1, 0), new GradientAlphaKey(0.8f, 0.4f), new GradientAlphaKey(0, 1) });
+                new[] { new GradientAlphaKey(1, 0), new GradientAlphaKey(0.75f, 0.35f), new GradientAlphaKey(0, 1) });
             col.color = g;
             var sol = ps.sizeOverLifetime;
             sol.enabled = true;
             sol.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0, 0.6f, 1, 1.4f));
             var r = go.GetComponent<ParticleSystemRenderer>();
-            r.sharedMaterial = WorldSpace.Unlit(Color.white, WorldSpace.Dot);
+            r.sharedMaterial = material;
             r.renderMode = ParticleSystemRenderMode.Billboard;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = false;
@@ -116,14 +126,18 @@ namespace Orbital.View
         /// <summary>Effect size unit at a point: ~18 px on screen, so blasts read at any zoom.</summary>
         private float Scale(Vector3 at) => _camera.PixelsAt(at, 18f);
 
-        public void Emit(Vector3 pos, Vector3 vel, float size, float life, Color color)
+        /// <summary>One particle: light, or drifting smoke if <paramref name="color"/> is translucent.</summary>
+        public void Emit(Vector3 pos, Vector3 vel, float size, float life, Color color) =>
+            Emit(color.a < 0.99f ? _smoke : _light, pos, vel, size, life, color);
+
+        private static void Emit(ParticleSystem system, Vector3 pos, Vector3 vel, float size, float life, Color color)
         {
             var p = new ParticleSystem.EmitParams
             {
                 position = pos, velocity = vel, startSize = size, startLifetime = life, startColor = color,
                 applyShapeToPosition = false
             };
-            _ps.Emit(p, 1);
+            system.Emit(p, 1);
         }
 
         public void Flash(Vector3 pos, Color color, float size, float life = 0.35f) => Emit(pos, Vector3.zero, size * Scale(pos), life, color);
@@ -139,6 +153,17 @@ namespace Orbital.View
             }
         }
 
+        /// <summary>Hot streaks thrown out in all directions.</summary>
+        private void Sparks(Vector3 pos, int count, float speed, Color color, float life = 0.8f)
+        {
+            float s = Scale(pos);
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 v = RandomDir() * (speed * s * (0.4f + 1.2f * (float)_rng.NextDouble()));
+                Emit(_sparks, pos, v, s * (0.07f + 0.08f * (float)_rng.NextDouble()), life * (0.4f + 0.9f * (float)_rng.NextDouble()), color);
+            }
+        }
+
         public void Exhaust(Vector3 pos, Vector3 dir, float objectSize)
         {
             Vector3 jitter = RandomDir() * 0.02f;
@@ -150,7 +175,7 @@ namespace Orbital.View
         public void Shockwave(Vector3 pos, Color color, float pixels, float life = 0.7f, float delay = 0f)
         {
             if (_rings.Count >= MaxRings) return;
-            var lr = _ringPool.Count > 0 ? _ringPool.Pop() : WorldSpace.Line("Shockwave", transform, color, 1f, true);
+            var lr = _ringPool.Count > 0 ? _ringPool.Pop() : WorldSpace.Line("Shockwave", transform, color, true);
             lr.positionCount = RingSegments;
             lr.enabled = false;
             _rings.Add(new Wave { center = pos, color = color, start = Time.unscaledTime + delay, life = life, pixels = pixels, line = lr });
@@ -183,7 +208,7 @@ namespace Orbital.View
                     lr.SetPosition(k, w.center + (right * Mathf.Cos(a) + up * Mathf.Sin(a)) * radius);
                 }
                 float fade = 1f - t;
-                lr.widthMultiplier = _camera.PixelsAt(w.center, Mathf.Lerp(5f, 1.5f, t));
+                lr.widthMultiplier = _camera.PixelsAt(w.center, Mathf.Lerp(5f, 1.5f, t) * WorldSpace.GlowWidth);
                 lr.startColor = lr.endColor = new Color(w.color.r, w.color.g, w.color.b, w.color.a * fade * fade);
             }
         }
@@ -241,6 +266,8 @@ namespace Orbital.View
                         Flash(p, Hot, 3f, 0.5f);
                         Flash(p, Fire, 2f, 0.9f);
                         Burst(p, Vector3.zero, 14 + Mathf.Min(40, (int)e.value), 0.22f, Fire, 0.3f, 1.5f);
+                        Burst(p, Vector3.zero, 12, 0.07f, Smoke, 0.7f, 2.2f);
+                        Sparks(p, 18 + Mathf.Min(40, (int)e.value), 4.2f, Hot);
                         bool lost = e.type != SimEventType.Breakup;
                         Shockwave(p, Hot, lost ? 150f : 90f, lost ? 0.9f : 0.7f);
                         if (lost) Shockwave(p, Fire, 90f, 0.8f, 0.1f);
@@ -249,6 +276,7 @@ namespace Orbital.View
                     case SimEventType.DebrisCollision:
                         Flash(p, Fire, 1f, 0.4f);
                         Burst(p, Vector3.zero, 6, 0.12f, Fire, 0.2f, 0.9f);
+                        Sparks(p, 7, 2.4f, Hot, 0.5f);
                         break;
                     case SimEventType.Dodge:
                         Burst(p, Vector3.zero, 5, 0.04f, Cyan, 0.2f, 0.5f);
@@ -291,6 +319,7 @@ namespace Orbital.View
                         Flash(p, Green, 3f, 0.7f);
                         Flash(p, Gold, 2f, 1f);
                         Burst(p, Vector3.zero, 24, 0.08f, Gold, 0.3f, 1.4f);
+                        Sparks(p, 24, 3.4f, Gold, 1.2f);
                         Shockwave(p, Gold, 200f, 1.1f);
                         Shockwave(p, Green, 120f, 0.9f, 0.15f);
                         Shake(-1, 0.3f);
@@ -380,7 +409,7 @@ namespace Orbital.View
             if (axis.sqrMagnitude < 1e-6f) axis = Vector3.Cross(up, Vector3.right);
             float angle = maxAngle * (0.3f + 0.7f * (float)_rng.NextDouble()) * Mathf.Rad2Deg;
             zap.site = Quaternion.AngleAxis(angle, axis.normalized) * up * 1.003f;
-            zap.line = _linePool.Count > 0 ? _linePool.Pop() : WorldSpace.Line("CleanupLaser", transform, Laser, 1f, false);
+            zap.line = _linePool.Count > 0 ? _linePool.Pop() : WorldSpace.Line("CleanupLaser", transform, Laser, false, _laserMaterial);
             zap.line.positionCount = 2;
             zap.line.enabled = false;
             _zaps.Add(zap);
@@ -414,8 +443,8 @@ namespace Orbital.View
                 lr.enabled = true;
                 lr.SetPosition(0, z.site);
                 lr.SetPosition(1, tip);
-                lr.startWidth = _camera.PixelsAt(z.site, 3.5f) * fade;
-                lr.endWidth = _camera.PixelsAt(tip, 2.5f) * fade;
+                lr.startWidth = _camera.PixelsAt(z.site, 2.6f * WorldSpace.GlowWidth) * fade;
+                lr.endWidth = _camera.PixelsAt(tip, 2.0f * WorldSpace.GlowWidth) * fade;
                 Color c = Color.Lerp(Laser, LaserCore, 0.35f * fade);
                 lr.startColor = new Color(c.r, c.g, c.b, 0.9f * fade);
                 lr.endColor = new Color(c.r, c.g, c.b, fade);
@@ -433,6 +462,7 @@ namespace Orbital.View
                         Flash(target, LaserCore, 1.3f, 0.25f);
                         Flash(target, Laser, 0.9f, 0.5f);
                         Burst(target, Vector3.zero, 10, 0.1f, Fire, 0.18f, 0.7f);
+                        Sparks(target, 6, 2.2f, Hot, 0.45f);
                         Burst(target, Vector3.zero, 5, 0.05f, Smoke, 0.25f, 0.9f);
                     }
                 }

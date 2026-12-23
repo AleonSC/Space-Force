@@ -9,82 +9,88 @@ namespace Orbital.UI
 {
     /// <summary>
     /// Left-panel card for one shell. The card is also the target picker: click it (or press its number) to
-    /// aim launches there. Shows status, satellites / income / debris, a satellite-risk bar with the hot zone and
-    /// the danger line, the band's cascade pressure and near misses, and what a launch there costs and earns.
+    /// aim launches there. Shows status, satellites / income / debris, a gauge of the band's cascade pressure, a
+    /// satellite-risk bar with the hot zone and the danger line, near misses, and what a launch there costs and earns.
     /// </summary>
     public sealed class ShellStatsRow
     {
-        public const float Height = 206f;
+        public const float Height = 222f, Gap = 12f;
 
         private readonly int _shell;
-        private readonly Image _background, _statusBg, _riskFill;
-        private readonly Outline _border;
-        private readonly BufferedText _name, _status, _sats, _income, _debris, _risk, _pressure, _launch;
+        private readonly Image _background, _statusBg, _accent, _wash, _border, _glow, _targetIcon;
+        private readonly Meter _risk;
+        private readonly Gauge _pressure;
+        private readonly BufferedText _name, _status, _sats, _income, _debris, _riskText, _calls, _launch;
 
         public ShellStatsRow(Transform parent, float y, float width, int shell, GameController controller)
         {
             _shell = shell;
-            var button = UIFactory.Button("Shell " + shell, parent, UIFactory.RowColor, () => controller.SelectShell(shell), out _background);
-            UIFactory.Place(_background.rectTransform, 0, y, width, Height - 12);
-            _border = UIFactory.Border(_background, UIFactory.LineColor);
-            var colors = button.colors;
-            colors.highlightedColor = new Color(1.2f, 1.2f, 1.3f, 1f);
-            button.colors = colors;
-
+            UIFactory.Button("Shell " + shell, parent, UIFactory.RowColor, () => controller.SelectShell(shell), out _background);
+            UIFactory.Place(_background.rectTransform, 0, y, width, Height);
+            UIFactory.Shade(_background, new Color(1.25f, 1.25f, 1.25f), new Color(0.75f, 0.75f, 0.8f));
             var t = _background.transform;
-            float inner = width - 32;
+            _glow = UIFactory.Glow(_background, UIFactory.Clear);
 
-            _name = new BufferedText(UIFactory.Text("Name", t, 24, Color.white));
-            UIFactory.Place(_name.Target.rectTransform, 16, 12, inner - 100, 30);
+            // Status colour down the left edge, washing into the card.
+            _wash = UIFactory.Panel("Wash", t, UIFactory.Clear, UITheme.FadeRight);
+            UIFactory.Place(_wash.rectTransform, 1, 8, width * 0.6f, Height - 9);
+            _accent = UIFactory.Panel("Accent", t, UIFactory.Green, UITheme.Pill);
+            UIFactory.Place(_accent.rectTransform, 0, 16, 4, Height - 24);
+            _border = UIFactory.Border(_background, UIFactory.LineColor);
 
-            _statusBg = UIFactory.Panel("StatusChip", t, new Color(0, 0, 0, 0));
-            _statusBg.raycastTarget = false;
-            UIFactory.Place(_statusBg.rectTransform, width - 16 - 92, 16, 92, 22);
-            _status = new BufferedText(UIFactory.Text("Status", _statusBg.transform, 12, UIFactory.Green, TextAlignmentOptions.Center));
-            UIFactory.Stretch(_status.Target.rectTransform, 0, 0, 0, 0);
+            const float left = 18;
+            float inner = width - left - 14;
+            _name = new BufferedText(UIFactory.Display("Name", t, 27, Color.white, TextAlignmentOptions.MidlineLeft));
+            UIFactory.Place(_name.Target.rectTransform, left, 8, 140, 36);
+            _targetIcon = UIFactory.Glyph("Target", t, Icon.Target, UIFactory.Cyan);
+            UIFactory.Place(_targetIcon.rectTransform, left + 104, 16, 20, 20);
 
-            float col = inner / 3f;
-            _sats = Stat(t, "Sats", 16, col, UIFactory.TextColor);
-            _income = Stat(t, "Income", 16 + col, col, UIFactory.Green);
-            _debris = Stat(t, "Debris", 16 + col * 2, col, UIFactory.TextColor);
+            _statusBg = UIFactory.Panel("StatusChip", t, UIFactory.Clear, UITheme.Pill);
+            UIFactory.Place(_statusBg.rectTransform, width - 14 - 100, 16, 100, 21);
+            _status = new BufferedText(UIFactory.Display("Status", _statusBg.transform, 11.5f, UIFactory.Green, TextAlignmentOptions.Center));
+            UIFactory.Stretch(_status.Target.rectTransform);
 
-            var riskLabel = UIFactory.Label("RiskLabel", t, "Satellite risk", 12);
-            UIFactory.Place(riskLabel.rectTransform, 16, 100, 120, 16);
-            _risk = new BufferedText(UIFactory.Text("Risk", t, 12, UIFactory.LabelColor, TextAlignmentOptions.TopRight));
-            UIFactory.Place(_risk.Target.rectTransform, width - 16 - 180, 100, 180, 16);
+            _sats = Stat(t, Icon.Satellite, "Satellites", left, 52, UIFactory.TextColor);
+            _income = Stat(t, Icon.Coin, "Income", left, 78, UIFactory.Green);
+            _debris = Stat(t, Icon.Debris, "Debris", left, 104, UIFactory.TextColor);
 
-            _riskFill = UIFactory.Bar("RiskBar", t, UIFactory.LineColor, 0f);
-            var barRt = (RectTransform)_riskFill.transform.parent;
-            UIFactory.Place(barRt, 16, 120, inner, 6);
-            barRt.GetComponent<Image>().raycastTarget = false;
+            _pressure = new Gauge("Pressure", t, 17);
+            UIFactory.Place(_pressure.Root, width - 14 - 66, 48, 66, 66);
+            var pl = UIFactory.Text("PressureLabel", t, 11.5f, UIFactory.LabelColor, TextAlignmentOptions.Top, "Cascade");
+            UIFactory.Place(pl.rectTransform, width - 14 - 74, 116, 82, 16);
+
+            var riskLabel = UIFactory.Text("RiskLabel", t, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.TopLeft, "Satellite risk");
+            UIFactory.Place(riskLabel.rectTransform, left, 137, 100, 16);
+            _riskText = new BufferedText(UIFactory.Text("Risk", t, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.TopRight));
+            UIFactory.Place(_riskText.Target.rectTransform, width - 14 - 180, 137, 180, 16);
+            _risk = new Meter("RiskBar", t, UIFactory.Green);
+            UIFactory.Place(_risk.Track, left, 157, inner, 7);
             // Hot zone: from the gold line the band pays a premium, rising to the full premium at the red line.
             var cfg = controller.Config;
-            Marker(barRt, "HotLine", (float)cfg.hotRiskStart, UIFactory.Gold);
-            Marker(barRt, "DangerLine", (float)cfg.hotRiskFull, UIFactory.Red);
-
-            _pressure = new BufferedText(UIFactory.Text("Pressure", t, 12, UIFactory.LabelColor));
-            UIFactory.Place(_pressure.Target.rectTransform, 16, 134, inner, 18);
+            Marker(_risk.Track, "HotLine", (float)cfg.hotRiskStart, UIFactory.Gold);
+            Marker(_risk.Track, "DangerLine", (float)cfg.hotRiskFull, UIFactory.Red);
 
             _launch = new BufferedText(UIFactory.Text("Launch", t, 14, UIFactory.DimTextColor));
-            UIFactory.Place(_launch.Target.rectTransform, 16, 158, inner, 22);
+            UIFactory.Place(_launch.Target.rectTransform, left, 173, inner, 20);
+            _calls = new BufferedText(UIFactory.Text("NearMisses", t, 12.5f, UIFactory.LabelColor));
+            UIFactory.Place(_calls.Target.rectTransform, left, 194, inner, 18);
         }
 
         private static void Marker(RectTransform bar, string name, float at, Color color)
         {
             var marker = UIFactory.Panel(name, bar, color);
-            marker.raycastTarget = false;
-            var mrt = marker.rectTransform;
-            mrt.anchorMin = mrt.anchorMax = new Vector2(Mathf.Clamp01(at), 0.5f);
-            mrt.pivot = new Vector2(0.5f, 0.5f);
-            mrt.sizeDelta = new Vector2(2, 14);
+            UIFactory.Pin(marker.rectTransform, new Vector2(0.5f, 0.5f), 0, 0, 2, 13);
+            marker.rectTransform.anchorMin = marker.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(at), 0.5f);
         }
 
-        private static BufferedText Stat(Transform parent, string label, float x, float w, Color valueColor)
+        private static BufferedText Stat(Transform parent, Icon icon, string label, float x, float y, Color color)
         {
-            var l = UIFactory.Label(label + "Label", parent, label, 12);
-            UIFactory.Place(l.rectTransform, x, 52, w, 16);
-            var v = new BufferedText(UIFactory.Text(label, parent, 19, valueColor));
-            UIFactory.Place(v.Target.rectTransform, x, 68, w, 26);
+            UIFactory.Place(UIFactory.Glyph(label + "Icon", parent, icon, UIFactory.LabelColor).rectTransform, x, y + 3, 16, 16);
+            var l = UIFactory.Text(label + "Label", parent, 13, UIFactory.LabelColor, TextAlignmentOptions.MidlineLeft, label);
+            UIFactory.Place(l.rectTransform, x + 23, y, 60, 22);
+            var v = new BufferedText(UIFactory.Display(label, parent, 16.5f, color, TextAlignmentOptions.MidlineLeft));
+            UIFactory.Place(v.Target.rectTransform, x + 84, y, 100, 22);
+            v.Target.textWrappingMode = TextWrappingModes.NoWrap;
             return v;
         }
 
@@ -95,10 +101,9 @@ namespace Orbital.UI
             double risk = sim.GetRisk(_shell);
             bool selected = sim.State.selectedShell == _shell;
 
-            var n = _name.Begin();
-            n.Append("<b>").Append(cfg.name).Append("</b>  <size=13><color=#8FA0B8>[").AppendInt(_shell + 1).Append("]</color></size>");
-            if (selected) n.Append("  <size=12><color=#4CC9F0>TARGET</color></size>");
+            _name.Begin().Append("<b>").Append(cfg.name).Append("</b> <size=13><color=#8AA0C0>[").AppendInt(_shell + 1).Append("]</color></size>");
             _name.Commit();
+            if (_targetIcon.enabled != selected) _targetIcon.enabled = selected;
 
             double pressure = sim.GetPressure(_shell), premium = sim.GetHotPremium(_shell);
             Color statusColor;
@@ -109,10 +114,11 @@ namespace Orbital.UI
             else if (risk >= ViewColors.CrowdedRisk) { st.Append("<b>CROWDED</b>"); statusColor = UIFactory.Gold; }
             else { st.Append("<b>STABLE</b>"); statusColor = UIFactory.Green; }
             _status.Commit();
-            if (_status.Target.color != statusColor)
+            if (_accent.color != statusColor)
             {
-                _status.Target.color = statusColor;
-                _statusBg.color = new Color(statusColor.r, statusColor.g, statusColor.b, 0.14f);
+                _status.Target.color = _accent.color = statusColor;
+                _statusBg.color = UIFactory.Alpha(statusColor, 0.16f);
+                _wash.color = UIFactory.Alpha(statusColor, 0.10f);
             }
 
             var sa = _sats.Begin().AppendInt(sim.GetSatelliteCount(_shell));
@@ -124,52 +130,63 @@ namespace Orbital.UI
             _income.Commit();
 
             // Tracked = big objects with known orbits (stages, dead buses, fragments); small = untracked cloud.
-            var d = _debris.Begin().AppendInt(sim.GetTrackedDebris(_shell)).Append(" <size=12><color=#8FA0B8>+")
+            _debris.Begin().AppendInt(sim.GetTrackedDebris(_shell)).Append(" <size=13><color=#8AA0C0>+")
                 .AppendNumber(System.Math.Floor(sim.GetUntrackedDebris(_shell))).Append("</color></size>");
             _debris.Commit();
 
-            var r = _risk.Begin().AppendPercent(risk);
+            // Cascade pressure: how close debris is to breeding debris on its own (100% = runaway).
+            Color pc = s.runaway || pressure >= sim.Config.pressureWarning ? UIFactory.Red : pressure >= 0.5 ? UIFactory.Gold : UIFactory.Green;
+            _pressure.Set((float)pressure, pc, Mathf.InverseLerp(0.4f, 1f, (float)pressure));
+            _pressure.Value.Begin().AppendPercent(System.Math.Min(pressure, 9.99));
+            _pressure.Value.Commit();
+
+            var r = _riskText.Begin();
             double cleanup = sim.Mods.cleanupRate[_shell];
             if (cleanup > 0)
             {
                 double spend = sim.GetAutoCleanSpendRate(_shell);
                 if (spend > 0)
-                    r.Append("  <color=#4CC9F0>-").AppendFixed1(cleanup).Append("/s</color> <color=#FFB36B>-$")
-                     .AppendNumber(spend).Append("/s</color>");
+                    r.Append("<color=#4FD8FF>-").AppendFixed1(cleanup).Append("/s</color> <color=#FFB36B>-$")
+                     .AppendNumber(spend).Append("/s</color>  ");
                 else if (sim.GetUntrackedDebris(_shell) >= 1)
-                    r.Append("  <color=#FFB36B>cleanup unpaid</color>");
+                    r.Append("<color=#FFB36B>cleanup unpaid</color>  ");
             }
-            _risk.Commit();
-
-            // Cascade pressure: how close debris is to breeding debris on its own (100% = runaway).
-            var pr = _pressure.Begin().Append("Cascade ");
-            string pc = s.runaway || pressure >= sim.Config.pressureWarning ? "#FF6B6B" : pressure >= 0.5 ? "#FFD27A" : "#5BE0A0";
-            pr.Append("<color=").Append(pc).Append(">").AppendPercent(System.Math.Min(pressure, 9.99)).Append("</color>");
-            double calls = sim.GetCloseCallsPerMinute(_shell);
-            if (calls >= 0.05) pr.Append("  ·  ").AppendFixed1(calls).Append(" near misses/min");
-            _pressure.Commit();
+            r.Append("<b><color=#EAF2FC>").AppendPercent(risk).Append("</color></b>");
+            _riskText.Commit();
 
             var l = _launch.Begin();
-            l.Append("Launch <b><color=#FFD27A>$").AppendNumber(sim.GetLaunchCost(_shell)).Append("</color></b>  ·  +$")
-             .AppendNumber(cfg.incomePerSatellite * sim.Mods.incomeMultiplier * (1 + premium)).Append("/s each");
-            if (s.satellitesLost > 0) l.Append("  ·  <color=#FF6B6B>").AppendInt(s.satellitesLost).Append(" lost</color>");
+            l.Append("Launch <b><color=#FFD27A>$").AppendNumber(sim.GetLaunchCost(_shell)).Append("</color></b>  ·  each earns <b><color=#5CF0AE>$")
+             .AppendNumber(cfg.incomePerSatellite * sim.Mods.incomeMultiplier * (1 + premium)).Append("/s</color></b>");
             _launch.Commit();
 
+            double calls = sim.GetCloseCallsPerMinute(_shell);
+            var c = _calls.Begin();
+            if (calls >= 0.05) c.AppendFixed1(calls).Append(" near misses/min");
+            else c.Append("No near misses");
+            if (s.satellitesLost > 0) c.Append("  ·  <color=#FF8A7A>").AppendInt(s.satellitesLost).Append(" lost</color>");
+            _calls.Commit();
+
             Color riskColor = ViewColors.Risk(risk);
-            _riskFill.fillAmount = Mathf.Max(0.02f, (float)risk);
             if (s.runaway) riskColor = Color.Lerp(riskColor, Color.white, 0.35f * (0.5f + 0.5f * Mathf.Sin(time * 8f)));
-            _riskFill.color = riskColor;
+            _risk.Set(Mathf.Max(0.02f, (float)risk));
+            _risk.Color = riskColor;
 
             Color bg = selected ? UIFactory.SelectedRowColor : UIFactory.RowColor;
-            if (s.runaway) bg = Color.Lerp(bg, new Color(0.45f, 0.08f, 0.08f, 0.98f), 0.5f + 0.5f * Mathf.Sin(time * 5f));
-            _background.color = bg;
-
-            Color border = selected ? UIFactory.Cyan : UIFactory.LineColor;
-            if (_border.effectColor != border)
+            Color border = selected ? UIFactory.Cyan : UIFactory.LineColor, glow = selected ? UIFactory.Alpha(UIFactory.Cyan, 0.42f) : UIFactory.Clear;
+            if (s.runaway)
             {
-                _border.effectColor = border;
-                _border.effectDistance = selected ? new Vector2(2, -2) : new Vector2(1, -1);
+                float beat = 0.5f + 0.5f * Mathf.Sin(time * 5f);
+                bg = Color.Lerp(bg, new Color(0.5f, 0.07f, 0.07f, 0.9f), beat);
+                glow = UIFactory.Alpha(UIFactory.Red, 0.3f + 0.4f * beat);
             }
+            Set(_background, bg);
+            Set(_border, border);
+            Set(_glow, glow);
+        }
+
+        private static void Set(Graphic g, Color c)
+        {
+            if (g.color != c) g.color = c;
         }
     }
 }

@@ -5,21 +5,21 @@ using UnityEngine.EventSystems;
 namespace Orbital.View
 {
     /// <summary>
-    /// Perspective camera orbiting a pivot. Overview: the pivot is the Earth's centre, nearly top-down over the
-    /// north pole, and dragging orbits it freely in any direction (no pole limit, can roll over the top). Close-up: the pivot is a moving target (see <see cref="LaunchCam"/>) and the camera chases
-    /// it from close range. Drag (left or right mouse, outside the UI) to rotate, scroll to zoom, R to reset.
-    /// The projection is shifted so the pivot sits in the middle of the area between the UI panels.
+    /// Perspective camera orbiting a pivot. Overview: the pivot is the Earth's centre, seen from above the equator so
+    /// the continents, the day/night line and the orbital bands all show; dragging orbits it freely in any direction
+    /// (no pole limit, can roll over the top). A new game opens with a short swoop into this view. Close-up: the pivot
+    /// is a moving target (see <see cref="LaunchCam"/>) and the camera chases it from close range. Drag (left or right
+    /// mouse, outside the UI) to rotate, scroll to zoom, R to reset. The projection is shifted so the pivot sits in
+    /// the middle of the area between the UI panels.
     /// </summary>
     public sealed class OrbitCamera : MonoBehaviour
     {
-        // Screen fractions occupied by UI (matches UIController's 1920x1080 reference layout).
-        private const float LeftPanelFraction = 320f / 1920f;
-        private const float RightPanelFraction = 380f / 1920f;
-        private const float TopBarFraction = 72f / 1080f;
-        private const float BottomBarFraction = 172f / 1080f; // action dock
-        private const float UsableHeightFraction = 1f - TopBarFraction - BottomBarFraction;
+        // Edges covered by the interface, in canvas units (UIController's layout). The canvas is 1920x1080 at 16:9 and
+        // grows sideways on wider screens, upwards on narrower ones.
+        private const float LeftPanel = 320f, RightPanel = 380f, TopBar = 72f, BottomDock = 188f;
+        private const float CanvasWidth = 1920f, CanvasHeight = 1080f, CanvasAspect = CanvasWidth / CanvasHeight;
 
-        private const float DefaultPitch = 72f, DefaultYaw = -90f;
+        private const float DefaultPitch = 30f, DefaultYaw = -90f;
         private const float MaxPitch = 89.5f; // close-up only; the overview orbit is unlimited
         private const float MinDistance = 1.25f;
         /// <summary>Extra room around the framed band.</summary>
@@ -27,17 +27,18 @@ namespace Orbital.View
         private const float FollowDistance = 0.32f, FollowMin = 0.08f, FollowMax = 2.5f;
         /// <summary>Seconds to fly between overview and close-up.</summary>
         private const float TransitionTime = 1.1f;
+        /// <summary>Opening swoop: seconds, how much further out it starts, and how far round (degrees).</summary>
+        private const float IntroTime = 3.2f, IntroPull = 1.5f, IntroTurn = 50f;
 
         private Camera _camera;
         private static readonly Quaternion DefaultRotation = Quaternion.Euler(DefaultPitch, DefaultYaw, 0);
         // Overview orientation as a quaternion so the orbit has no gimbal lock or pitch limit.
         private Quaternion _rotation = DefaultRotation;
         private float _distance, _targetDistance, _defaultDistance, _maxDistance;
-        private float _lastAspect = -1;
-#if ENABLE_LEGACY_INPUT_MANAGER
+        private float _lastAspect = -1, _intro;
         private bool _dragging;
-        private Vector3 _lastMouse;
-#endif
+        private Vector2 _lastMouse;
+        private PostFx _post;
 
         // Close-up state: the overview pose is kept so leaving restores it.
         private bool _following;
@@ -93,11 +94,18 @@ namespace Orbital.View
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.01f, 0.015f, 0.035f);
             cam.nearClipPlane = 0.01f;
-            cam.farClipPlane = 400f;
+            cam.farClipPlane = 700f;
+            cam.allowHDR = true;
+            cam.allowMSAA = true;
+            cam.renderingPath = RenderingPath.Forward;
+            if (QualitySettings.antiAliasing < 4) QualitySettings.antiAliasing = 4;
 
             var rig = cam.gameObject.GetComponent<OrbitCamera>();
             if (rig == null) rig = cam.gameObject.AddComponent<OrbitCamera>();
             rig._camera = cam;
+            rig._post = PostFx.Attach(cam);
+            rig._intro = 0f;
+            rig._rotation = DefaultRotation;
             float outer = 0;
             foreach (var s in config.shells) outer = Mathf.Max(outer, (float)s.outerRadius);
             // Allow zooming out to well past the outermost band; start framed on LEO (EarthView reframes on band change).
@@ -163,26 +171,27 @@ namespace Orbital.View
             _switchOffset *= Mathf.Exp(-dt * 3f);
             _blend = Mathf.MoveTowards(_blend, _following ? 1f : 0f, dt / TransitionTime);
             _trauma = Mathf.Max(0f, _trauma - dt * TraumaDecay);
+            _post.Kick = _trauma;
+            _intro = Mathf.MoveTowards(_intro, 1f, Mathf.Min(dt, 0.05f) / IntroTime); // a slow first frame does not skip it
             Apply(false);
         }
 
         private void HandleInput()
         {
-#if ENABLE_LEGACY_INPUT_MANAGER
             bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
-            bool down = Input.GetMouseButton(0) || Input.GetMouseButton(1);
-            if (!_dragging && down && !overUi && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)))
+            bool down = GameInput.DragHeld;
+            if (!_dragging && down && !overUi && GameInput.DragStarted)
             {
                 _dragging = true;
-                _lastMouse = Input.mousePosition;
+                _lastMouse = GameInput.MousePosition;
             }
             if (_dragging)
             {
                 if (!down) _dragging = false;
                 else
                 {
-                    Vector3 d = Input.mousePosition - _lastMouse;
-                    _lastMouse = Input.mousePosition;
+                    Vector2 d = GameInput.MousePosition - _lastMouse;
+                    _lastMouse = GameInput.MousePosition;
                     float k = 180f / Mathf.Max(1, Screen.height);
                     if (_following)
                     {
@@ -198,26 +207,26 @@ namespace Orbital.View
                     }
                 }
             }
-            float scroll = Input.mouseScrollDelta.y;
+            float scroll = GameInput.Scroll;
             if (!overUi && Mathf.Abs(scroll) > 0.01f)
             {
                 float f = Mathf.Pow(0.88f, scroll);
                 if (_following) _followTargetDistance = Mathf.Clamp(_followTargetDistance * f, FollowMin, FollowMax);
                 else _targetDistance = Mathf.Clamp(_targetDistance * f, MinDistance, _maxDistance);
             }
-            if (Input.GetKeyDown(KeyCode.R) && !_following)
+            if (GameInput.Down(KeyCode.R) && !_following)
             {
                 _rotation = DefaultRotation;
                 _targetDistance = _defaultDistance;
             }
-#endif
         }
 
         private void Apply(bool snap)
         {
             // Overview pose around the Earth's centre, close-up pose around the target; blend between them.
-            var overRot = _rotation;
-            Vector3 overPos = overRot * new Vector3(0, 0, -_distance);
+            float away = (1f - _intro) * (1f - _intro) * (1f - _intro); // the opening swoop: fast, then settling
+            var overRot = Quaternion.AngleAxis(IntroTurn * away, Vector3.up) * _rotation;
+            Vector3 overPos = overRot * new Vector3(0, 0, -_distance * (1f + IntroPull * away));
             var followRot = Quaternion.Euler(_followPitch, _followYaw, 0);
             Vector3 target = _target + _switchOffset;
             Vector3 followPos = target + followRot * new Vector3(0, 0, -_followDistance);
@@ -245,16 +254,26 @@ namespace Orbital.View
             if (snap || !Mathf.Approximately(_camera.aspect, _lastAspect))
             {
                 _lastAspect = _camera.aspect;
+                Vector2 offset = ViewOffset(_lastAspect);
+                _post.ViewCentre = new Vector2(0.5f, 0.5f) + offset;
                 _camera.ResetProjectionMatrix();
                 var p = _camera.projectionMatrix;
                 // Shift the projection centre to the middle of the usable area (NDC offset = -m02 / -m12).
-                float cx = (LeftPanelFraction + (1f - LeftPanelFraction - RightPanelFraction) * 0.5f) - 0.5f;
-                float cy = (BottomBarFraction + UsableHeightFraction * 0.5f) - 0.5f;
-                p.m02 = -2f * cx;
-                p.m12 = -2f * cy;
+                p.m02 = -2f * offset.x;
+                p.m12 = -2f * offset.y;
                 _camera.projectionMatrix = p;
             }
         }
+
+        /// <summary>Middle of the area between the panels, relative to the middle of the screen (viewport units).</summary>
+        private static Vector2 ViewOffset(float aspect)
+        {
+            float width = CanvasWidth * Mathf.Max(1f, aspect / CanvasAspect), height = CanvasHeight * Mathf.Max(1f, CanvasAspect / aspect);
+            return new Vector2((LeftPanel - RightPanel) * 0.5f / width, (BottomDock - TopBar) * 0.5f / height);
+        }
+
+        /// <summary>Part of the screen's height left free by the bars. Narrow screens count as 16:9: there the width limits the view.</summary>
+        private const float UsableHeightFraction = 1f - (TopBar + BottomDock) / CanvasHeight;
 
         private static float Smooth(float x) => x * x * (3f - 2f * x);
     }

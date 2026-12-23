@@ -15,12 +15,14 @@ namespace Orbital.View
     {
         private const int Batch = 1023;
         /// <summary>Pixels per unit of mesh scale: a satellite (panels ~2 units wide) is ~6 px across.</summary>
-        private const float PixelsPerUnitScale = 3f;
+        private const float PixelsPerUnitScale = 3.2f;
 
         private sealed class Kind
         {
             public Mesh mesh;
             public Material material;
+            public Material glint;      // soft light around it, so it is easy to spot; null = none
+            public float glintPixels;
             public float scale;
             public Matrix4x4[] matrices = new Matrix4x4[64];
             public int count;
@@ -37,7 +39,9 @@ namespace Orbital.View
         private EffectsView _fx;
         private Kind[] _kinds;
         private Kind _ascent, _returning, _shield;
-        private Matrix4x4[] _batch = new Matrix4x4[Batch];
+        private Material _shieldMaterial;
+        private Mesh _quad;
+        private readonly Matrix4x4[] _batch = new Matrix4x4[Batch], _glints = new Matrix4x4[Batch];
         private float _exhaustTimer;
 
         public static ObjectsView Create(Transform parent, GameController controller, OrbitCamera camera, EffectsView fx)
@@ -54,50 +58,90 @@ namespace Orbital.View
 
         private void Build()
         {
-            var cube = WorldSpace.Cube;
-            var cyl = WorldSpace.Cylinder;
-            var sph = WorldSpace.Sphere;
-            Mesh satellite = WorldSpace.Combine("Satellite",
-                (cube, WorldSpace.TRS(Vector3.zero, Vector3.zero, new Vector3(0.36f, 0.36f, 0.5f))),
-                (cube, WorldSpace.TRS(new Vector3(0.62f, 0, 0), Vector3.zero, new Vector3(0.85f, 0.02f, 0.34f))),
-                (cube, WorldSpace.TRS(new Vector3(-0.62f, 0, 0), Vector3.zero, new Vector3(0.85f, 0.02f, 0.34f))),
-                (cyl, WorldSpace.TRS(new Vector3(0, -0.24f, 0), Vector3.zero, new Vector3(0.22f, 0.04f, 0.22f))));
-            Mesh rocket = WorldSpace.Combine("Rocket",
-                (cyl, WorldSpace.TRS(Vector3.zero, Vector3.zero, new Vector3(0.22f, 0.55f, 0.22f))),
-                (sph, WorldSpace.TRS(new Vector3(0, 0.55f, 0), Vector3.zero, new Vector3(0.22f, 0.42f, 0.22f))));
-            Mesh booster = WorldSpace.Combine("Booster",
-                (cyl, WorldSpace.TRS(Vector3.zero, Vector3.zero, new Vector3(0.26f, 0.7f, 0.26f))),
-                (cube, WorldSpace.TRS(new Vector3(0, -0.6f, 0), new Vector3(0, 45, 0), new Vector3(0.5f, 0.12f, 0.04f))),
-                (cube, WorldSpace.TRS(new Vector3(0, -0.6f, 0), new Vector3(0, -45, 0), new Vector3(0.5f, 0.12f, 0.04f))));
-            Mesh stage = WorldSpace.Combine("UpperStage",
-                (cyl, WorldSpace.TRS(Vector3.zero, Vector3.zero, new Vector3(0.24f, 0.32f, 0.24f))),
-                (cyl, WorldSpace.TRS(new Vector3(0, -0.38f, 0), Vector3.zero, new Vector3(0.14f, 0.07f, 0.14f))));
-            Mesh fairing = WorldSpace.Combine("Fairing",
-                (cube, WorldSpace.TRS(Vector3.zero, Vector3.zero, new Vector3(0.24f, 0.6f, 0.05f))),
-                (cube, WorldSpace.TRS(new Vector3(0, 0.36f, 0.03f), new Vector3(30, 0, 0), new Vector3(0.2f, 0.2f, 0.05f))));
-            Mesh fragment = WorldSpace.Combine("Fragment",
-                (cube, WorldSpace.TRS(Vector3.zero, new Vector3(20, 35, 10), new Vector3(0.5f, 0.18f, 0.3f))),
-                (cube, WorldSpace.TRS(new Vector3(0.12f, 0.08f, 0), new Vector3(-30, 10, 50), new Vector3(0.28f, 0.1f, 0.22f))));
+            Mesh cube = WorldSpace.Cube, cyl = WorldSpace.Cylinder, sph = WorldSpace.Sphere;
+            Color white = new Color(0.92f, 0.94f, 0.97f), grey = new Color(0.55f, 0.58f, 0.62f), dark = new Color(0.16f, 0.17f, 0.2f);
+            Color foil = new Color(0.86f, 0.62f, 0.26f), cell = new Color(0.10f, 0.20f, 0.52f), engine = new Color(0.30f, 0.29f, 0.30f);
+            Color paint = new Color(0.90f, 0.36f, 0.14f), scorch = new Color(0.36f, 0.33f, 0.31f);
 
+            Mesh satellite = WorldSpace.Combine("Satellite", SatelliteParts(cube, cyl, sph, foil, white, cell, grey, true));
+            Mesh deadSatellite = WorldSpace.Combine("DeadSatellite", SatelliteParts(cube, cyl, sph, scorch, grey, dark, engine, false));
+            Mesh rocket = WorldSpace.Combine("Rocket",
+                Box(cyl, 0, 0, 0, 0.22f, 0.55f, 0.22f, white),
+                Box(sph, 0, 0.55f, 0, 0.22f, 0.46f, 0.22f, paint),
+                Box(cyl, 0, 0.28f, 0, 0.226f, 0.035f, 0.226f, dark),
+                Box(cyl, 0, -0.30f, 0, 0.226f, 0.05f, 0.226f, paint),
+                Box(cyl, 0, -0.60f, 0, 0.16f, 0.07f, 0.16f, engine, 1f),
+                Box(cube, 0, -0.45f, 0, 0.46f, 0.18f, 0.03f, paint),
+                Box(cube, 0, -0.45f, 0, 0.03f, 0.18f, 0.46f, paint));
+            Mesh booster = WorldSpace.Combine("Booster",
+                Box(cyl, 0, 0, 0, 0.26f, 0.7f, 0.26f, white),
+                Box(cyl, 0, 0.62f, 0, 0.27f, 0.09f, 0.27f, dark),
+                Box(cyl, 0, -0.42f, 0, 0.265f, 0.05f, 0.265f, scorch),
+                Box(cyl, 0, -0.74f, 0, 0.2f, 0.06f, 0.2f, engine, 1f),
+                new WorldSpace.Part(cube, WorldSpace.TRS(new Vector3(0, 0.5f, 0), new Vector3(0, 45, 0), new Vector3(0.56f, 0.12f, 0.03f)), dark),
+                new WorldSpace.Part(cube, WorldSpace.TRS(new Vector3(0, 0.5f, 0), new Vector3(0, -45, 0), new Vector3(0.56f, 0.12f, 0.03f)), dark),
+                new WorldSpace.Part(cube, WorldSpace.TRS(new Vector3(0, -0.6f, 0), new Vector3(0, 0, 0), new Vector3(0.6f, 0.1f, 0.04f)), grey),
+                new WorldSpace.Part(cube, WorldSpace.TRS(new Vector3(0, -0.6f, 0), new Vector3(0, 90, 0), new Vector3(0.6f, 0.1f, 0.04f)), grey));
+            Mesh stage = WorldSpace.Combine("UpperStage",
+                Box(cyl, 0, 0, 0, 0.24f, 0.32f, 0.24f, white),
+                Box(cyl, 0, 0.27f, 0, 0.245f, 0.05f, 0.245f, foil),
+                Box(cyl, 0, -0.30f, 0, 0.245f, 0.03f, 0.245f, dark),
+                Box(cyl, 0, -0.42f, 0, 0.15f, 0.09f, 0.15f, engine));
+            Mesh fairing = WorldSpace.Combine("Fairing",
+                Box(cube, 0, 0, 0, 0.24f, 0.6f, 0.05f, white),
+                Box(cube, 0, -0.08f, -0.03f, 0.2f, 0.4f, 0.02f, foil),
+                new WorldSpace.Part(cube, WorldSpace.TRS(new Vector3(0, 0.36f, 0.03f), new Vector3(30, 0, 0), new Vector3(0.2f, 0.2f, 0.05f)), paint));
+            Mesh fragment = WorldSpace.Combine("Fragment",
+                new WorldSpace.Part(cube, WorldSpace.TRS(Vector3.zero, new Vector3(20, 35, 10), new Vector3(0.5f, 0.18f, 0.3f)), new Color(0.72f, 0.42f, 0.28f), 0.6f),
+                new WorldSpace.Part(cube, WorldSpace.TRS(new Vector3(0.12f, 0.08f, 0), new Vector3(-30, 10, 50), new Vector3(0.28f, 0.1f, 0.22f)), new Color(0.5f, 0.46f, 0.44f)));
+
+            _quad = WorldSpace.Quad;
             var count = System.Enum.GetValues(typeof(ObjectKind)).Length;
             _kinds = new Kind[count];
             _kinds[(int)ObjectKind.Satellite] = new Kind { mesh = satellite, scale = 1f,
-                material = WorldSpace.Lit(new Color(0.82f, 0.88f, 0.95f), 0.6f, 0.5f, new Color(0.05f, 0.18f, 0.3f)) };
-            _kinds[(int)ObjectKind.DeadSatellite] = new Kind { mesh = satellite, scale = 1f,
-                material = WorldSpace.Lit(new Color(0.34f, 0.32f, 0.31f), 0.2f, 0.3f) };
-            _kinds[(int)ObjectKind.Booster] = new Kind { mesh = booster, scale = 1.1f,
-                material = WorldSpace.Lit(new Color(0.78f, 0.74f, 0.7f), 0.3f, 0.1f) };
-            _kinds[(int)ObjectKind.UpperStage] = new Kind { mesh = stage, scale = 0.9f,
-                material = WorldSpace.Lit(new Color(0.66f, 0.66f, 0.68f), 0.4f, 0.4f) };
-            _kinds[(int)ObjectKind.Fairing] = new Kind { mesh = fairing, scale = 1.2f,
-                material = WorldSpace.Lit(new Color(0.9f, 0.88f, 0.84f), 0.3f, 0f) };
+                material = WorldSpace.Lit(Color.white, 0.7f, new Color(0.10f, 0.9f, 1.4f)), glint = Glint(new Color(0.35f, 0.85f, 1f), 0.95f), glintPixels = 11f };
+            _kinds[(int)ObjectKind.DeadSatellite] = new Kind { mesh = deadSatellite, scale = 1f, material = WorldSpace.Lit(Color.white, 0.25f) };
+            _kinds[(int)ObjectKind.Booster] = new Kind { mesh = booster, scale = 1.1f, material = WorldSpace.Lit(Color.white, 0.4f) };
+            _kinds[(int)ObjectKind.UpperStage] = new Kind { mesh = stage, scale = 0.9f, material = WorldSpace.Lit(Color.white, 0.5f) };
+            _kinds[(int)ObjectKind.Fairing] = new Kind { mesh = fairing, scale = 1.2f, material = WorldSpace.Lit(Color.white, 0.35f) };
             _kinds[(int)ObjectKind.Fragment] = new Kind { mesh = fragment, scale = 1.3f,
-                material = WorldSpace.Lit(new Color(0.78f, 0.5f, 0.36f), 0.3f, 0.5f, new Color(0.12f, 0.04f, 0.02f)) };
-            var rocketMat = WorldSpace.Lit(Color.white, 0.5f, 0.2f, new Color(0.25f, 0.1f, 0.02f));
-            _kinds[(int)ObjectKind.Rocket] = new Kind { mesh = rocket, scale = 1.2f, material = rocketMat };
-            _ascent = new Kind { mesh = rocket, scale = 1.5f, material = rocketMat };
+                material = WorldSpace.Lit(Color.white, 0.4f, new Color(0.9f, 0.20f, 0.06f)), glint = Glint(new Color(1f, 0.36f, 0.16f), 0.4f), glintPixels = 7f };
+            var rocketMat = WorldSpace.Lit(Color.white, 0.6f, new Color(5f, 2f, 0.6f));
+            var flame = Glint(new Color(1f, 0.62f, 0.25f), 1.2f);
+            _kinds[(int)ObjectKind.Rocket] = new Kind { mesh = rocket, scale = 1.2f, material = rocketMat, glint = flame, glintPixels = 15f };
+            _ascent = new Kind { mesh = rocket, scale = 1.5f, material = rocketMat, glint = flame, glintPixels = 20f };
             _returning = new Kind { mesh = booster, scale = 1.1f, material = _kinds[(int)ObjectKind.Booster].material };
-            _shield = new Kind { mesh = WorldSpace.Sphere, scale = 2.1f, material = WorldSpace.Unlit(new Color(0.4f, 0.85f, 1f, 0.16f)) };
+            _shieldMaterial = WorldSpace.Bubble(ShieldColor, 0.10f, 2.2f);
+            _shield = new Kind { mesh = sph, scale = 2.1f, material = _shieldMaterial };
+        }
+
+        private static readonly Color ShieldColor = new Color(0.30f, 0.80f, 1f);
+
+        private static Material Glint(Color color, float intensity) => WorldSpace.Sprite(color, intensity, 7f);
+
+        private static WorldSpace.Part Box(Mesh mesh, float x, float y, float z, float sx, float sy, float sz, Color color, float glow = 0f) =>
+            new WorldSpace.Part(mesh, WorldSpace.TRS(new Vector3(x, y, z), Vector3.zero, new Vector3(sx, sy, sz)), color, glow);
+
+        /// <summary>Foil-wrapped body, two solar wings with frame and cell gaps, a dish towards the ground, an antenna, a beacon.</summary>
+        private static WorldSpace.Part[] SatelliteParts(Mesh cube, Mesh cyl, Mesh sph, Color body, Color dish, Color cells, Color frame, bool alive)
+        {
+            var parts = new System.Collections.Generic.List<WorldSpace.Part>
+            {
+                Box(cube, 0, 0, 0, 0.30f, 0.34f, 0.46f, body),
+                Box(cube, 0, 0.18f, 0, 0.24f, 0.03f, 0.38f, frame),
+                Box(cyl, 0, -0.24f, 0.05f, 0.30f, 0.025f, 0.30f, dish),
+                Box(cyl, 0, -0.32f, 0.05f, 0.03f, 0.07f, 0.03f, frame),
+                Box(cube, 0, 0, 0, 1.0f, 0.03f, 0.03f, frame),
+                Box(cyl, 0.08f, 0.32f, -0.14f, 0.02f, 0.14f, 0.02f, frame),
+                Box(sph, 0.08f, 0.47f, -0.14f, 0.07f, 0.07f, 0.07f, dish, alive ? 1f : 0f),
+            };
+            for (int side = -1; side <= 1; side += 2)
+            {
+                parts.Add(Box(cube, side * 0.72f, 0, 0, 0.78f, 0.016f, 0.36f, frame));
+                for (int c = 0; c < 4; c++)
+                    parts.Add(Box(cube, side * (0.42f + c * 0.19f), 0, 0, 0.165f, 0.026f, 0.33f, cells, alive ? 0.05f : 0f));
+            }
+            return parts.ToArray();
         }
 
         private void LateUpdate()
@@ -183,21 +227,29 @@ namespace Orbital.View
 
         private void Draw(Kind kind)
         {
+            Quaternion face = _camera.transform.rotation;
+            Vector3 camPos = _camera.transform.position;
+            float glint = _camera.PixelAngle * kind.glintPixels;
             for (int start = 0; start < kind.count; start += Batch)
             {
                 int n = Mathf.Min(Batch, kind.count - start);
                 System.Array.Copy(kind.matrices, start, _batch, 0, n);
                 Graphics.DrawMeshInstanced(kind.mesh, 0, kind.material, _batch, n, null, ShadowCastingMode.Off, false);
+                if (kind.glint == null) continue;
+                for (int i = 0; i < n; i++)
+                {
+                    Vector3 p = _batch[i].GetColumn(3);
+                    _glints[i] = Matrix4x4.TRS(p, face, Vector3.one * ((p - camPos).magnitude * glint));
+                }
+                Graphics.DrawMeshInstanced(_quad, 0, kind.glint, _glints, n, null, ShadowCastingMode.Off, false);
             }
         }
 
-        /// <summary>Shield bubbles: translucent, gently pulsing.</summary>
+        /// <summary>Shield bubbles: bright rims, gently pulsing.</summary>
         private void DrawShields()
         {
             if (_shield.count == 0) return;
-            var c = _shield.material.color;
-            c.a = 0.13f + 0.05f * Mathf.Sin(Time.unscaledTime * 4f);
-            _shield.material.color = c;
+            _shieldMaterial.SetColor("_Color", ShieldColor * (0.8f + 0.25f * Mathf.Sin(Time.unscaledTime * 4f)));
             Draw(_shield);
         }
     }

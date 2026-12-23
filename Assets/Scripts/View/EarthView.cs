@@ -5,24 +5,31 @@ using UnityEngine;
 namespace Orbital.View
 {
     /// <summary>
-    /// The Earth (detailed procedural maps: biomes, relief, shiny oceans, a drifting cloud layer; turning at
-    /// the simulation's rotation rate), an atmosphere glow on the limb, the launch site, the sun far away in
-    /// the light's direction, a star field and one guide ring per orbital band coloured by collision risk.
+    /// The Earth: procedural maps (biomes, relief, glinting oceans, city lights on the night side) turning at the
+    /// simulation's rotation rate, a drifting cloud layer, a scattering atmosphere, a beacon on the launch site and
+    /// one holographic guide band per orbital shell, coloured by collision risk.
     /// </summary>
     public sealed class EarthView : MonoBehaviour
     {
+        private const int BeaconSegments = 36;
+        private const float CloudHeight = 1.006f, AtmosphereTop = 1.055f;
+        private const float MapFadeTime = 1.2f;
+        private static readonly Color BeaconColor = new Color(1f, 0.66f, 0.26f);
+
+        private static readonly int WorldToCloud = Shader.PropertyToID("_WorldToCloud"), MapBlend = Shader.PropertyToID("_MapBlend");
+        private static readonly int BandColor = Shader.PropertyToID("_Color"), Selected = Shader.PropertyToID("_Selected"), Pulse = Shader.PropertyToID("_Pulse");
+        private static readonly int Cull = Shader.PropertyToID("_Cull"), ZTest = Shader.PropertyToID("_ZTest");
+
         private GameController _controller;
         private OrbitCamera _camera;
-        private Transform _earth, _site;
-        private LineRenderer[] _rings, _bandEdges;
-        private const int RingSegments = 160;
+        private Transform _earth, _clouds, _site;
+        private Material _earthMaterial, _cloudMaterial, _airMaterial;
+        private LineRenderer _beacon;
+        private Material[] _bands;
+        private float[] _selectedBlend;
         private int _framedShell = -1;
-        /// <summary>Halo quad size relative to the limb radius (the glow extends this far past the horizon).</summary>
-        private const float HaloScale = 1.1f;
-        private const float SunDistance = 280f;
-        private Material _earthMaterial, _cloudMaterial;
         private Texture[] _textures;
-        private Transform _clouds, _halo, _sunCore, _sunGlow;
+        private float _mapFade;
         private System.Threading.Tasks.Task<EarthSurface> _surfaceTask;
 
         public static EarthView Create(Transform parent, GameController controller, OrbitCamera camera)
@@ -42,71 +49,54 @@ namespace Orbital.View
             float R = (float)cfg.earthRadius;
 
             var sphere = SphereMesh.Build(256, 128);
-            var earth = new GameObject("Globe");
-            earth.transform.SetParent(transform, false);
-            earth.transform.localScale = Vector3.one * (2 * R);
-            earth.AddComponent<MeshFilter>().sharedMesh = sphere;
-            _earthMaterial = WorldSpace.Lit(new Color(0.08f, 0.22f, 0.42f), 0.6f, 0f); // ocean blue until the maps are ready
-            earth.AddComponent<MeshRenderer>().sharedMaterial = _earthMaterial;
-            _earth = earth.transform;
-
-            // Cloud layer: lit, alpha-blended, drifting slowly relative to the ground.
-            var clouds = new GameObject("Clouds");
-            clouds.transform.SetParent(transform, false);
-            clouds.transform.localScale = Vector3.one * (2 * R * 1.006f);
-            clouds.AddComponent<MeshFilter>().sharedMesh = sphere;
-            _cloudMaterial = WorldSpace.MakeFade(WorldSpace.Lit(new Color(1, 1, 1, 0), 0.1f, 0f));
-            var cr = clouds.AddComponent<MeshRenderer>();
-            cr.sharedMaterial = _cloudMaterial;
-            cr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            _clouds = clouds.transform;
-
-            // Atmosphere: a glow around the limb (a camera-facing ring placed at the horizon plane).
-            var halo = new GameObject("AtmosphereGlow");
-            halo.transform.SetParent(transform, false);
-            halo.AddComponent<MeshFilter>().sharedMesh = WorldSpace.Quad;
-            var haloTex = WorldSpace.Radial("Halo", 256, r =>
-            {
-                const float limb = 1f / HaloScale;
-                if (r < limb) return Mathf.Pow(Mathf.InverseLerp(limb - 0.06f, limb, r), 2) * 0.9f;
-                return Mathf.Pow(1 - Mathf.InverseLerp(limb, 1f, r), 2.2f) * 0.9f;
-            });
-            halo.AddComponent<MeshRenderer>().sharedMaterial = WorldSpace.Unlit(new Color(0.42f, 0.68f, 1f, 0.85f), haloTex);
-            _halo = halo.transform;
+            _earthMaterial = new Material(WorldSpace.GetShader("Earth"));
+            _earth = WorldSpace.MeshObject("Globe", transform, sphere, _earthMaterial);
+            _earth.localScale = Vector3.one * (2 * R);
+            _cloudMaterial = new Material(WorldSpace.GetShader("Clouds"));
+            _clouds = WorldSpace.MeshObject("Clouds", transform, sphere, _cloudMaterial);
+            _clouds.localScale = Vector3.one * (2 * R * CloudHeight);
+            _airMaterial = new Material(WorldSpace.GetShader("Atmosphere"));
+            _airMaterial.SetFloat("_Top", R * AtmosphereTop);
+            WorldSpace.MeshObject("Atmosphere", transform, sphere, _airMaterial).localScale = Vector3.one * (2 * R * AtmosphereTop);
 
             _surfaceTask = EarthSurface.GenerateAsync(2048, 1024, (float)cfg.LaunchLatitude, 0f);
 
-            var site = new GameObject("LaunchSite");
-            site.transform.SetParent(transform, false);
-            site.transform.localScale = Vector3.one * 0.035f;
-            site.AddComponent<MeshFilter>().sharedMesh = WorldSpace.Sphere;
-            site.AddComponent<MeshRenderer>().sharedMaterial = WorldSpace.Lit(new Color(1f, 0.6f, 0.2f), 0.5f, 0f, new Color(1f, 0.45f, 0.1f));
-            _site = site.transform;
-
-            var light = SetupLighting();
-            BuildStars();
-            BuildSun(light);
+            _site = WorldSpace.MeshObject("LaunchSite", transform, WorldSpace.Quad, WorldSpace.Sprite(BeaconColor, 5f, 5f));
+            _beacon = WorldSpace.Line("LaunchSitePulse", transform, BeaconColor, true);
+            _beacon.positionCount = BeaconSegments;
 
             int n = cfg.shells.Length;
-            _rings = new LineRenderer[n];
-            _bandEdges = new LineRenderer[n];
+            _bands = new Material[n];
+            _selectedBlend = new float[n];
             for (int s = 0; s < n; s++)
             {
-                _rings[s] = WorldSpace.Line("Band " + cfg.shells[s].name, transform, Color.white, 0.01f, true);
-                Circle(_rings[s], (float)cfg.shells[s].ringRadius);
-                _bandEdges[s] = WorldSpace.Line("Edge " + cfg.shells[s].name, transform, Color.white, 0.005f, true);
-                Circle(_bandEdges[s], (float)cfg.shells[s].outerRadius);
+                var sc = cfg.shells[s];
+                _bands[s] = new Material(WorldSpace.GetShader("Band"));
+                _bands[s].SetVector("_Radii", new Vector4((float)sc.innerRadius, (float)sc.ringRadius, (float)sc.outerRadius, 0));
+                WorldSpace.MeshObject("Band " + sc.name, transform, Annulus((float)sc.innerRadius * 0.99f, (float)sc.outerRadius * 1.02f), _bands[s]);
             }
         }
 
-        private static void Circle(LineRenderer lr, float r)
+        /// <summary>A flat ring in the equatorial plane; the band shader draws everything on it.</summary>
+        private static Mesh Annulus(float inner, float outer)
         {
-            lr.positionCount = RingSegments;
-            for (int i = 0; i < RingSegments; i++)
+            const int segments = 180;
+            var verts = new Vector3[(segments + 1) * 2];
+            var tris = new int[segments * 6];
+            for (int i = 0; i <= segments; i++)
             {
-                float a = i * Mathf.PI * 2 / RingSegments;
-                lr.SetPosition(i, new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r));
+                float a = i * Mathf.PI * 2 / segments;
+                var d = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+                verts[i * 2] = d * inner;
+                verts[i * 2 + 1] = d * outer;
+                if (i == segments) break;
+                int t = i * 6, v = i * 2;
+                tris[t] = v; tris[t + 1] = v + 1; tris[t + 2] = v + 2;
+                tris[t + 3] = v + 2; tris[t + 4] = v + 1; tris[t + 5] = v + 3;
             }
+            var mesh = new Mesh { name = "Band", vertices = verts, triangles = tris };
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         private void LateUpdate()
@@ -116,6 +106,7 @@ namespace Orbital.View
             float angle = (float)(sim.Physics.EarthRotationRate * t * Mathf.Rad2Deg);
             _earth.localRotation = Quaternion.AngleAxis(-angle, Vector3.up); // ccw about north, seen from above
             _clouds.localRotation = Quaternion.AngleAxis(-angle - (float)t * 0.35f, Vector3.up);
+            _earthMaterial.SetMatrix(WorldToCloud, _clouds.worldToLocalMatrix);
 
             if (_surfaceTask != null && _surfaceTask.IsCompleted)
             {
@@ -123,20 +114,47 @@ namespace Orbital.View
                 else Debug.LogWarning("[Orbital] Earth surface generation failed: " + _surfaceTask.Exception);
                 _surfaceTask = null;
             }
+            if (_textures != null && _mapFade < 1f)
+            {
+                _mapFade = Mathf.MoveTowards(_mapFade, 1f, Time.unscaledDeltaTime / MapFadeTime);
+                _earthMaterial.SetFloat(MapBlend, _mapFade);
+                _cloudMaterial.SetFloat("_Opacity", _mapFade * 0.92f);
+            }
 
-            // Limb glow: the horizon seen from distance d is a circle of radius sqrt(1 - 1/d^2) at 1/d from the centre.
-            Vector3 cam = _camera.transform.position;
-            float d = Mathf.Max(1.001f, cam.magnitude / (float)_controller.Config.earthRadius);
-            Vector3 toCam = cam.normalized;
-            _halo.localPosition = toCam * ((float)_controller.Config.earthRadius / d);
-            _halo.localRotation = Quaternion.LookRotation(-toCam, _camera.transform.up);
-            _halo.localScale = Vector3.one * (2f * (float)_controller.Config.earthRadius * Mathf.Sqrt(1 - 1 / (d * d)) * HaloScale);
-            Quaternion face = Quaternion.LookRotation(_sunCore.position - cam, _camera.transform.up);
-            _sunCore.rotation = _sunGlow.rotation = face;
-            _site.localPosition = WorldSpace.ToUnity(sim.SitePosition(t)) * 1.003f;
-            _site.localScale = Vector3.one * _camera.PixelsAt(_site.position, 9f);
+            // Seen from inside the air (close-ups near the ground), draw the far side of the shell instead of the near one.
+            bool inside = _camera.transform.position.magnitude < (float)_controller.Config.earthRadius * AtmosphereTop * 1.01f;
+            _airMaterial.SetFloat(Cull, (float)(inside ? UnityEngine.Rendering.CullMode.Front : UnityEngine.Rendering.CullMode.Back));
+            _airMaterial.SetFloat(ZTest, (float)(inside ? UnityEngine.Rendering.CompareFunction.Always : UnityEngine.Rendering.CompareFunction.LessEqual));
 
-            float width = 0.0022f * _camera.Distance;
+            UpdateBeacon(WorldSpace.ToUnity(sim.SitePosition(t)));
+            UpdateBands();
+        }
+
+        /// <summary>Launch site: a steady light and a ring that spreads over the ground every couple of seconds.</summary>
+        private void UpdateBeacon(Vector3 site)
+        {
+            Vector3 up = site.normalized;
+            _site.localPosition = site * 1.004f;
+            _site.rotation = Quaternion.LookRotation(-up, Mathf.Abs(up.y) < 0.99f ? Vector3.up : Vector3.right);
+            _site.localScale = Vector3.one * _camera.PixelsAt(site, 24f);
+
+            float phase = Mathf.Repeat(Time.unscaledTime / 2.2f, 1f);
+            float radius = _camera.PixelsAt(site, Mathf.Lerp(4f, 26f, 1f - (1f - phase) * (1f - phase)));
+            Vector3 east = Vector3.Cross(Vector3.up, up).normalized, north = Vector3.Cross(up, east);
+            for (int i = 0; i < BeaconSegments; i++)
+            {
+                float a = i * Mathf.PI * 2f / BeaconSegments;
+                _beacon.SetPosition(i, site * 1.004f + (east * Mathf.Cos(a) + north * Mathf.Sin(a)) * radius);
+            }
+            _beacon.widthMultiplier = _camera.PixelsAt(site, 1.6f * WorldSpace.GlowWidth);
+            var c = BeaconColor;
+            c.a = 0.55f * (1f - phase) * (1f - phase);
+            _beacon.startColor = _beacon.endColor = c;
+        }
+
+        private void UpdateBands()
+        {
+            var sim = _controller.Sim;
             int selected = sim.State.selectedShell;
             if (selected != _framedShell)
             {
@@ -144,81 +162,44 @@ namespace Orbital.View
                 _framedShell = selected;
                 _camera.FrameRadius((float)_controller.Config.shells[selected].outerRadius);
             }
-            for (int s = 0; s < _rings.Length; s++)
+            for (int s = 0; s < _bands.Length; s++)
             {
-                bool sel = s == selected;
+                _selectedBlend[s] = Mathf.MoveTowards(_selectedBlend[s], s == selected ? 1f : 0f, Time.unscaledDeltaTime * 3f);
                 Color c = ViewColors.Risk(sim.GetRisk(s));
                 // Danger cue: past half danger the ring throbs, brighter, wider and faster as runaway nears.
-                float danger = ViewColors.DangerLevel(sim, s);
-                float throb = Mathf.InverseLerp(0.4f, 1f, danger);
+                float throb = Mathf.InverseLerp(0.4f, 1f, ViewColors.DangerLevel(sim, s));
                 float beat = throb > 0f ? 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * Mathf.Lerp(3f, 9f, throb)) : 0f;
                 if (sim.State.shells[s].runaway) c = Color.Lerp(c, Color.white, 0.3f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 6f)));
                 else c = Color.Lerp(c, ViewColors.Danger, throb * 0.6f);
-                c.a = (sel ? 0.55f : 0.22f) + throb * (sel ? 0.35f : 0.3f) * beat;
-                _rings[s].startColor = _rings[s].endColor = c;
-                _rings[s].widthMultiplier = width * (sel ? 1.6f : 1f) * (1f + 1.2f * throb * beat);
-                c.a = (sel ? 0.18f : 0.06f) + throb * 0.15f * beat;
-                _bandEdges[s].startColor = _bandEdges[s].endColor = c;
-                _bandEdges[s].widthMultiplier = width * 0.6f;
+                _bands[s].SetColor(BandColor, c);
+                _bands[s].SetFloat(Selected, Mathf.SmoothStep(0f, 1f, _selectedBlend[s]));
+                _bands[s].SetFloat(Pulse, throb * beat);
             }
-        }
-
-        /// <summary>The sun, far away in the direction the light comes from: a bright disc and a wide glow.</summary>
-        private void BuildSun(Light light)
-        {
-            Vector3 pos = -light.transform.forward * SunDistance;
-            var glowTex = WorldSpace.Radial("SunGlow", 256, r => Mathf.Pow(Mathf.Clamp01(1 - r), 2.6f));
-            var coreTex = WorldSpace.Radial("SunCore", 128, r => Mathf.Clamp01((1 - r) * 6f));
-            _sunGlow = Billboard("SunGlow", pos, 46f, WorldSpace.Unlit(new Color(1f, 0.86f, 0.55f, 0.55f), glowTex));
-            _sunCore = Billboard("SunCore", pos, 7f, WorldSpace.Unlit(new Color(1f, 0.98f, 0.9f, 1f), coreTex));
-        }
-
-        private Transform Billboard(string name, Vector3 pos, float size, Material m)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(transform, false);
-            go.transform.localPosition = pos;
-            go.transform.localScale = Vector3.one * size;
-            go.AddComponent<MeshFilter>().sharedMesh = WorldSpace.Quad;
-            var r = go.AddComponent<MeshRenderer>();
-            r.sharedMaterial = m;
-            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            return go.transform;
         }
 
         private void ApplySurface(EarthSurface s)
         {
-            var albedo = new Texture2D(s.width, s.height, TextureFormat.RGBA32, true) { name = "EarthAlbedo", wrapMode = TextureWrapMode.Clamp, anisoLevel = 4 };
-            albedo.SetPixelData(s.albedo, 0);
-            albedo.Apply(true, true);
-            var normal = new Texture2D(s.width, s.height, TextureFormat.RGBA32, true, true) { name = "EarthNormal", wrapMode = TextureWrapMode.Clamp };
-            normal.SetPixelData(s.normal, 0);
-            normal.Apply(true, true);
-            var gloss = new Texture2D(s.width, s.height, TextureFormat.RGBA32, true, true) { name = "EarthGloss", wrapMode = TextureWrapMode.Clamp };
-            gloss.SetPixelData(s.gloss, 0);
-            gloss.Apply(true, true);
-            var clouds = new Texture2D(s.cloudWidth, s.cloudHeight, TextureFormat.RGBA32, true) { name = "EarthClouds", wrapMode = TextureWrapMode.Clamp };
-            clouds.SetPixelData(s.clouds, 0);
-            clouds.Apply(true, true);
+            var albedo = Map("EarthAlbedo", s.width, s.height, TextureFormat.RGBA32, false, s.albedo);
+            var normal = Map("EarthNormal", s.width, s.height, TextureFormat.RGBA32, true, s.normal);
+            var water = Map("EarthWater", s.width, s.height, TextureFormat.R8, true, s.water);
+            var clouds = Map("EarthClouds", s.cloudWidth, s.cloudHeight, TextureFormat.RGBA32, false, s.clouds);
+            _earthMaterial.SetTexture("_MainTex", albedo);
+            _earthMaterial.SetTexture("_BumpMap", normal);
+            _earthMaterial.SetTexture("_WaterTex", water);
+            _earthMaterial.SetTexture("_CloudTex", clouds);
+            _cloudMaterial.SetTexture("_MainTex", clouds);
+            _textures = new Texture[] { albedo, normal, water, clouds };
+        }
 
-            var m = _earthMaterial;
-            m.color = Color.white;
-            m.mainTexture = albedo;
-            if (m.HasProperty("_BumpMap"))
+        private static Texture2D Map(string name, int width, int height, TextureFormat format, bool linear, byte[] pixels)
+        {
+            var tex = new Texture2D(width, height, format, true, linear)
             {
-                m.SetTexture("_BumpMap", normal);
-                m.SetFloat("_BumpScale", 1f);
-                m.EnableKeyword("_NORMALMAP");
-            }
-            if (m.HasProperty("_MetallicGlossMap"))
-            {
-                m.SetTexture("_MetallicGlossMap", gloss);
-                m.SetFloat("_GlossMapScale", 1f);
-                m.EnableKeyword("_METALLICGLOSSMAP");
-            }
-            _cloudMaterial.mainTexture = clouds;
-            _cloudMaterial.color = Color.white;
-            _textures = new Texture[] { albedo, normal, gloss, clouds };
+                name = name, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 8
+            };
+            tex.SetPixelData(pixels, 0);
+            tex.Apply(true, true);
+            return tex;
         }
 
         /// <summary>New Game rebuilds the views: free the big generated maps.</summary>
@@ -226,50 +207,6 @@ namespace Orbital.View
         {
             if (_textures == null) return;
             foreach (var t in _textures) if (t != null) Destroy(t);
-        }
-
-        private static Light SetupLighting()
-        {
-            Light sun = null;
-#if UNITY_2022_2_OR_NEWER
-            foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
-#else
-            foreach (var l in Object.FindObjectsOfType<Light>())
-#endif
-                if (l.type == LightType.Directional) { sun = l; break; }
-            if (sun == null) sun = new GameObject("Sun").AddComponent<Light>();
-            sun.type = LightType.Directional;
-            sun.color = new Color(1f, 0.97f, 0.92f);
-            sun.intensity = 1.15f;
-            sun.shadows = LightShadows.None;
-            sun.transform.rotation = Quaternion.Euler(38f, -50f, 0f);
-            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.11f, 0.12f, 0.16f); // a dark night side, objects still visible
-            return sun;
-        }
-
-        private void BuildStars()
-        {
-            const int count = 1800;
-            var rng = new System.Random(7);
-            var verts = new Vector3[count];
-            var colors = new Color[count];
-            var idx = new int[count];
-            for (int i = 0; i < count; i++)
-            {
-                double u = rng.NextDouble() * 2 - 1, phi = rng.NextDouble() * Mathf.PI * 2, s = System.Math.Sqrt(1 - u * u);
-                verts[i] = new Vector3((float)(s * System.Math.Cos(phi)), (float)u, (float)(s * System.Math.Sin(phi))) * 300f;
-                float b = 0.25f + 0.75f * (float)System.Math.Pow(rng.NextDouble(), 3);
-                colors[i] = new Color(b * 0.9f, b * 0.95f, b, 1f);
-                idx[i] = i;
-            }
-            var mesh = new Mesh { name = "Stars", vertices = verts, colors = colors };
-            mesh.SetIndices(idx, MeshTopology.Points, 0);
-            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 700f);
-            var go = new GameObject("Stars");
-            go.transform.SetParent(transform, false);
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterial = WorldSpace.Unlit(Color.white);
         }
     }
 }

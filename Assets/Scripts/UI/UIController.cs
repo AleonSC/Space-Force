@@ -12,9 +12,9 @@ namespace Orbital.UI
     /// Builds the whole UGUI layout at runtime (1920x1080 reference) and keeps it in sync with the simulation.
     /// Reads state; sends commands only through <see cref="GameController"/>.
     /// Text refreshes run at 10 Hz through <see cref="BufferedText"/> (no allocations); cooldown fills update every frame.
-    /// Layout: top bar = money, health, totals and view controls; left = shell cards (also the target picker);
-    /// right = tabbed upgrades; centre = orbit view with an event feed and the action dock
-    /// (plane, mission add-ons, Clean, Launch, Auto) along its bottom.
+    /// Layout, all frosted glass over the scene: top bar = money, health, totals and view controls; left = shell cards
+    /// (also the target picker); right = tabbed upgrades; centre = orbit view with the date and next goal at the top,
+    /// an event feed, and the action dock (plane, mission add-ons, Sweep, Launch, Auto) along its bottom.
     /// </summary>
     public sealed class UIController : MonoBehaviour
     {
@@ -22,33 +22,36 @@ namespace Orbital.UI
         public const float TopBarHeight = 72f;
         public const float LeftWidth = 320f;
         public const float RightWidth = 380f;
-        public const float DockHeight = 140f;
+        public const float DockHeight = 156f;
         public const float DockBottom = 20f;
-        private const float Pad = 20f;
+        /// <summary>Gap between the panels and the edge of the screen.</summary>
+        private const float Edge = 10f;
+        /// <summary>Where the upgrade cards start below the top of their panel.</summary>
+        private const float UpgradeListTop = 110f;
+        private const float Pad = 16f;
         private const float CenterPad = 24f;
         private const float TextRefreshInterval = 0.1f;
         /// <summary>Hold Launch this long to see the trajectory preview (a quick tap just launches).</summary>
         private const float PreviewHoldDelay = 0.15f;
 
-        private static readonly Color Transparent = new Color(0, 0, 0, 0);
-        private static readonly Color ModOnColor = UIFactory.Hex(0x1B2A40);
-        private static readonly Color ModOffColor = UIFactory.Hex(0x111A28);
-        private static readonly Color PlaneOnColor = UIFactory.Hex(0x1B3A55);
+        private static readonly int CanvasId = Shader.PropertyToID("_OrbitalCanvas");
 
         private GameController _controller;
+        private RectTransform _root;
         private SimulationService Sim => _controller.Sim;
 
         // Top bar
-        private BufferedText _money, _healthValue, _totals, _camLabel;
-        private Image _healthFill, _camBg, _orbitsBg, _recoveryBg;
-        private Outline _camBorder, _orbitsBorder, _recoveryBorder;
+        private BufferedText _money, _healthText, _satsTotal, _debrisTotal, _lostTotal, _salvageTotal;
+        private GameObject _salvageRoot;
+        private Gauge _health;
+        private ToggleChip _cam, _orbits, _recoveryToggle;
         private Image[] _speedBgs;
 
         // Panels
         private ShellStatsRow[] _shellRows;
         private UpgradeRow[] _upgradeRows;
         private readonly List<UpgradeCategory> _tabs = new List<UpgradeCategory>();
-        private Image[] _tabBgs;
+        private Image[] _tabBgs, _tabMarks;
         private float _tabInner;
         private bool _cleanupTabShown = true;
         private BufferedText[] _tabLabels;
@@ -56,28 +59,26 @@ namespace Orbital.UI
         private ScrollRect _upgradeScroll;
         private EventLogView _log;
         private BufferedText _target, _date;
-        private Image _dateBg;
+        private Image _dateBg, _dateGlow;
 
         // Dock
-        private BufferedText _launchLabel, _cleanLabel, _autoStatus;
+        private BufferedText _launchTitle, _launchCost, _launchNote, _cleanLabel, _autoStatus;
         private Button _launchButton, _cleanButton, _autoButton;
         private HoldButton _launchHold;
-        private Image _launchCooldown, _cleanCooldown;
+        private Image _launchCooldown, _launchGlow, _launchIcon, _cleanCooldown, _cleanGlow, _cleanIcon;
+        private Sheen _launchSheen;
         private HoldButton _cleanHold;
         private BufferedText[] _modDesc;
-        private Image[] _familyBgs, _modBgs;
-        private Outline[] _familyBorders, _modBorders;
+        private Image[] _familyBgs, _modBgs, _modIcons, _familyBorders, _modBorders;
         private BufferedText[] _familyDv;
-        private Image _autoTrack;
+        private Image _autoTrack, _autoKnobImage;
         private RectTransform _autoKnob;
 
         private PauseMenu _menu;
         private FollowDebugPanel _followDebug;
         private RecoveryPanel _recovery;
-#if ENABLE_LEGACY_INPUT_MANAGER
         private bool _spaceHeld, _spaceCancelled;
         private float _spaceDownTime;
-#endif
         private float _textTimer;
 
         // Feedback: popups, banners, goals, danger cues and the money counter's motion.
@@ -85,10 +86,10 @@ namespace Orbital.UI
         private Banner _banner;
         private MilestoneTracker _milestones;
         private DangerOverlay _danger;
-        private RectTransform _moneyRt, _launchRt;
+        private RectTransform _moneyRt, _launchRt, _upgradePanel;
         private Vector2 _launchOffsetMin, _launchOffsetMax;
         private double _moneyShown;
-        private float _moneyPunch, _moneyGain, _moneyFlash, _launchShake;
+        private float _moneyPunch, _moneyGain, _moneyFlash, _launchShake, _launchGlowShown;
         private long _moneyCursor;
 
         public static UIController Create(Transform parent, GameController controller)
@@ -105,19 +106,19 @@ namespace Orbital.UI
         private void Build(GameController controller, RectTransform root)
         {
             _controller = controller;
-            // Danger vignette first: it frames the orbit view, under every panel.
-            _danger = new DangerOverlay(root, controller, LeftWidth, TopBarHeight, RightWidth, 0);
+            _root = root;
+            _danger = new DangerOverlay(controller);
             BuildTopBar(root);
             BuildShellPanel(root);
             BuildUpgradePanel(root);
             BuildCenter(root);
             BuildDock(root);
-            BuildDate(root);
+            var date = BuildDate(root);
             _followDebug = new FollowDebugPanel(root, (LeftWidth - RightWidth) * 0.5f);
             // Recovery planner: bottom-right of the orbit view, beside the event feed, above the dock.
             _recovery = new RecoveryPanel(root, controller, RightWidth + CenterPad, DockBottom + DockHeight + 12);
             HoverInfo.Create(root, controller, () => _menu != null && _menu.IsOpen);
-            BuildFeedback(root);
+            BuildFeedback(root, date);
             _menu = new PauseMenu(root, controller); // last: drawn above everything
             SelectTab(0);
             LayoutTabs();
@@ -125,159 +126,145 @@ namespace Orbital.UI
         }
 
         /// <summary>Anchors to the parent's right edge, vertically centred, <paramref name="right"/> px in.</summary>
-        private static RectTransform PlaceRight(RectTransform rt, float right, float w, float h)
-        {
-            rt.anchorMin = rt.anchorMax = new Vector2(1, 0.5f);
-            rt.pivot = new Vector2(1, 0.5f);
-            rt.anchoredPosition = new Vector2(-right, 0);
-            rt.sizeDelta = new Vector2(w, h);
-            return rt;
-        }
+        private static RectTransform PlaceRight(RectTransform rt, float right, float w, float h) =>
+            UIFactory.Pin(rt, new Vector2(1, 0.5f), -right, 0, w, h);
 
         private void BuildTopBar(RectTransform root)
         {
-            var bar = UIFactory.Panel("TopBar", root, UIFactory.TopBarColor).rectTransform;
+            const float height = TopBarHeight - Edge;
+            var bar = UIFactory.Glass("TopBar", root).rectTransform;
             bar.anchorMin = new Vector2(0, 1);
             bar.anchorMax = new Vector2(1, 1);
             bar.pivot = new Vector2(0.5f, 1);
-            bar.offsetMin = new Vector2(0, -TopBarHeight);
-            bar.offsetMax = Vector2.zero;
-            var line = UIFactory.Panel("Line", bar, UIFactory.LineColor).rectTransform;
-            line.anchorMin = Vector2.zero;
-            line.anchorMax = new Vector2(1, 0);
-            line.pivot = new Vector2(0.5f, 0);
-            line.sizeDelta = new Vector2(0, 1);
+            bar.offsetMin = new Vector2(Edge, -TopBarHeight);
+            bar.offsetMax = new Vector2(-Edge, -Edge);
 
-            var brand = UIFactory.Text("Brand", bar, 18, UIFactory.LabelColor, TextAlignmentOptions.MidlineLeft, "<b>ORBITAL</b>");
-            brand.characterSpacing = 12;
-            UIFactory.Place(brand.rectTransform, 24, 0, 120, TopBarHeight);
+            UIFactory.Place(UIFactory.Glyph("Logo", bar, Icon.Orbit, UIFactory.Cyan).rectTransform, 20, 16, 30, 30);
+            var brand = UIFactory.Display("Brand", bar, 17, UIFactory.TextColor, TextAlignmentOptions.MidlineLeft, "<b>ORBITAL</b>");
+            brand.characterSpacing = 14;
+            UIFactory.Place(brand.rectTransform, 60, 0, 112, height);
+            VerticalLine(bar, 180);
 
-            _money = new BufferedText(UIFactory.Text("Money", bar, 34, UIFactory.Gold, TextAlignmentOptions.MidlineLeft));
-            _moneyRt = UIFactory.Place(_money.Target.rectTransform, 150, 0, 320, TopBarHeight);
+            _money = new BufferedText(UIFactory.Display("Money", bar, 33, UIFactory.Gold, TextAlignmentOptions.MidlineLeft));
+            _money.Target.textWrappingMode = TextWrappingModes.NoWrap;
+            _moneyRt = UIFactory.Place(_money.Target.rectTransform, 200, 0, 300, height);
             _moneyRt.pivot = new Vector2(0, 0.5f); // punch scales from the left edge, centred vertically
-            _moneyRt.anchoredPosition = new Vector2(150, -TopBarHeight * 0.5f);
+            _moneyRt.anchoredPosition = new Vector2(200, -height * 0.5f);
             _moneyShown = _controller.State.money;
             _moneyCursor = _controller.Sim.Events.Head;
+            VerticalLine(bar, 496);
 
-            var healthLabel = UIFactory.Text("HealthLabel", bar, 13, UIFactory.DimTextColor, TextAlignmentOptions.TopLeft, "Orbital health");
-            UIFactory.Place(healthLabel.rectTransform, 490, 18, 120, 18);
-            _healthValue = new BufferedText(UIFactory.Text("HealthValue", bar, 13, UIFactory.DimTextColor, TextAlignmentOptions.TopRight));
-            UIFactory.Place(_healthValue.Target.rectTransform, 580, 18, 170, 18);
-            _healthFill = UIFactory.Bar("HealthBar", bar, UIFactory.LineColor, 0f);
-            UIFactory.Place((RectTransform)_healthFill.transform.parent, 490, 42, 260, 6);
+            _health = new Gauge("Health", bar, 13);
+            UIFactory.Place(_health.Root, 512, 6, 50, 50);
+            var healthLabel = UIFactory.Text("HealthLabel", bar, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.TopLeft, "Orbital health");
+            UIFactory.Place(healthLabel.rectTransform, 572, 13, 110, 18);
+            _healthText = new BufferedText(UIFactory.Display("HealthValue", bar, 15, UIFactory.TextColor));
+            UIFactory.Place(_healthText.Target.rectTransform, 572, 30, 110, 20);
+            VerticalLine(bar, 684);
 
-            _totals = new BufferedText(UIFactory.Text("Totals", bar, 14, UIFactory.DimTextColor, TextAlignmentOptions.MidlineLeft));
-            UIFactory.Place(_totals.Target.rectTransform, 790, 0, 420, TopBarHeight);
+            _satsTotal = Total(bar, 700, 104, Icon.Satellite, "Satellites", UIFactory.TextColor, out _);
+            _debrisTotal = Total(bar, 804, 132, Icon.Debris, "Tracked debris", UIFactory.TextColor, out _);
+            _lostTotal = Total(bar, 936, 88, Icon.Lost, "Lost", UIFactory.TextColor, out _);
+            _salvageTotal = Total(bar, 1024, 100, Icon.Recycle, "Salvage", UIFactory.Gold, out _salvageRoot);
+            _salvageRoot.SetActive(false);
 
             // Right-hand controls, laid out from the right edge.
-            float right = 24;
-            UIFactory.Button("Menu", bar, Transparent, () => _menu.Open(), out var menuBg);
+            const float h = 40, gap = 8;
+            float right = 16;
+            UIFactory.Button("Menu", bar, UIFactory.SegmentColor, () => _menu.Open(), out var menuBg);
             UIFactory.Border(menuBg, UIFactory.StrongLineColor);
-            PlaceRight(menuBg.rectTransform, right, 44, 44);
-            for (int i = 0; i < 3; i++) // hamburger icon
-            {
-                var stripe = UIFactory.Panel("Stripe", menuBg.transform, UIFactory.TextColor);
-                stripe.raycastTarget = false;
-                UIFactory.Place(stripe.rectTransform, 13, 14 + i * 7, 18, 2);
-            }
-            right += 44 + 8;
+            PlaceRight(menuBg.rectTransform, right, h, h);
+            UIFactory.Stretch(UIFactory.Glyph("Icon", menuBg.transform, Icon.Menu, UIFactory.TextColor).rectTransform, 10, 10, 10, 10);
+            right += h + gap;
 
-            UIFactory.Button("LaunchCam", bar, Transparent, () => _controller.LaunchCamOn = !_controller.LaunchCamOn, out _camBg);
-            _camBorder = UIFactory.Border(_camBg, UIFactory.StrongLineColor);
-            PlaceRight(_camBg.rectTransform, right, 170, 44);
-            var ct = UIFactory.Text("Label", _camBg.transform, 15, UIFactory.TextColor, TextAlignmentOptions.Center);
-            UIFactory.Stretch(ct.rectTransform, 4, 2, 4, 2);
-            _camLabel = new BufferedText(ct);
-            right += 170 + 8;
-
-            UIFactory.Button("Orbits", bar, Transparent, () => _controller.ShowOrbits = !_controller.ShowOrbits, out _orbitsBg);
-            _orbitsBorder = UIFactory.Border(_orbitsBg, UIFactory.StrongLineColor);
-            PlaceRight(_orbitsBg.rectTransform, right, 112, 44);
-            var ot = UIFactory.Text("Label", _orbitsBg.transform, 15, UIFactory.TextColor, TextAlignmentOptions.Center,
-                "Orbits  <size=12><color=#A9B4C8>[O]</color></size>");
-            UIFactory.Stretch(ot.rectTransform, 4, 2, 4, 2);
-            right += 112 + 8;
-
-            UIFactory.Button("Recovery", bar, Transparent, () => _controller.RecoveryMode = !_controller.RecoveryMode, out _recoveryBg);
-            _recoveryBorder = UIFactory.Border(_recoveryBg, UIFactory.StrongLineColor);
-            PlaceRight(_recoveryBg.rectTransform, right, 136, 44);
-            var rt = UIFactory.Text("Label", _recoveryBg.transform, 15, UIFactory.TextColor, TextAlignmentOptions.Center,
-                "Recovery  <size=12><color=#A9B4C8>[M]</color></size>");
-            UIFactory.Stretch(rt.rectTransform, 4, 2, 4, 2);
-            right += 136 + 8;
+            _cam = new ToggleChip(bar, "Launch cam", "F", Icon.Camera, UIFactory.Cyan, () => _controller.LaunchCamOn = !_controller.LaunchCamOn);
+            PlaceRight(_cam.Root, right, 142, h);
+            right += 142 + gap;
+            _orbits = new ToggleChip(bar, "Orbits", "O", Icon.Orbit, UIFactory.Cyan, () => _controller.ShowOrbits = !_controller.ShowOrbits);
+            PlaceRight(_orbits.Root, right, 106, h);
+            right += 106 + gap;
+            _recoveryToggle = new ToggleChip(bar, "Recovery", "M", Icon.Asteroid, UIFactory.Gold, () => _controller.RecoveryMode = !_controller.RecoveryMode);
+            PlaceRight(_recoveryToggle.Root, right, 126, h);
+            right += 126 + gap;
 
             // Time scale: a segmented control, one segment per speed ([T] cycles).
             int speeds = GameController.TimeScales.Length;
-            const float segW = 50f;
-            var seg = UIFactory.Panel("Speed", bar, UIFactory.SegmentColor);
-            PlaceRight(seg.rectTransform, right, segW * speeds + 6, 44);
+            const float segW = 42f;
+            var seg = UIFactory.Plate("Speed", bar, UIFactory.SegmentColor);
+            UIFactory.Border(seg, UIFactory.LineColor);
+            PlaceRight(seg.rectTransform, right, segW * speeds + 6, h);
             _speedBgs = new Image[speeds];
             for (int i = 0; i < speeds; i++)
             {
                 int scale = GameController.TimeScales[i];
-                UIFactory.Button("x" + scale, seg.transform, Transparent, () => _controller.SetTimeScale(scale), out var bg);
-                UIFactory.Place(bg.rectTransform, 3 + i * segW, 3, segW, 38);
-                var t = UIFactory.Text("Label", bg.transform, 15, UIFactory.TextColor, TextAlignmentOptions.Center, "<b>" + scale + "x</b>");
-                UIFactory.Stretch(t.rectTransform, 0, 0, 0, 0);
+                UIFactory.Button("x" + scale, seg.transform, UIFactory.Clear, () => _controller.SetTimeScale(scale), out var bg);
+                UIFactory.Place(bg.rectTransform, 3 + i * segW, 3, segW, h - 6);
+                var t = UIFactory.Display("Label", bg.transform, 14.5f, UIFactory.TextColor, TextAlignmentOptions.Center, scale + "x");
+                UIFactory.Stretch(t.rectTransform);
                 _speedBgs[i] = bg;
             }
+            SlideIn.Play(bar, new Vector2(0, 90), 0.1f);
         }
 
-        /// <summary>A full-height side panel below the top bar.</summary>
-        private static RectTransform SidePanel(string name, RectTransform root, bool left, float width)
+        private static void VerticalLine(RectTransform bar, float x) =>
+            UIFactory.Place(UIFactory.Panel("Divider", bar, UIFactory.LineColor).rectTransform, x, 14, 1, TopBarHeight - Edge - 28);
+
+        /// <summary>A figure in the top bar: icon, value, and what it is underneath.</summary>
+        private static BufferedText Total(RectTransform bar, float x, float w, Icon icon, string label, Color color, out GameObject root)
         {
-            var panel = UIFactory.Panel(name, root, UIFactory.PanelColor).rectTransform;
+            var rt = UIFactory.Place(UIFactory.Rect(label, bar), x, 0, w, TopBarHeight - Edge);
+            root = rt.gameObject;
+            UIFactory.Place(UIFactory.Glyph("Icon", rt, icon, UIFactory.LabelColor).rectTransform, 0, 21, 20, 20);
+            var v = new BufferedText(UIFactory.Display("Value", rt, 18, color), 64);
+            v.Target.textWrappingMode = TextWrappingModes.NoWrap;
+            UIFactory.Place(v.Target.rectTransform, 28, 11, w - 28, 22);
+            UIFactory.Place(UIFactory.Text("Label", rt, 12, UIFactory.LabelColor, TextAlignmentOptions.TopLeft, label).rectTransform, 28, 34, w - 28, 16);
+            return v;
+        }
+
+        /// <summary>A glass side panel hanging below the top bar, with a heading. The caller sets its height.</summary>
+        private static RectTransform SidePanel(string name, RectTransform root, bool left, float width, Icon icon, string heading)
+        {
+            var panel = UIFactory.Glass(name, root).rectTransform;
             float x = left ? 0 : 1;
-            panel.anchorMin = new Vector2(x, 0);
-            panel.anchorMax = new Vector2(x, 1);
-            panel.pivot = new Vector2(x, 1);
-            panel.offsetMin = new Vector2(left ? 0 : -width, 0);
-            panel.offsetMax = new Vector2(left ? width : 0, -TopBarHeight);
-            var edge = UIFactory.Panel("Edge", panel, UIFactory.LineColor).rectTransform;
-            float ex = left ? 1 : 0;
-            edge.anchorMin = new Vector2(ex, 0);
-            edge.anchorMax = new Vector2(ex, 1);
-            edge.pivot = new Vector2(ex, 0.5f);
-            edge.sizeDelta = new Vector2(1, 0);
+            UIFactory.Pin(panel, new Vector2(x, 1), left ? Edge : -Edge, -TopBarHeight - Edge, width - Edge, 400);
+            UIFactory.Place(UIFactory.Glyph("Icon", panel, icon, UIFactory.Cyan).rectTransform, Pad + 2, 17, 18, 18);
+            var title = UIFactory.Label("Title", panel, heading, 14);
+            title.color = UIFactory.TextColor;
+            UIFactory.Place(title.rectTransform, Pad + 28, 17, 200, 20);
+            var line = UIFactory.Panel("Line", panel, UIFactory.Alpha(UIFactory.Cyan, 0.45f), UITheme.FadeRight);
+            UIFactory.Place(line.rectTransform, Pad, 44, width - Edge - Pad * 2, 1);
+            SlideIn.Play(panel, new Vector2(left ? -width - 20 : width + 20, 0), 0.25f);
             return panel;
         }
 
         private void BuildShellPanel(RectTransform root)
         {
-            var panel = SidePanel("ShellPanel", root, true, LeftWidth);
-            float inner = LeftWidth - Pad * 2;
+            var panel = SidePanel("ShellPanel", root, true, LeftWidth, Icon.Orbit, "ORBIT SHELLS");
+            float inner = LeftWidth - Edge - Pad * 2;
 
-            var title = UIFactory.Label("Title", panel, "ORBIT SHELLS");
-            title.characterSpacing = 8;
-            UIFactory.Place(title.rectTransform, Pad, 20, inner, 18);
-            var hint = UIFactory.Text("Hint", panel, 12, UIFactory.LabelColor, TextAlignmentOptions.TopRight, "click to target");
-            UIFactory.Place(hint.rectTransform, Pad, 21, inner, 18);
+            var hint = UIFactory.Text("Hint", panel, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.TopRight, "click to target");
+            UIFactory.Place(hint.rectTransform, Pad, 19, inner, 18);
 
             int n = _controller.Config.shells.Length;
+            const float step = ShellStatsRow.Height + ShellStatsRow.Gap;
             _shellRows = new ShellStatsRow[n];
             var rowsRoot = UIFactory.Rect("Shells", panel);
-            UIFactory.Place(rowsRoot, Pad, 48, inner, ShellStatsRow.Height * n);
+            UIFactory.Place(rowsRoot, Pad, 58, inner, step * n);
             for (int i = 0; i < n; i++)
-                _shellRows[i] = new ShellStatsRow(rowsRoot, i * ShellStatsRow.Height, inner, i, _controller);
+                _shellRows[i] = new ShellStatsRow(rowsRoot, i * step, inner, i, _controller);
 
-            var foot = UIFactory.Text("Footnote", panel, 12, UIFactory.LabelColor, TextAlignmentOptions.BottomLeft,
-                "<color=#FFD27A>Gold line</color>: crowded, income premium starts. <color=#FF6B6B>Red line</color>: full premium, but most satellites die young.");
-            var frt = foot.rectTransform;
-            frt.anchorMin = Vector2.zero;
-            frt.anchorMax = new Vector2(1, 0);
-            frt.pivot = new Vector2(0.5f, 0);
-            frt.offsetMin = new Vector2(Pad, Pad);
-            frt.offsetMax = new Vector2(-Pad, Pad + 36);
+            var foot = UIFactory.Text("Footnote", panel, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.TopLeft,
+                "<color=#FFD27A>Gold line</color>: crowded, income premium starts.\n<color=#FF7A7A>Red line</color>: full premium, but most satellites die young.");
+            UIFactory.Place(foot.rectTransform, Pad, 58 + step * n + 2, inner, 34);
+            panel.sizeDelta = new Vector2(panel.sizeDelta.x, 58 + step * n + 2 + 34 + Pad);
         }
 
         private void BuildUpgradePanel(RectTransform root)
         {
-            var panel = SidePanel("Upgrades", root, false, RightWidth);
-            float inner = RightWidth - Pad * 2;
-
-            var title = UIFactory.Label("Title", panel, "UPGRADES");
-            title.characterSpacing = 8;
-            UIFactory.Place(title.rectTransform, Pad, 20, inner, 18);
+            var panel = SidePanel("Upgrades", root, false, RightWidth, Icon.Gauge, "UPGRADES");
+            _upgradePanel = panel;
+            float inner = RightWidth - Edge - Pad * 2;
 
             var defs = _controller.Config.upgrades;
             foreach (UpgradeCategory c in System.Enum.GetValues(typeof(UpgradeCategory)))
@@ -285,29 +272,32 @@ namespace Orbital.UI
                     if (defs[i].category == c) { _tabs.Add(c); break; }
 
             // Category tabs (segmented control).
-            var seg = UIFactory.Panel("Tabs", panel, UIFactory.SegmentColor);
-            UIFactory.Place(seg.rectTransform, Pad, 46, inner, 44);
+            var seg = UIFactory.Plate("Tabs", panel, UIFactory.SegmentColor);
+            UIFactory.Border(seg, UIFactory.LineColor);
+            UIFactory.Place(seg.rectTransform, Pad, 58, inner, 42);
             _tabInner = inner;
             _tabBgs = new Image[_tabs.Count];
+            _tabMarks = new Image[_tabs.Count];
             _tabLabels = new BufferedText[_tabs.Count];
-            float tabW = (inner - 6) / Mathf.Max(1, _tabs.Count);
             for (int i = 0; i < _tabs.Count; i++)
             {
                 int tab = i;
-                UIFactory.Button("Tab " + _tabs[i], seg.transform, Transparent, () => SelectTab(tab), out var bg);
-                UIFactory.Place(bg.rectTransform, 3 + i * tabW, 3, tabW, 38);
-                var t = UIFactory.Text("Label", bg.transform, 13, UIFactory.TextColor, TextAlignmentOptions.Center);
-                UIFactory.Stretch(t.rectTransform, 2, 0, 2, 0);
+                UIFactory.Button("Tab " + _tabs[i], seg.transform, UIFactory.Clear, () => SelectTab(tab), out var bg);
+                _tabMarks[i] = UIFactory.Panel("Mark", bg.transform, UIFactory.Clear, UITheme.Pill);
+                UIFactory.Pin(_tabMarks[i].rectTransform, new Vector2(0.5f, 0), 0, 1, 34, 3);
+                var t = UIFactory.Text("Label", bg.transform, 14, UIFactory.TextColor, TextAlignmentOptions.Center);
+                t.textWrappingMode = TextWrappingModes.NoWrap;
+                UIFactory.Stretch(t.rectTransform);
                 _tabBgs[i] = bg;
                 _tabLabels[i] = new BufferedText(t);
             }
 
             // ScrollRect > Viewport (RectMask2D) > Content (VerticalLayoutGroup + ContentSizeFitter)
             var viewport = UIFactory.Rect("Viewport", panel);
-            UIFactory.Stretch(viewport, Pad - 2, 104, Pad - 2, Pad);
+            UIFactory.Stretch(viewport, Pad - 2, UpgradeListTop, Pad - 2, Pad);
             viewport.gameObject.AddComponent<RectMask2D>();
             var hitArea = viewport.gameObject.AddComponent<Image>(); // receives scroll/drag events over gaps
-            hitArea.color = Transparent;
+            hitArea.color = UIFactory.Clear;
 
             var content = UIFactory.Rect("Content", viewport);
             content.anchorMin = new Vector2(0, 1);
@@ -334,7 +324,7 @@ namespace Orbital.UI
 
             _upgradeRows = new UpgradeRow[defs.Length];
             for (int i = 0; i < defs.Length; i++)
-                _upgradeRows[i] = new UpgradeRow(content, i, defs[i], _controller);
+                _upgradeRows[i] = new UpgradeRow(content, inner, i, defs[i], _controller);
         }
 
         private bool TabRevealed(int t) => _tabs[t] != UpgradeCategory.Cleanup || Sim.State.cleanupRevealed;
@@ -352,7 +342,7 @@ namespace Orbital.UI
                 bool show = TabRevealed(t);
                 if (_tabBgs[t].gameObject.activeSelf != show) _tabBgs[t].gameObject.SetActive(show);
                 if (!show) continue;
-                UIFactory.Place(_tabBgs[t].rectTransform, 3 + slot * tabW, 3, tabW, 38);
+                UIFactory.Place(_tabBgs[t].rectTransform, 3 + slot * tabW, 3, tabW, 36);
                 slot++;
             }
             if (_tab >= 0 && !TabRevealed(_tab)) SelectTab(0);
@@ -369,147 +359,215 @@ namespace Orbital.UI
                 if (_upgradeRows[i].Root.activeSelf != show) _upgradeRows[i].Root.SetActive(show);
             }
             _upgradeScroll.verticalNormalizedPosition = 1;
-            for (int i = 0; i < _tabBgs.Length; i++) _tabBgs[i].color = i == _tab ? UIFactory.SegmentOnColor : Transparent;
+            for (int i = 0; i < _tabBgs.Length; i++)
+            {
+                _tabBgs[i].color = i == _tab ? UIFactory.SegmentOnColor : UIFactory.Clear;
+                _tabMarks[i].color = i == _tab ? UIFactory.Cyan : UIFactory.Clear;
+            }
+        }
+
+        /// <summary>The upgrade panel is as tall as its cards, up to the bottom of the screen, where they start to scroll.</summary>
+        private void FitUpgradePanel(float dt)
+        {
+            float space = _root.rect.height - TopBarHeight - Edge * 2;
+            float target = Mathf.Min(space, UpgradeListTop + _upgradeScroll.content.rect.height + Pad);
+            var size = _upgradePanel.sizeDelta;
+            if (Mathf.Approximately(size.y, target)) return;
+            size.y = Mathf.Abs(size.y - target) < 0.5f ? target : Mathf.Lerp(size.y, target, 1f - Mathf.Exp(-dt * 16f));
+            _upgradePanel.sizeDelta = size;
         }
 
         private void BuildCenter(RectTransform root)
         {
-            _target = new BufferedText(UIFactory.Text("Target", root, 13, UIFactory.LabelColor, TextAlignmentOptions.TopLeft));
-            var trt = _target.Target.rectTransform;
-            trt.anchorMin = trt.anchorMax = trt.pivot = new Vector2(0, 1);
-            trt.anchoredPosition = new Vector2(LeftWidth + CenterPad, -(TopBarHeight + 18));
-            trt.sizeDelta = new Vector2(360, 20);
+            var top = new Vector2(0, 1);
+            var plate = UIFactory.Panel("Target", root, UIFactory.Hex(0x0A1424, 0.75f), UITheme.FadeRight);
+            UIFactory.Pin(plate.rectTransform, top, LeftWidth + CenterPad - 6, -(TopBarHeight + 14), 330, 30);
+            UIFactory.Place(UIFactory.Glyph("Icon", plate.transform, Icon.Target, UIFactory.Cyan).rectTransform, 8, 6, 18, 18);
+            _target = new BufferedText(UIFactory.Text("Label", plate.transform, 14, UIFactory.DimTextColor, TextAlignmentOptions.MidlineLeft));
+            UIFactory.Stretch(_target.Target.rectTransform, 34, 0, 0, 0);
 
-            var feed = UIFactory.Panel("EventFeed", root, UIFactory.Hex(0x0B111C, 0.8f));
-            UIFactory.Border(feed, UIFactory.LineColor);
-            feed.raycastTarget = false;
-            var frt = feed.rectTransform;
-            frt.anchorMin = frt.anchorMax = frt.pivot = Vector2.zero;
-            frt.anchoredPosition = new Vector2(LeftWidth + CenterPad, DockBottom + DockHeight + 12);
-            frt.sizeDelta = new Vector2(440, 150);
-            feed.gameObject.AddComponent<RectMask2D>(); // oldest lines scroll off the top
-            _log = new EventLogView(frt, Sim);
+            var feed = UIFactory.Glass("EventFeed", root, UITheme.Cut.Large, false).rectTransform;
+            UIFactory.Pin(feed, Vector2.zero, LeftWidth + CenterPad, DockBottom + DockHeight + 12, 440, 178);
+            var title = UIFactory.Label("Title", feed, "MISSION LOG");
+            UIFactory.Place(title.rectTransform, 18, 12, 200, 16);
+            var lines = UIFactory.Rect("Lines", feed);
+            UIFactory.Stretch(lines, 18, 34, 12, 12);
+            lines.gameObject.AddComponent<RectMask2D>(); // oldest lines scroll off the top
+            _log = new EventLogView(lines, Sim);
+            SlideIn.Play(feed, new Vector2(0, -60), 0.6f);
         }
 
-        /// <summary>Calendar strip, top-centre of the orbit view, just under the top bar.</summary>
-        private void BuildDate(RectTransform root)
+        /// <summary>Calendar and next goal, top-centre of the orbit view, just under the top bar.</summary>
+        private RectTransform BuildDate(RectTransform root)
         {
-            _dateBg = UIFactory.Panel("Date", root, UIFactory.Hex(0x0B111C, 0.8f));
-            _dateBg.raycastTarget = false;
-            UIFactory.Border(_dateBg, UIFactory.LineColor);
-            var rt = _dateBg.rectTransform;
-            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1);
-            rt.pivot = new Vector2(0.5f, 1);
-            rt.anchoredPosition = new Vector2((LeftWidth - RightWidth) * 0.5f, -(TopBarHeight + 12));
-            rt.sizeDelta = new Vector2(360, 48);
-            var t = UIFactory.Text("Label", rt, 20, UIFactory.TextColor, TextAlignmentOptions.Center);
-            UIFactory.Stretch(t.rectTransform, 4, 2, 4, 2);
+            _dateBg = UIFactory.Glass("Date", root, UITheme.Cut.Large, false);
+            _dateGlow = UIFactory.Glow(_dateBg, UIFactory.Clear, UITheme.Cut.Large);
+            var rt = UIFactory.Pin(_dateBg.rectTransform, new Vector2(0.5f, 1), (LeftWidth - RightWidth) * 0.5f, -(TopBarHeight + 14), 400, 88);
+            var t = UIFactory.Display("Label", rt, 21, UIFactory.TextColor, TextAlignmentOptions.Center);
+            UIFactory.Place(t.rectTransform, 4, 6, 392, 40);
             _date = new BufferedText(t);
+            SlideIn.Play(rt, new Vector2(0, 60), 0.45f);
+            return rt;
         }
 
         private void BuildDock(RectTransform root)
         {
-            var dockImg = UIFactory.Panel("Dock", root, UIFactory.Hex(0x0B111C, 0.94f));
-            UIFactory.Border(dockImg, UIFactory.StrongLineColor);
-            var dock = dockImg.rectTransform;
+            var dock = UIFactory.Glass("Dock", root).rectTransform;
             dock.anchorMin = Vector2.zero;
             dock.anchorMax = new Vector2(1, 0);
             dock.pivot = new Vector2(0.5f, 0);
             dock.offsetMin = new Vector2(LeftWidth + CenterPad, DockBottom);
             dock.offsetMax = new Vector2(-(RightWidth + CenterPad), DockBottom + DockHeight);
 
-            const float pad = 16, labelH = 18, top = pad + labelH + 4;
-            float bodyH = DockHeight - top - pad;
+            const float pad = 16, top = 40;
+            const float bodyH = DockHeight - top - pad;
 
             // --- Orbital plane (inclination family): changes the launch's delta-v cost and which debris it meets.
-            const float planeW = 190;
-            var pl = UIFactory.Label("PlaneLabel", dock, "ORBIT PLANE  <color=#A9B4C8>[P]</color>", 12);
-            UIFactory.Place(pl.rectTransform, pad, pad - 2, planeW, labelH);
+            const float planeW = 172;
+            var pl = UIFactory.Label("PlaneLabel", dock, "PLANE  <color=#B3C2D8>[P]</color>");
+            UIFactory.Place(pl.rectTransform, pad + 4, pad, planeW, 16);
             int families = _controller.Config.FamilyCount;
             _familyBgs = new Image[families];
-            _familyBorders = new Outline[families];
+            _familyBorders = new Image[families];
             _familyDv = new BufferedText[families];
-            float famH = (bodyH - 4 * (families - 1)) / families;
+            float famH = (bodyH - 5 * (families - 1)) / families;
             for (int i = 0; i < families; i++)
             {
                 int family = i;
                 UIFactory.Button("Plane " + i, dock, UIFactory.SegmentColor, () => { _controller.SelectFamily(family); GameAudio.Play(Sfx.Click, 0.5f); }, out var bg);
-                UIFactory.Place(bg.rectTransform, pad, top + i * (famH + 4), planeW, famH);
-                _familyBorders[i] = UIFactory.Border(bg, Transparent);
-                var name = UIFactory.Text("Name", bg.transform, 13, UIFactory.TextColor, TextAlignmentOptions.MidlineLeft,
-                    "<b>" + _controller.Config.FamilyName(i) + "</b>");
-                UIFactory.Stretch(name.rectTransform, 10, 0, 10, 0);
-                var dv = UIFactory.Text("Dv", bg.transform, 11, UIFactory.DimTextColor, TextAlignmentOptions.MidlineRight);
-                UIFactory.Stretch(dv.rectTransform, 10, 0, 10, 0);
+                UIFactory.Place(bg.rectTransform, pad, top + i * (famH + 5), planeW, famH);
+                _familyBorders[i] = UIFactory.Border(bg, UIFactory.LineColor);
+                PlaneIcon(bg.transform, (float)_controller.Config.inclinationFamilies[i]);
+                var name = UIFactory.Text("Name", bg.transform, 13.5f, UIFactory.TextColor, TextAlignmentOptions.MidlineLeft, "<b>" + _controller.Config.FamilyName(i) + "</b>");
+                UIFactory.Stretch(name.rectTransform, 36, 0, 8, 0);
+                var dv = UIFactory.Text("Dv", bg.transform, 12, UIFactory.DimTextColor, TextAlignmentOptions.MidlineRight);
+                UIFactory.Stretch(dv.rectTransform, 36, 0, 9, 0);
                 _familyBgs[i] = bg;
                 _familyDv[i] = new BufferedText(dv);
             }
 
-            var divider = UIFactory.Panel("Divider", dock, UIFactory.StrongLineColor);
-            UIFactory.Place(divider.rectTransform, pad + planeW + 16, pad, 1, DockHeight - pad * 2);
-            float modsLeft = pad + planeW + 33;
+            var divider = UIFactory.Panel("Divider", dock, UIFactory.LineColor);
+            UIFactory.Place(divider.rectTransform, pad + planeW + 13, pad, 1, DockHeight - pad * 2);
+            const float modsLeft = pad + planeW + 27;
 
-            // --- Right side, laid out from the right edge: Auto, Launch, Clean.
-            const float autoW = 96, launchW = 240, cleanW = 140, gap = 12;
-            float right = pad;
+            // --- Right side, laid out from the right edge: Auto, Launch, Sweep.
+            const float autoW = 86, launchW = 236, cleanW = 128, gap = 14;
+            float right = pad - 4;
             BuildAuto(dock, right, autoW);
-            right += autoW + gap;
-
-            _launchButton = UIFactory.Button("Launch", dock, UIFactory.Amber, () => TryLaunch(), out var launchBg);
-            _launchRt = PlaceDockRight(launchBg.rectTransform, right, launchW, pad);
-            _launchOffsetMin = _launchRt.offsetMin;
-            _launchOffsetMax = _launchRt.offsetMax;
-            _launchHold = launchBg.gameObject.AddComponent<HoldButton>();
-            _launchCooldown = UIFactory.CooldownOverlay(launchBg.transform);
-            var lt = UIFactory.Text("Label", launchBg.transform, 22, UIFactory.Hex(0x1A0E02), TextAlignmentOptions.Center);
-            UIFactory.Stretch(lt.rectTransform, 6, 6, 6, 6);
-            _launchLabel = new BufferedText(lt, 512);
+            right += autoW + gap - 4;
+            BuildLaunch(dock, right, launchW, pad);
             right += launchW + gap;
+            BuildSweep(dock, right, cleanW, pad);
+            right += cleanW + gap;
 
-            // Clean is held to sweep (the click itself does nothing; HoldButton tracks the press).
-            _cleanButton = UIFactory.Button("Clean", dock, UIFactory.Hex(0x0F2E2A), () => { }, out var cleanBg);
-            _cleanHold = cleanBg.gameObject.AddComponent<HoldButton>();
-            UIFactory.Border(cleanBg, UIFactory.Hex(0x2F9E83));
-            PlaceDockRight(cleanBg.rectTransform, right, cleanW, pad);
-            _cleanCooldown = UIFactory.CooldownOverlay(cleanBg.transform);
-            var cl = UIFactory.Text("Label", cleanBg.transform, 20, UIFactory.Hex(0x7FF0C8), TextAlignmentOptions.Center);
-            UIFactory.Stretch(cl.rectTransform, 4, 4, 4, 4);
-            _cleanLabel = new BufferedText(cl);
-            right += cleanW + gap + 4;
-
-            // --- Mission add-ons: toggles in a 3x2 grid between the plane column and Clean, applied to every launch.
-            var ml = UIFactory.Label("ModsLabel", dock, "MISSION ADD-ONS", 12);
-            UIFactory.Place(ml.rectTransform, modsLeft, pad - 2, 300, labelH);
+            // --- Mission add-ons: toggles in a 3x2 grid between the plane column and Sweep, applied to every launch.
+            var ml = UIFactory.Label("ModsLabel", dock, "MISSION ADD-ONS");
+            UIFactory.Place(ml.rectTransform, modsLeft + 4, pad, 300, 16);
             var grid = UIFactory.Rect("AddOns", dock);
             UIFactory.Stretch(grid, modsLeft, top, right, pad);
             var cfg = _controller.Config;
             _modBgs = new Image[LaunchMods.Count];
-            _modBorders = new Outline[LaunchMods.Count];
+            _modIcons = new Image[LaunchMods.Count];
+            _modBorders = new Image[LaunchMods.Count];
             _modDesc = new BufferedText[LaunchMods.Count];
             for (int i = 0; i < LaunchMods.Count; i++)
             {
                 var mod = LaunchMods.At(i);
-                UIFactory.Button("Mod " + mod, grid, ModOffColor, () => { _controller.Sim.ToggleLaunchMod(mod); GameAudio.Play(Sfx.Click, 0.5f); }, out var bg);
+                UIFactory.Button("Mod " + mod, grid, UIFactory.SegmentColor, () => { _controller.Sim.ToggleLaunchMod(mod); GameAudio.Play(Sfx.Click, 0.5f); }, out var bg);
                 var rt = bg.rectTransform;
                 const int Cols = 3;
                 int col = i % Cols, row = i / Cols;
                 rt.anchorMin = new Vector2(col / (float)Cols, row == 0 ? 0.5f : 0f);
                 rt.anchorMax = new Vector2((col + 1) / (float)Cols, row == 0 ? 1f : 0.5f);
-                rt.offsetMin = new Vector2(col == 0 ? 0 : 3, row == 0 ? 4 : 0);
-                rt.offsetMax = new Vector2(col == Cols - 1 ? 0 : -3, row == 0 ? 0 : -4);
-                _modBorders[i] = UIFactory.Border(bg, UIFactory.StrongLineColor);
+                rt.offsetMin = new Vector2(col == 0 ? 0 : 3, row == 0 ? 3 : 0);
+                rt.offsetMax = new Vector2(col == Cols - 1 ? 0 : -3, row == 0 ? 0 : -3);
+                _modBorders[i] = UIFactory.Border(bg, UIFactory.LineColor);
 
-                var name = UIFactory.Text("Name", bg.transform, 13, UIFactory.TextColor, TextAlignmentOptions.TopLeft,
-                    "<b>" + LaunchMods.Name(mod) + "</b>");
-                UIFactory.Stretch(name.rectTransform, 10, 5, 46, 0);
-                var cost = UIFactory.Text("Cost", bg.transform, 12, UIFactory.Hex(0xFFB36B), TextAlignmentOptions.TopRight,
+                _modIcons[i] = UIFactory.Glyph("Icon", bg.transform, IconFor(mod), UIFactory.LabelColor);
+                UIFactory.Place(_modIcons[i].rectTransform, 11, 6, 21, 21);
+                var cost = UIFactory.Text("Cost", bg.transform, 11.5f, UIFactory.Hex(0xFFB36B), TextAlignmentOptions.Top,
                     "+" + Mathf.RoundToInt((float)cfg.LaunchModCost(mod) * 100f) + "%");
-                UIFactory.Stretch(cost.rectTransform, 10, 6, 10, 0);
-                var desc = UIFactory.Text("Desc", bg.transform, 11, UIFactory.LabelColor, TextAlignmentOptions.BottomLeft);
-                UIFactory.Stretch(desc.rectTransform, 10, 0, 10, 5);
+                UIFactory.Place(cost.rectTransform, 2, 29, 39, 15);
+                var name = UIFactory.Text("Name", bg.transform, 13.5f, UIFactory.TextColor, TextAlignmentOptions.TopLeft, "<b>" + LaunchMods.Name(mod) + "</b>");
+                name.textWrappingMode = TextWrappingModes.NoWrap;
+                UIFactory.Stretch(name.rectTransform, 42, 7, 2, 0);
+                var desc = UIFactory.Text("Desc", bg.transform, 12, UIFactory.LabelColor);
+                desc.textWrappingMode = TextWrappingModes.NoWrap;
+                UIFactory.Stretch(desc.rectTransform, 42, 26, 2, 0);
                 _modDesc[i] = new BufferedText(desc);
                 _modBgs[i] = bg;
             }
+            SlideIn.Play(dock, new Vector2(0, -200), 0.4f);
+        }
+
+        /// <summary>A small globe with the plane's tilt drawn across it.</summary>
+        private static void PlaneIcon(Transform parent, float degrees)
+        {
+            var ring = UIFactory.Panel("Globe", parent, UIFactory.StrongLineColor, UITheme.Ring);
+            UIFactory.Pin(ring.rectTransform, new Vector2(0, 0.5f), 11, 0, 16, 16);
+            var line = UIFactory.Panel("Tilt", ring.transform, UIFactory.Cyan, UITheme.Pill);
+            var rt = UIFactory.Pin(line.rectTransform, new Vector2(0.5f, 0.5f), 0, 0, 22, 2);
+            rt.localRotation = Quaternion.Euler(0, 0, degrees);
+        }
+
+        private static Icon IconFor(LaunchMod mod)
+        {
+            switch (mod)
+            {
+                case LaunchMod.Shield: return Icon.Shield;
+                case LaunchMod.ReusableBooster: return Icon.Booster;
+                case LaunchMod.StageDisposal: return Icon.Disposal;
+                case LaunchMod.DeorbitKit: return Icon.Parachute;
+                case LaunchMod.Rideshare: return Icon.Rideshare;
+                default: return Icon.Star;
+            }
+        }
+
+        private void BuildLaunch(RectTransform dock, float right, float w, float pad)
+        {
+            const UITheme.Cut cut = UITheme.Cut.Large;
+            _launchButton = UIFactory.Button("Launch", dock, UIFactory.Amber, () => TryLaunch(), out var bg, cut);
+            UIFactory.Shade(bg, new Color(1.25f, 1.25f, 1.25f), new Color(0.88f, 0.7f, 0.55f));
+            _launchRt = PlaceDockRight(bg.rectTransform, right, w, pad);
+            _launchOffsetMin = _launchRt.offsetMin;
+            _launchOffsetMax = _launchRt.offsetMax;
+            _launchHold = bg.gameObject.AddComponent<HoldButton>();
+            var t = bg.transform;
+            _launchGlow = UIFactory.Glow(bg, UIFactory.Clear, cut);
+            var clip = UIFactory.Rect("Clip", t);
+            UIFactory.Stretch(clip, 1, 1, 1, 1);
+            clip.gameObject.AddComponent<RectMask2D>();
+            _launchSheen = Sheen.Create(clip, new Color(1f, 0.95f, 0.8f, 0.55f));
+            _launchCooldown = UIFactory.Cover(t, UIFactory.Hex(0x1A0D04, 0.72f), cut);
+            UIFactory.Border(bg, UIFactory.Hex(0xFFE0A8, 0.8f), cut);
+
+            _launchIcon = UIFactory.Glyph("Icon", t, Icon.Rocket, UIFactory.Ink);
+            UIFactory.Place(_launchIcon.rectTransform, 16, 20, 46, 46);
+            _launchTitle = new BufferedText(UIFactory.Display("Title", t, 24, UIFactory.Ink));
+            UIFactory.Place(_launchTitle.Target.rectTransform, 74, 12, w - 78, 48);
+            _launchTitle.Target.lineSpacing = -14;
+            _launchCost = new BufferedText(UIFactory.Display("Cost", t, 16, UIFactory.Ink, TextAlignmentOptions.TopLeft));
+            UIFactory.Place(_launchCost.Target.rectTransform, 74, 62, w - 78, 22);
+            _launchNote = new BufferedText(UIFactory.Text("Note", t, 13, UIFactory.Ink, TextAlignmentOptions.Top));
+            UIFactory.Place(_launchNote.Target.rectTransform, 4, 97, w - 8, 18);
+        }
+
+        private void BuildSweep(RectTransform dock, float right, float w, float pad)
+        {
+            // Held to sweep (the click itself does nothing; HoldButton tracks the press).
+            const UITheme.Cut cut = UITheme.Cut.Large;
+            _cleanButton = UIFactory.Button("Clean", dock, UIFactory.Hex(0x12483F, 0.85f), () => { }, out var bg, cut);
+            UIFactory.Shade(bg, new Color(1.3f, 1.3f, 1.3f), new Color(0.7f, 0.75f, 0.8f));
+            _cleanHold = bg.gameObject.AddComponent<HoldButton>();
+            PlaceDockRight(bg.rectTransform, right, w, pad);
+            _cleanGlow = UIFactory.Glow(bg, UIFactory.Clear, cut);
+            _cleanCooldown = UIFactory.Cover(bg.transform, UIFactory.Hex(0x5CF0AE, 0.28f), cut);
+            UIFactory.Border(bg, UIFactory.Hex(0x4FD8B0, 0.75f), cut);
+            _cleanIcon = UIFactory.Glyph("Icon", bg.transform, Icon.Sweep, UIFactory.Green);
+            UIFactory.Pin(_cleanIcon.rectTransform, new Vector2(0.5f, 1), 0, -12, 34, 34);
+            var t = UIFactory.Display("Label", bg.transform, 19, UIFactory.Hex(0xC9FFE8), TextAlignmentOptions.Top);
+            UIFactory.Stretch(t.rectTransform, 2, 52, 2, 4);
+            _cleanLabel = new BufferedText(t);
         }
 
         private static RectTransform PlaceDockRight(RectTransform rt, float right, float w, float pad)
@@ -524,30 +582,18 @@ namespace Orbital.UI
 
         private void BuildAuto(RectTransform dock, float right, float w)
         {
-            _autoButton = UIFactory.Button("Auto", dock, Transparent, () => _controller.ToggleAutoLaunch(), out var bg);
+            _autoButton = UIFactory.Button("Auto", dock, UIFactory.Clear, () => _controller.ToggleAutoLaunch(), out var bg);
             PlaceDockRight(bg.rectTransform, right, w, 16);
-            var colors = _autoButton.colors;
-            colors.disabledColor = new Color(1, 1, 1, 0.55f);
-            _autoButton.colors = colors;
 
-            _autoTrack = UIFactory.Panel("Track", bg.transform, UIFactory.LineColor);
-            _autoTrack.raycastTarget = false;
-            var trt = _autoTrack.rectTransform;
-            trt.anchorMin = trt.anchorMax = trt.pivot = new Vector2(0.5f, 1);
-            trt.anchoredPosition = new Vector2(0, -14);
-            trt.sizeDelta = new Vector2(48, 24);
-            var knob = UIFactory.Panel("Knob", trt, UIFactory.Hex(0x5A6A82));
-            knob.raycastTarget = false;
-            _autoKnob = knob.rectTransform;
-            _autoKnob.anchorMin = _autoKnob.anchorMax = _autoKnob.pivot = new Vector2(0, 0.5f);
-            _autoKnob.sizeDelta = new Vector2(18, 18);
-            _autoKnob.anchoredPosition = new Vector2(3, 0);
+            _autoTrack = UIFactory.Panel("Track", bg.transform, UIFactory.TrackColor, UITheme.Pill);
+            UIFactory.Pin(_autoTrack.rectTransform, new Vector2(0.5f, 1), 0, -18, 52, 26);
+            _autoKnobImage = UIFactory.Panel("Knob", _autoTrack.transform, UIFactory.Hex(0x7F92B0), UITheme.Pill);
+            _autoKnob = UIFactory.Pin(_autoKnobImage.rectTransform, new Vector2(0, 0.5f), 4, 0, 18, 18);
 
-            var label = UIFactory.Text("Label", bg.transform, 12, UIFactory.DimTextColor, TextAlignmentOptions.Top,
-                "Auto  <color=#8FA0B8>[A]</color>");
-            UIFactory.Place(label.rectTransform, 0, 46, w, 18);
-            _autoStatus = new BufferedText(UIFactory.Text("Status", bg.transform, 11, UIFactory.LabelColor, TextAlignmentOptions.Top));
-            UIFactory.Place(_autoStatus.Target.rectTransform, 0, 66, w, 30);
+            var label = UIFactory.Display("Label", bg.transform, 14, UIFactory.TextColor, TextAlignmentOptions.Top, "AUTO  <size=12><color=#8AA0C0>[A]</color></size>");
+            UIFactory.Place(label.rectTransform, 0, 56, w, 20);
+            _autoStatus = new BufferedText(UIFactory.Text("Status", bg.transform, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.Top));
+            UIFactory.Place(_autoStatus.Target.rectTransform, 0, 77, w, 36);
         }
 
         /// <summary>
@@ -566,22 +612,21 @@ namespace Orbital.UI
                 switch (mod)
                 {
                     case LaunchMod.Shield:
-                        d.Append("risk ").AppendPercent(sim.GetNewSatelliteRisk(shell, off)).Append(" \u2192 <color=#7FF0C8>")
+                        d.Append("risk ").AppendPercent(sim.GetNewSatelliteRisk(shell, off)).Append(" \u2192 <color=#5CF0AE>")
                          .AppendPercent(sim.GetNewSatelliteRisk(shell, on)).Append("</color>");
                         break;
                     case LaunchMod.ReusableBooster:
                     case LaunchMod.StageDisposal:
-                        d.Append("debris ").AppendFixed1(sim.GetLaunchDebris(shell, off)).Append(" \u2192 <color=#7FF0C8>")
-                         .AppendFixed1(sim.GetLaunchDebris(shell, on)).Append("</color> /launch");
+                        d.Append("debris ").AppendFixed1(sim.GetLaunchDebris(shell, off)).Append(" \u2192 <color=#5CF0AE>")
+                         .AppendFixed1(sim.GetLaunchDebris(shell, on)).Append("</color>");
                         break;
                     case LaunchMod.DeorbitKit:
-                        d.Append(shell == 0 ? "dead bus burns up" : "no dead bus left forever");
+                        d.Append(shell == 0 ? "dead bus burns up" : "leaves no dead bus");
                         break;
                     case LaunchMod.Rideshare:
-                        // Cost per satellite without -> with, and the catch.
-                        d.Append("$").AppendNumber(sim.GetLaunchCost(shell, sim.State.selectedFamily, off) / sim.SatellitesPerLaunch(off))
-                         .Append(" \u2192 <color=#7FF0C8>$").AppendNumber(sim.GetLaunchCost(shell, sim.State.selectedFamily, on) / sim.SatellitesPerLaunch(on))
-                         .Append("</color>/sat, life x").AppendFixed1(sim.Config.rideshareLifespan);
+                        // Cost per satellite, and the catch.
+                        d.Append("<color=#5CF0AE>$").AppendNumber(sim.GetLaunchCost(shell, sim.State.selectedFamily, on) / sim.SatellitesPerLaunch(on))
+                         .Append("</color> ea, life x").AppendFixed1(sim.Config.rideshareLifespan);
                         break;
                 }
                 _modDesc[i].Commit();
@@ -592,13 +637,12 @@ namespace Orbital.UI
 
         private void Update()
         {
+            // Glass panels look up the blurred scene by their position on the canvas.
+            var canvas = _root.rect.size;
+            if (canvas.x > 0 && canvas.y > 0) Shader.SetGlobalVector(CanvasId, new Vector4(1f / canvas.x, 1f / canvas.y, 0, 0));
             HandleKeyboard();
             UpdateSweep();
-#if ENABLE_LEGACY_INPUT_MANAGER
             float spaceHeldFor = _spaceHeld && !_spaceCancelled ? Time.unscaledTime - _spaceDownTime : 0f;
-#else
-            const float spaceHeldFor = 0f;
-#endif
             _controller.LaunchPreviewHeld = Mathf.Max(_launchHold.HeldFor, spaceHeldFor) >= PreviewHoldDelay;
 
             float dt = Time.unscaledDeltaTime;
@@ -610,21 +654,21 @@ namespace Orbital.UI
             }
             _log.Update(dt);
             UpdateFeedback(dt);
+            FitUpgradePanel(dt);
             if (!_menu.IsOpen) _recovery.Update(dt);
             RefreshButtons();
         }
 
         // ------------------------------------------------------------------ feedback
 
-        private void BuildFeedback(RectTransform root)
+        private void BuildFeedback(RectTransform root, RectTransform date)
         {
-            float centerX = (LeftWidth - RightWidth) * 0.5f; // the date strip's centre line
             _popups = new FloatingText(root, _controller);
-            _popups.MoneyAnchor = () => (Vector2)_moneyRt.position + new Vector2(90f, -40f) * root.lossyScale.x; // canvas units -> pixels
+            _popups.MoneyAnchor = () => (Vector2)_moneyRt.position + new Vector2(262f, 9f) * root.lossyScale.x; // canvas units -> pixels
             var clean = (RectTransform)_cleanButton.transform;
             _popups.SweepAnchor = () => (Vector2)clean.TransformPoint(new Vector3(clean.rect.center.x, clean.rect.yMax + 12f, 0f));
-            _banner = new Banner(root, centerX, TopBarHeight + 110);
-            _milestones = new MilestoneTracker(root, _controller, _banner, centerX, TopBarHeight + 66);
+            _banner = new Banner(root, (LeftWidth - RightWidth) * 0.5f, TopBarHeight + 116);
+            _milestones = new MilestoneTracker(date, _controller, _banner);
             _danger.Banner = _banner;
         }
 
@@ -694,7 +738,7 @@ namespace Orbital.UI
             if (System.Math.Abs(diff) <= System.Math.Max(0.05, System.Math.Abs(money) * 1e-4)) _moneyShown = money;
             else _moneyShown += diff * (1f - Mathf.Exp(-dt * 9f));
 
-            _money.Begin().Append("<b>$").AppendNumber(_moneyShown).Append("</b>  <size=17><color=#5BE0A0>+$")
+            _money.Begin().Append("<b>$").AppendNumber(_moneyShown).Append("</b>  <size=17><color=#5CF0AE>+$")
                 .AppendNumber(sim.IncomePerSecond).Append("/s</color></size>");
             _money.Commit();
 
@@ -711,19 +755,15 @@ namespace Orbital.UI
         /// <summary>Clean is held (button or C key) to sweep the selected band.</summary>
         private void UpdateSweep()
         {
-            bool held = _cleanHold.HeldFor > 0;
-#if ENABLE_LEGACY_INPUT_MANAGER
-            held |= Input.GetKey(KeyCode.C);
-#endif
+            bool held = _cleanHold.HeldFor > 0 || GameInput.Held(KeyCode.C);
             _controller.SetSweeping(held && !_menu.IsOpen);
         }
 
         private void HandleKeyboard()
         {
             if (_menu.IsOpen) _menu.Update();
-#if ENABLE_LEGACY_INPUT_MANAGER
             // Esc: cancel a held launch, else leave the launch cam, else open/close the pause menu.
-            if (Input.GetKeyDown(KeyCode.Escape) && !_spaceHeld)
+            if (GameInput.Down(KeyCode.Escape) && !_spaceHeld)
             {
                 if (_menu.IsOpen) _menu.Close();
                 else if (_controller.LaunchCamOn) _controller.LaunchCamOn = false;
@@ -732,37 +772,31 @@ namespace Orbital.UI
             }
             if (_menu.IsOpen) { _spaceHeld = false; return; } // no game shortcuts behind the menu
             // Space works like the Launch button: hold to preview the trajectory, release to launch, Esc to cancel.
-            if (Input.GetKeyDown(KeyCode.Space))
+            if (GameInput.Down(KeyCode.Space))
             {
                 _spaceHeld = true;
                 _spaceCancelled = false;
                 _spaceDownTime = Time.unscaledTime;
             }
-            if (_spaceHeld && Input.GetKeyDown(KeyCode.Escape)) _spaceCancelled = true;
-            if (_spaceHeld && Input.GetKeyUp(KeyCode.Space))
+            if (_spaceHeld && GameInput.Down(KeyCode.Escape)) _spaceCancelled = true;
+            if (_spaceHeld && GameInput.Up(KeyCode.Space))
             {
                 _spaceHeld = false;
                 if (!_spaceCancelled) TryLaunch();
             }
-            if (Input.GetKeyDown(KeyCode.P)) { _controller.CycleFamily(); GameAudio.Play(Sfx.Click, 0.5f); }
-            if (Input.GetKeyDown(KeyCode.A)) _controller.ToggleAutoLaunch();
-            if (Input.GetKeyDown(KeyCode.T)) _controller.CycleTimeScale();
-            if (Input.GetKeyDown(KeyCode.O)) _controller.ShowOrbits = !_controller.ShowOrbits;
-            if (Input.GetKeyDown(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
-            if (Input.GetKeyDown(KeyCode.M)) _controller.RecoveryMode = !_controller.RecoveryMode;
+            if (GameInput.Down(KeyCode.P)) { _controller.CycleFamily(); GameAudio.Play(Sfx.Click, 0.5f); }
+            if (GameInput.Down(KeyCode.A)) _controller.ToggleAutoLaunch();
+            if (GameInput.Down(KeyCode.T)) _controller.CycleTimeScale();
+            if (GameInput.Down(KeyCode.O)) _controller.ShowOrbits = !_controller.ShowOrbits;
+            if (GameInput.Down(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
+            if (GameInput.Down(KeyCode.M)) _controller.RecoveryMode = !_controller.RecoveryMode;
             for (int i = 0; i < _controller.Config.shells.Length && i < 9; i++)
-                if (Input.GetKeyDown(KeyCode.Alpha1 + i)) _controller.SelectShell(i);
-#endif
+                if (GameInput.Down(KeyCode.Alpha1 + i)) _controller.SelectShell(i);
         }
 
         private static void SetColor(Graphic g, Color c)
         {
             if (g.color != c) g.color = c;
-        }
-
-        private static void SetBorder(Outline o, Color c)
-        {
-            if (o.effectColor != c) o.effectColor = c;
         }
 
         /// <summary>Per-frame: cooldown fills, toggle styles and interactable flags (cheap, no allocations).</summary>
@@ -773,44 +807,52 @@ namespace Orbital.UI
             int shell = state.selectedShell;
 
             double launchDuration = sim.GetLaunchCooldownDuration();
-            _launchCooldown.fillAmount = launchDuration > 0 ? (float)(state.launchCooldown / launchDuration) : 0;
-            SetInteractable(_launchButton, sim.CanLaunch(shell));
+            UIFactory.SetCover(_launchCooldown, launchDuration > 0 ? (float)(state.launchCooldown / launchDuration) : 0);
+            bool canLaunch = sim.CanLaunch(shell);
+            SetInteractable(_launchButton, canLaunch);
+            float breathe = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.4f);
+            _launchGlowShown = Mathf.MoveTowards(_launchGlowShown, canLaunch ? 1f : 0f, Time.unscaledDeltaTime * 5f);
+            SetColor(_launchGlow, UIFactory.Alpha(UIFactory.Amber, _launchGlowShown * (0.55f + 0.25f * breathe)));
+            _launchSheen.On = canLaunch;
 
             // While sweeping, the fill shows progress to the next tracked object pushed down.
-            _cleanCooldown.fillAmount = state.sweeping && sim.CanSweep(shell) ? (float)state.sweepProgress : 0f;
-            SetInteractable(_cleanButton, sim.CanSweep(shell));
+            bool canSweep = sim.CanSweep(shell), sweeping = state.sweeping && canSweep;
+            UIFactory.SetCover(_cleanCooldown, sweeping ? 1f - (float)state.sweepProgress : 0f);
+            SetInteractable(_cleanButton, canSweep);
+            SetColor(_cleanGlow, UIFactory.Alpha(UIFactory.Green, sweeping ? 0.55f + 0.25f * breathe : 0f));
+            _cleanIcon.rectTransform.localRotation = Quaternion.Euler(0, 0, sweeping ? Mathf.Sin(Time.unscaledTime * 14f) * 14f : 0f);
             if (_cleanupTabShown != state.cleanupRevealed) LayoutTabs();
 
             for (int i = 0; i < _modBgs.Length; i++)
             {
                 bool on = sim.HasLaunchMod(LaunchMods.At(i));
-                SetColor(_modBgs[i], on ? ModOnColor : ModOffColor);
-                SetBorder(_modBorders[i], on ? UIFactory.Cyan : UIFactory.StrongLineColor);
+                SetColor(_modBgs[i], on ? UIFactory.SegmentOnColor : UIFactory.SegmentColor);
+                SetColor(_modBorders[i], on ? UIFactory.Cyan : UIFactory.LineColor);
+                SetColor(_modIcons[i], on ? UIFactory.Cyan : UIFactory.LabelColor);
             }
 
             for (int i = 0; i < _familyBgs.Length; i++)
             {
                 bool on = i == state.selectedFamily;
-                SetColor(_familyBgs[i], on ? PlaneOnColor : UIFactory.SegmentColor);
-                SetBorder(_familyBorders[i], on ? UIFactory.Cyan : Transparent);
+                SetColor(_familyBgs[i], on ? UIFactory.SegmentOnColor : UIFactory.SegmentColor);
+                SetColor(_familyBorders[i], on ? UIFactory.Cyan : UIFactory.LineColor);
             }
 
             bool autoUnlocked = sim.Mods.autoLauncherUnlocked;
             bool autoOn = autoUnlocked && !state.autoLaunchPaused;
             SetInteractable(_autoButton, autoUnlocked);
-            SetColor(_autoTrack, autoOn ? UIFactory.Green : UIFactory.LineColor);
-            var knobPos = new Vector2(autoOn ? 27 : 3, 0);
-            if (_autoKnob.anchoredPosition != knobPos) _autoKnob.anchoredPosition = knobPos;
+            SetColor(_autoTrack, autoOn ? UIFactory.Green : UIFactory.TrackColor);
+            SetColor(_autoKnobImage, autoOn ? Color.white : UIFactory.Hex(0x7F92B0));
+            var knob = _autoKnob.anchoredPosition;
+            float knobX = Mathf.MoveTowards(knob.x, autoOn ? 30f : 4f, Time.unscaledDeltaTime * 180f);
+            if (knob.x != knobX) _autoKnob.anchoredPosition = new Vector2(knobX, 0);
 
             for (int i = 0; i < _speedBgs.Length; i++)
-                SetColor(_speedBgs[i], GameController.TimeScales[i] == _controller.TimeScale ? UIFactory.SegmentOnColor : Transparent);
+                SetColor(_speedBgs[i], GameController.TimeScales[i] == _controller.TimeScale ? UIFactory.SegmentOnColor : UIFactory.Clear);
 
-            SetColor(_orbitsBg, _controller.ShowOrbits ? UIFactory.SegmentOnColor : Transparent);
-            SetBorder(_orbitsBorder, _controller.ShowOrbits ? UIFactory.Cyan : UIFactory.StrongLineColor);
-            SetColor(_camBg, _controller.LaunchCamOn ? UIFactory.SegmentOnColor : Transparent);
-            SetBorder(_camBorder, _controller.LaunchCamOn ? UIFactory.Cyan : UIFactory.StrongLineColor);
-            SetColor(_recoveryBg, _controller.RecoveryMode ? UIFactory.SegmentOnColor : Transparent);
-            SetBorder(_recoveryBorder, _controller.RecoveryMode ? UIFactory.Gold : UIFactory.StrongLineColor);
+            _orbits.Set(_controller.ShowOrbits);
+            _cam.Set(_controller.LaunchCamOn);
+            _recoveryToggle.Set(_controller.RecoveryMode);
         }
 
         private static void SetInteractable(Button b, bool value)
@@ -830,24 +872,25 @@ namespace Orbital.UI
             // --- calendar
             bool controlLost = GameCalendar.ControlLostTime(state) >= 0;
             var d = _date.Begin();
-            d.Append(controlLost ? "<color=#FF6B6B><b>" : "<b>");
+            d.Append(controlLost ? "<color=#FF7A7A><b>" : "<b>");
             GameCalendar.Append(d, GameCalendar.Now(state, cfg.calendarDaysPerSecond));
             d.Append("</b>");
             if (controlLost) d.Append("\n<size=12>KESSLER CASCADE: CONTROL LOST</size></color>");
             _date.Commit();
-            Color dateBg = UIFactory.Hex(0x0B111C, 0.8f);
-            _dateBg.color = controlLost ? Color.Lerp(dateBg, new Color(0.45f, 0.08f, 0.08f, 0.95f), 0.5f + 0.5f * Mathf.Sin(time * 3f)) : dateBg;
+            float beat = controlLost ? 0.5f + 0.5f * Mathf.Sin(time * 3f) : 0f;
+            SetColor(_dateBg, Color.Lerp(UIFactory.GlassColor, new Color(0.45f, 0.06f, 0.06f, 0.96f), beat));
+            SetColor(_dateGlow, UIFactory.Alpha(UIFactory.Red, 0.7f * beat));
 
             // --- top bar
 
             double mult = sim.SustainabilityMultiplier;
-            string healthHex = mult >= 0.9 ? "#5BE0A0" : mult >= 0.6 ? "#FFD27A" : "#FF6B6B";
             Color healthColor = mult >= 0.9 ? UIFactory.Green : mult >= 0.6 ? UIFactory.Gold : UIFactory.Red;
-            _healthValue.Begin().Append("<color=").Append(healthHex).Append(">").AppendPercent(mult).Append("</color>  x")
-                .AppendFixed1(mult).Append(" income");
-            _healthValue.Commit();
-            _healthFill.fillAmount = Mathf.Clamp01((float)mult);
-            SetColor(_healthFill, healthColor);
+            _health.Set(Mathf.Clamp01((float)mult), healthColor, 0.35f);
+            _health.Value.Begin().AppendInt((long)System.Math.Round(mult * 100));
+            _health.Value.Commit();
+            _healthText.Begin().Append(mult >= 0.9 ? "<color=#5CF0AE>x" : mult >= 0.6 ? "<color=#FFD27A>x" : "<color=#FF7A7A>x")
+                .AppendFixed1(mult).Append("</color> <size=13>income</size>");
+            _healthText.Commit();
 
             int sats = 0, tracked = 0, lost = 0;
             double salvage = 0;
@@ -858,15 +901,15 @@ namespace Orbital.UI
                 lost += state.shells[i].satellitesLost;
                 salvage += state.shells[i].salvageEarned;
             }
-            var tot = _totals.Begin().Append("Satellites <b><color=#E6ECF5>").AppendInt(sats).Append("</color></b>     Tracked debris <b><color=#E6ECF5>")
-                .AppendInt(tracked).Append("</color></b>     Lost <b><color=#E6ECF5>").AppendInt(lost).Append("</color></b>");
-            if (salvage > 0) tot.Append("     Salvage <b><color=#FFD27A>$").AppendNumber(salvage).Append("</color></b>");
-            _totals.Commit();
-
-            var cam = _camLabel.Begin();
-            cam.Append(_controller.LaunchCamOn ? "Launch cam <color=#4CC9F0>ON</color>  <size=12><color=#A9B4C8>[F]</color></size>"
-                                               : "Launch cam  <size=12><color=#A9B4C8>[F]</color></size>");
-            _camLabel.Commit();
+            _satsTotal.Begin().AppendInt(sats);
+            _satsTotal.Commit();
+            _debrisTotal.Begin().AppendInt(tracked);
+            _debrisTotal.Commit();
+            _lostTotal.Begin().AppendInt(lost);
+            _lostTotal.Commit();
+            if (_salvageRoot.activeSelf != salvage > 0) _salvageRoot.SetActive(salvage > 0);
+            _salvageTotal.Begin().Append('$').AppendNumber(salvage);
+            _salvageTotal.Commit();
 
             // --- panels
             for (int i = 0; i < _shellRows.Length; i++) _shellRows[i].Refresh(sim, time);
@@ -878,32 +921,33 @@ namespace Orbital.UI
                 for (int i = 0; i < _upgradeRows.Length; i++)
                     if (_upgradeRows[i].Category == _tabs[t] && _upgradeRows[i].Affordable) affordable++;
                 var tl = _tabLabels[t].Begin();
-                tl.Append(t == _tab ? "<b>" : "<color=#A9B4C8><b>").Append(CategoryName(_tabs[t])).Append(t == _tab ? "</b>" : "</b></color>");
-                if (affordable > 0) tl.Append(" <size=12><color=#FFD27A>").AppendInt(affordable).Append("</color></size>");
+                tl.Append(t == _tab ? "<b>" : "<color=#B3C2D8><b>").Append(CategoryName(_tabs[t])).Append(t == _tab ? "</b>" : "</b></color>");
+                if (affordable > 0) tl.Append(" <size=12.5><color=#FFD27A>").AppendInt(affordable).Append("</color></size>");
                 _tabLabels[t].Commit();
             }
 
-            _target.Begin().Append("TARGET  <b><color=#4CC9F0>").Append(cfg.shells[shell].name).Append("</color></b>   ")
+            _target.Begin().Append("Target <b><color=#4FD8FF>").Append(cfg.shells[shell].name).Append("</color></b>  ·  ")
                 .Append(cfg.FamilyName(state.selectedFamily)).Append("  ·  ")
                 .AppendFixed1(sim.GetLaunchDeltaV(shell, state.selectedFamily) * sim.Physics.kmPerSecondPerUnit).Append(" km/s");
             _target.Commit();
 
             // --- dock
-            var l = _launchLabel.Begin();
-            l.Append("<b>LAUNCH to ").Append(cfg.shells[shell].name).Append("</b>\n<size=15><b>");
-            l.Append(state.money >= sim.GetLaunchCost(shell) ? "$" : "<color=#7A1400>$").AppendNumber(sim.GetLaunchCost(shell));
-            if (state.money < sim.GetLaunchCost(shell)) l.Append("</color>");
-            l.Append("  ·  +").AppendFixed1(sim.GetLaunchDebris(shell)).Append(" debris</b></size>\n<size=12>");
+            double launchCost = sim.GetLaunchCost(shell);
+            bool canPay = state.money >= launchCost;
+            _launchTitle.Begin().Append("<b>LAUNCH</b>\n<size=15>to ").Append(cfg.shells[shell].name).Append("</size>");
+            _launchTitle.Commit();
+            _launchCost.Begin().Append(canPay ? "<b>$" : "<color=#5E0800><b>$").AppendNumber(launchCost).Append(canPay ? "</b>" : "</b></color>")
+                .Append("  <size=13>+").AppendFixed1(sim.GetLaunchDebris(shell)).Append(" debris</size>");
+            _launchCost.Commit();
             double fail = sim.GetLaunchFailureChance(shell);
-            l.Append(fail < 0.05 ? "Fail risk " : "<color=#7A1400><b>Fail risk ").AppendPercent(fail).Append(fail < 0.05 ? "" : "</b></color>");
-            l.Append(_controller.LaunchPreviewHeld ? "  ·  release to launch" : "  ·  hold to preview  [Space]").Append("</size>");
-            _launchLabel.Commit();
+            _launchNote.Begin().Append(fail < 0.05 ? "Fail risk " : "<color=#8E1000><b>Fail risk ").AppendPercent(fail).Append(fail < 0.05 ? "" : "</b></color>")
+                .Append(_controller.LaunchPreviewHeld ? "  ·  release to launch" : "  ·  hold to preview  [Space]");
+            _launchNote.Commit();
 
-            var c = _cleanLabel.Begin();
-            c.Append("<b>SWEEP</b>  <size=12><color=#A9B4C8>hold [C]</color></size>\n<size=13>")
-             .Append(state.money > 0 ? "<color=#FFD27A>$" : "<color=#FF6B6B>$")
-             .AppendNumber(sim.GetSweepCostRate(shell)).Append("/s</color>  <color=#A9B4C8>-")
-             .AppendFixed1(sim.GetSweepRate()).Append("/s</color></size>");
+            _cleanLabel.Begin().Append("<b>SWEEP</b> <size=12><color=#9FD8C4>[C]</color></size>\n<size=13>")
+             .Append(state.money > 0 ? "<color=#FFD27A>$" : "<color=#FF7A7A>$")
+             .AppendNumber(sim.GetSweepCostRate(shell)).Append("/s</color>  -")
+             .AppendFixed1(sim.GetSweepRate()).Append("/s</size>\n<size=12><color=#9FD8C4>hold to clean</color></size>");
             _cleanLabel.Commit();
 
             var a = _autoStatus.Begin();
@@ -915,8 +959,8 @@ namespace Orbital.UI
 
             for (int i = 0; i < _familyDv.Length; i++)
             {
-                _familyDv[i].Begin().AppendFixed1(sim.GetLaunchDeltaV(shell, i) * sim.Physics.kmPerSecondPerUnit).Append(" km/s  x")
-                    .AppendFixed1(sim.GetFamilyCostFactor(shell, i));
+                _familyDv[i].Begin().AppendFixed1(sim.GetLaunchDeltaV(shell, i) * sim.Physics.kmPerSecondPerUnit).Append(" km/s  <b>x")
+                    .AppendFixed1(sim.GetFamilyCostFactor(shell, i)).Append("</b>");
                 _familyDv[i].Commit();
             }
 
