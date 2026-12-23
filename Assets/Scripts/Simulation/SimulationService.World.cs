@@ -130,6 +130,7 @@ namespace Orbital.Simulation
                 o.shell = BandOf(o.orbit.a);
             }
             State.launches.Clear();
+            State.homebound.Clear();
             DropAsteroids();
             State.version = GameState.CurrentVersion;
         }
@@ -344,6 +345,7 @@ namespace Orbital.Simulation
 
             StepAsteroids(now);
             AdvanceLaunches(now, dt);
+            LandBoosters(now);
             DragAndLifetimes(now, dt);
             UpdateFlux();
             if (conjunctions) Conjunctions(now, dt);
@@ -395,6 +397,7 @@ namespace Orbital.Simulation
                         AddObject(booster, now);
                         boosterId = booster.id;
                     }
+                    else State.homebound.Add(new HomeboundBooster { flight = l, landTime = GetLandingTime(l) });
                     l.phase = 1;
                     Push(SimEventType.StageSeparation, l.shell, 0, 0, l.mods, l.id, boosterId, _pos[IndexOf(rocket.id)]);
                 }
@@ -432,6 +435,18 @@ namespace Orbital.Simulation
                     Arrive(l, ri, now);
                     launches.RemoveAt(k--);
                 }
+            }
+        }
+
+        private void LandBoosters(double now)
+        {
+            var list = State.homebound;
+            for (int k = 0; k < list.Count; k++)
+            {
+                if (now < list[k].landTime) continue;
+                BoosterAt(list[k].flight, list[k].landTime, out Vec3d p, out _, out _, out _);
+                Push(SimEventType.BoosterLanded, list[k].flight.shell, 0, 0, list[k].flight.mods, list[k].flight.id, 0, p);
+                list.RemoveAt(k--);
             }
         }
 

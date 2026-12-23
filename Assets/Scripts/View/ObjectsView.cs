@@ -43,7 +43,7 @@ namespace Orbital.View
         private OrbitCamera _camera;
         private EffectsView _fx;
         private Kind[] _kinds;
-        private Kind _ascent, _stack, _sideBooster, _returning, _shield;
+        private Kind _ascent, _stack, _sideBooster, _returning, _gliding, _shield;
         private Material _shieldMaterial;
         private Mesh _quad;
         private readonly Matrix4x4[] _batch = new Matrix4x4[Batch], _glints = new Matrix4x4[Batch];
@@ -132,6 +132,7 @@ namespace Orbital.View
             _stack = new Kind { mesh = stack, scale = 1.5f, material = rocketMat, glint = flame, glintPixels = 26f };
             _sideBooster = new Kind { mesh = strapOn, scale = 1.5f, material = _kinds[(int)ObjectKind.Booster].material };
             _returning = new Kind { mesh = booster, scale = 1.1f, material = _kinds[(int)ObjectKind.Booster].material };
+            _gliding = new Kind { mesh = WorldSpace.Combine("BoosterWings", GliderParts(cube, cyl, sph, white, dark, paint, engine)), scale = 1.1f, material = _returning.material };
             _shieldMaterial = WorldSpace.Bubble(ShieldColor, 0.10f, 2.2f);
             _shield = new Kind { mesh = sph, scale = 1f, material = _shieldMaterial };
         }
@@ -147,6 +148,29 @@ namespace Orbital.View
             Box(sph, at.x, at.y + 0.30f, at.z, 0.13f, 0.30f, 0.13f, nose),
             Box(cyl, at.x, at.y - 0.34f, at.z, 0.10f, 0.05f, 0.10f, engine, 1f)
         };
+
+        /// <summary>The core stage with its wings folded out: nose along +Y, back towards +Z, dark heat shield below.</summary>
+        private static WorldSpace.Part[] GliderParts(Mesh cube, Mesh cyl, Mesh sph, Color body, Color shield, Color trim, Color engine)
+        {
+            var parts = new System.Collections.Generic.List<WorldSpace.Part>
+            {
+                Box(cyl, 0, 0, 0, 0.26f, 0.62f, 0.26f, body),
+                Box(sph, 0, 0.62f, 0, 0.26f, 0.42f, 0.26f, body),
+                Box(cube, 0, -0.02f, -0.11f, 0.20f, 1.20f, 0.06f, shield),
+                Box(cyl, 0, -0.67f, 0, 0.2f, 0.06f, 0.2f, engine),
+                Box(cube, 0, -0.46f, 0.24f, 0.03f, 0.30f, 0.26f, body),
+                Box(cube, 0, -0.52f, 0.38f, 0.032f, 0.18f, 0.05f, trim)
+            };
+            for (int side = -1; side <= 1; side += 2)
+            {
+                parts.Add(Box(cube, side * 0.24f, -0.24f, -0.09f, 0.26f, 0.66f, 0.03f, body));
+                parts.Add(Box(cube, side * 0.24f, -0.24f, -0.115f, 0.25f, 0.65f, 0.02f, shield));
+                parts.Add(Box(cube, side * 0.46f, -0.38f, -0.09f, 0.20f, 0.36f, 0.025f, body));
+                parts.Add(Box(cube, side * 0.46f, -0.38f, -0.11f, 0.19f, 0.35f, 0.02f, shield));
+                parts.Add(Box(cube, side * 0.57f, -0.42f, -0.09f, 0.03f, 0.28f, 0.03f, trim));
+            }
+            return parts.ToArray();
+        }
 
         private int _lookBase;
 
@@ -235,7 +259,7 @@ namespace Orbital.View
             int heroId = _controller.FollowedObjectId;
             int heroLaunch = _controller.FollowedObjectId < 0 ? _controller.FollowedLaunchId : -1;
             foreach (var kind in _kinds) if (kind != null) kind.count = 0;
-            _ascent.count = _stack.count = _sideBooster.count = _returning.count = _shield.count = 0;
+            _ascent.count = _stack.count = _sideBooster.count = _returning.count = _gliding.count = _shield.count = 0;
 
             _exhaustTimer += Time.deltaTime;
             bool emit = _exhaustTimer >= 0.03f;
@@ -271,7 +295,7 @@ namespace Orbital.View
                 kind.Add(Matrix4x4.TRS(p, rot, Vector3.one * (size * kind.scale)));
             }
 
-            // Flights the simulation does not track as objects yet (ascent) or any more (booster fly-back).
+            // Flights the simulation does not track as objects: rockets still climbing, core stages flying home.
             var launches = state.launches;
             for (int i = 0; i < launches.Count; i++)
             {
@@ -298,22 +322,38 @@ namespace Orbital.View
                     if (LaunchMods.Has(l.mods, LaunchMod.Shield)) AddShield(p, size, distance);
                 }
                 AddSideBoosters(l, t, pixel, camPos, l.id == heroLaunch || (heroId >= 0 && l.rocketId == heroId) ? hero : 0);
-                if (l.phase > 0 && LaunchMods.Has(l.mods, LaunchMod.ReusableBooster) && t - l.ascentEnd < Trajectory.BoosterReturnTime)
-                {
-                    Vector3 p = Trajectory.BoosterReturn(sim, l, t, out Vector3 dir, out float progress);
-                    float size = (p - camPos).magnitude * pixel;
-                    // Engines first: it flies tail-forward on its way back.
-                    _returning.Add(Matrix4x4.TRS(p, Quaternion.FromToRotation(Vector3.down, dir), Vector3.one * (size * _returning.scale)));
-                    if (emit && (progress < 0.15f || progress > 0.75f)) _fx.Exhaust(p + dir * size * 0.9f, dir, size);
-                }
             }
+            var homebound = state.homebound;
+            for (int i = 0; i < homebound.Count; i++)
+                if (t >= homebound[i].flight.ascentEnd && t < homebound[i].landTime) AddHomebound(homebound[i], t, pixel, camPos, emit);
 
             foreach (var kind in _kinds) if (kind != null) Draw(kind);
             Draw(_ascent);
             Draw(_stack);
             Draw(_sideBooster);
             Draw(_returning);
+            Draw(_gliding);
             DrawShields();
+        }
+
+        /// <summary>A core stage flying home: braking tail first, glowing through the air, gliding to the pad on its wings.</summary>
+        private void AddHomebound(HomeboundBooster b, double t, float pixel, Vector3 camPos, bool emit)
+        {
+            var sim = _controller.Sim;
+            sim.BoosterAt(b.flight, t, out Vec3d position, out Vec3d velocity, out Vec3d noseDir, out Vec3d backDir);
+            var home = sim.GetReturn(b.flight);
+            double time = sim.GetClimbTime(b.flight, t);
+            Vector3 p = WorldSpace.ToUnity(position), nose = WorldSpace.ToUnity(noseDir), back = WorldSpace.ToUnity(backDir);
+            float size = (p - camPos).magnitude * pixel;
+            // The model is far bigger than the stage: keep it above the ground as it comes in.
+            float low = Mathf.Clamp01(1f - (float)PhysicsConstants.AltitudeKm(position.Length) / 100f);
+            p += p.normalized * (size * 0.25f * low);
+            var kind = time < home.BurnTime + ReturnProfile.BurnLength ? _returning : _gliding;
+            kind.Add(Matrix4x4.TRS(p, Quaternion.LookRotation(back, nose), Vector3.one * (size * kind.scale)));
+            if (!emit) return;
+            if (home.IsBraking(time)) _fx.Exhaust(p - nose * size * 0.9f, -nose, size);
+            float glow = (float)home.Glow(time);
+            if (glow > 0.05f) _fx.Plasma(p, WorldSpace.ToUnity(velocity) / (float)sim.Physics.kmPerSecondPerUnit, size, glow);
         }
 
         /// <summary>The empty side boosters, once they have let go: peeling away from the rocket and tumbling down to the sea.</summary>

@@ -42,11 +42,11 @@ Controls:
 ## Layout
 ```
 Assets/Scripts/
-  Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach), AscentProfile (the climb to orbit), Atmosphere,
+  Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach), AscentProfile (the climb to orbit), ReturnProfile (a reusable stage's flight home), Atmosphere,
                BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
   Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, GameInput, GameState, ShellState,
                SimEvent(Buffer), UpgradeDefinition, SaveSystem, GameController, Bootstrap, ...
-  Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Ascent: the climb in slow motion; + .Recovery: asteroids,
+  Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Ascent: the climb in slow motion, the booster's return; + .Recovery: asteroids,
                mining missions; + .Modules: satellite modules, lifespan drain), Modifiers,
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
@@ -67,7 +67,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 - *Collision sizes* are enlarged (about 20 km for a satellite). With true sizes, collisions would take decades.
 - *Satellite lifespans, the calendar and debris counts* are game values.
 - *The climb to orbit* plays in slow motion: nine real minutes take 7 s on screen (`ascentTime`) instead of 0.9. It speeds up to game speed as the engine stops.
-- *Left out*: the pull of the Moon and Sun. A reusable booster's flight home is a drawn path. Real asteroids are not captured this easily: the braking burn at the start of their orbit is a stand-in.
+- *Left out*: the pull of the Moon and Sun. Real asteroids are not captured this easily: the braking burn at the start of their orbit is a stand-in.
 
 - **Bands** (real altitudes): LEO 130–2,200 km, traffic near 765 km; MEO up to 25,000 km, ring at the GPS altitude of 20,200 km; GEO at 35,790 km, over the equator for the lowest plane: those satellites hover over one spot. The camera frames whichever band is selected.
 - **Scale on screen**: objects are drawn a few pixels wide wherever they are, like a tracking map, so the real gaps between them show at every zoom. Only the launch cam's target is drawn as a big model.
@@ -86,7 +86,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
   - circularization at apogee (for GEO also the turn onto the equator, then one slow lap to reach its slot).
   The core stage and upper stage stay in orbit as real objects. The side boosters fall into the sea.
 - **Launch mods**:
-  - *Reusable Booster*: no core stage left in orbit.
+  - *Reusable Booster*: no core stage left in orbit. It flies home by itself, simulated (`ReturnProfile`): a braking burn, reentry and a glide back to the pad on fold-out wings, steering like the Space Shuttle. That takes about 11 s. After a polar launch the Earth has turned the pad too far away, so it circles for about a minute (half a day of game time) until the pad comes back under its orbit. It avoids traffic, so it never collides.
   - *Stage Disposal*: the upper stage deorbits.
   - *Deorbit Kit*: the satellite burns into the atmosphere at end of life.
   - *Rideshare*: three smallsats per launch for +80%, so each satellite costs about 40% less. The catch: they live 0.6× as long and the dispenser leaves 2 extra small debris.
@@ -120,6 +120,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 Window > General > Test Runner > EditMode > Run All.
 - Physics against real reference values: ISS, GPS and GEO periods and speeds, escape speed, sun-synchronous precession, atmosphere density, drag against numerical integration, and the breakup model.
 - The climb: reaching orbit in every direction, obeying Newton's laws, matching the launch price, leaving the pad and joining the orbit without a jump.
+- The reusable booster's flight home: landing softly on the pad from every orbit, with only gravity and air acting on it after the braking burn.
 - Geostationary satellites hovering, launches without jumps, mining missions meeting their asteroid.
 - Launch lifecycle and mods, plane costs, n² collision scaling and inclination-dependent flux.
 - Conjunctions, shields, expiry, v1 migration, save/load and determinism, offline cap.

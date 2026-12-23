@@ -198,6 +198,71 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void Return_LandsOnThePad_FromEveryOrbit()
+        {
+            const double lat = 28.5 * Deg, rp = 1.06, spin = 2 * Math.PI / PhysicsConstants.SiderealDaySeconds;
+            foreach (double inc in new[] { 28.5, 40, 53, 75, 98.5, 151 })
+                foreach (double coast in new[] { 0.0, 1100, 3900 })
+                {
+                    string which = inc + " degrees, coast " + coast;
+                    var home = new ReturnProfile(lat, inc * Deg, true, coast, rp, PhysicsConstants.EarthJ2);
+                    Assert.Less(home.Miss, 0.05, "km, solved: " + which);
+                    Assert.GreaterOrEqual(home.BurnTime, home.ReleaseTime, which);
+                    Assert.Less(home.LandTime - home.ReleaseTime, 90000, "home within about a day: " + which);
+                    home.At(home.LandTime, out Vec3d r, out _, out _, out _);
+                    double angle = spin * home.LandTime;
+                    var pad = new Vec3d(Math.Cos(lat) * Math.Cos(angle), Math.Cos(lat) * Math.Sin(angle), Math.Sin(lat));
+                    Assert.Less((r - pad).Length, 1e-6, "touches down on the pad: " + which);
+                    Assert.Less(home.TouchdownSpeed, 0.1, "no faster than an airliner: " + which);
+                    Assert.That(home.SinkRate, Is.InRange(0.0, 0.004), "softly: " + which);
+                    for (double t = home.BurnTime; t < home.LandTime; t += 10)
+                    {
+                        home.At(t, out r, out _, out Vec3d nose, out Vec3d back);
+                        Assert.Greater(r.Length, 1, "above ground at " + t + ": " + which);
+                        Assert.AreEqual(1, nose.Length, 1e-6);
+                        Assert.AreEqual(0, Vec3d.Dot(nose, back), 1e-6);
+                    }
+                }
+        }
+
+        [Test]
+        public void Return_IsFlownByGravityAndAirAlone()
+        {
+            // Independent check: take the flown path, work out its acceleration from positions alone and remove gravity.
+            // What is left after the braking burn must be air: it only ever takes energy, and gives no more lift than the wings can.
+            const double km = PhysicsConstants.EarthRadiusKm, g = 9.80665e-3, spin = 2 * Math.PI / PhysicsConstants.SiderealDaySeconds;
+            var home = new ReturnProfile(28.5 * Deg, 53 * Deg, true, 0, 1.06, PhysicsConstants.EarthJ2);
+            double hottest = 0, hottestAt = 0, most = 0, last = double.MaxValue;
+            int inAir = 0;
+            for (double t = home.BurnTime + ReturnProfile.BurnLength + 40; t < home.LandTime - 400; t += 4)
+            {
+                home.At(t - 4, out Vec3d r0, out _, out _, out _);
+                home.At(t, out Vec3d r, out Vec3d v, out _, out _);
+                home.At(t + 4, out Vec3d r2, out _, out _, out _);
+                Vec3d air = (r2 - r * 2 + r0) * (km / 16) + r * (PhysicsConstants.EarthMuKm / (km * km * Math.Pow(r.Length, 3)));
+                Vec3d wind = v - new Vec3d(-r.y, r.x, 0) * (spin * km);
+                double push = air.Length / g, along = Vec3d.Dot(air, wind.Normalized) / g;
+                double altitude = PhysicsConstants.AltitudeKm(r.Length);
+                // Energy as seen from the turning Earth: gravity cannot change it, air only lowers it.
+                double energy = 0.5 * wind.SqrLength - PhysicsConstants.EarthMuKm / (km * r.Length) - 0.5 * spin * spin * km * km * (r.x * r.x + r.y * r.y);
+                Assert.Less(energy, last + 1e-5, "no free energy at " + t);
+                last = energy;
+                if (altitude > 150) Assert.Less(push, 0.002, "free fall up there, at " + t);
+                most = Math.Max(most, push);
+                double glow = home.Glow(t);
+                if (glow > hottest) { hottest = glow; hottestAt = altitude; }
+                if (push < 0.1) continue;
+                inAir++;
+                Assert.Less(along, 0, "drag, at " + t);
+                double ratio = Math.Sqrt(Math.Max(0, push * push - along * along)) / -along;
+                Assert.Less(ratio, (wind.Length > 1.5 ? ReturnProfile.FastGlide : ReturnProfile.SlowGlide) * 1.05, "lift/drag at " + t);
+            }
+            Assert.Greater(inAir, 500, "a long glide");
+            Assert.That(most, Is.InRange(1.0, 3.0), "g: as gentle as the Shuttle");
+            Assert.That(hottestAt, Is.InRange(60.0, 85.0), "km: hottest where the Shuttle was");
+        }
+
+        [Test]
         public void Drag_LowFirst_GeoNever_AndApoapsisComesDownFirst()
         {
             var k = K();

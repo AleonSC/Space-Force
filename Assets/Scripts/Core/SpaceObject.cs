@@ -75,7 +75,7 @@ namespace Orbital.Core
         public int family;
         public int mods;
         public double t0;
-        /// <summary>Transfer burn: the rocket enters its transfer orbit, the first stage separates.</summary>
+        /// <summary>Transfer burn: the rocket enters its transfer orbit, the core stage separates.</summary>
         public double ascentEnd;
         /// <summary>Seconds spent coasting in the parking orbit between the powered ascent and the transfer burn
         /// (moves the burn, and so the apogee, further round the orbit).</summary>
@@ -101,5 +101,14 @@ namespace Orbital.Core
         public double leaveTime, landTime, payout;
 
         public bool IsRecovery => targetAsteroid > 0;
+    }
+
+    /// <summary>A reusable core stage on its way back to the launch site.</summary>
+    [Serializable]
+    public class HomeboundBooster
+    {
+        /// <summary>The launch it came from, which fixes its flight home.</summary>
+        public LaunchRecord flight;
+        public double landTime;
     }
 }

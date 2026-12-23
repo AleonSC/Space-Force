@@ -118,8 +118,8 @@ namespace Orbital.UI
             switch (_type)
             {
                 case TargetType.Object: return _controller.Sim.State.objects[_index].id;
-                case TargetType.Ascent:
-                case TargetType.Booster: return _controller.Sim.State.launches[_index].id;
+                case TargetType.Ascent: return _controller.Sim.State.launches[_index].id;
+                case TargetType.Booster: return _controller.Sim.State.homebound[_index].flight.id;
                 default: return _index;
             }
         }
@@ -154,11 +154,14 @@ namespace Orbital.UI
                     Vector3 p = Trajectory.Ascent(sim, l, t, out Vector3 dir);
                     if (Consider(cam, camPos, mouse, p, ref best)) Set(TargetType.Ascent, i, p, dir);
                 }
-                if (l.phase > 0 && LaunchMods.Has(l.mods, LaunchMod.ReusableBooster) && t - l.ascentEnd < Trajectory.BoosterReturnTime)
-                {
-                    Vector3 p = Trajectory.BoosterReturn(sim, l, t, out Vector3 dir, out _);
-                    if (Consider(cam, camPos, mouse, p, ref best)) Set(TargetType.Booster, i, p, dir);
-                }
+            }
+            for (int i = 0; i < state.homebound.Count; i++)
+            {
+                var b = state.homebound[i];
+                if (t < b.flight.ascentEnd || t >= b.landTime) continue;
+                sim.BoosterAt(b.flight, t, out Vec3d pd, out Vec3d vd, out _, out _);
+                Vector3 p = WorldSpace.ToUnity(pd);
+                if (Consider(cam, camPos, mouse, p, ref best)) Set(TargetType.Booster, i, p, WorldSpace.ToUnity(vd));
             }
 
             var rocks = AsteroidView.Current;
@@ -244,10 +247,16 @@ namespace Orbital.UI
                 }
                 case TargetType.Booster:
                 {
-                    var l = sim.State.launches[_index];
-                    _sb.Append("<b>Reusable booster</b>  <color=#8AA0C0>launch #").Append(l.id).Append("</color>\n");
-                    _sb.Append("Flying back to the launch site\n");
-                    _sb.Append("Altitude ").Append(Km(_targetPos.magnitude)).Append(" km");
+                    var b = sim.State.homebound[_index];
+                    var home = sim.GetReturn(b.flight);
+                    double t = _controller.RenderTime, time = sim.GetClimbTime(b.flight, t);
+                    sim.BoosterAt(b.flight, t, out Vec3d p, out Vec3d v, out _, out _);
+                    double altitude = PhysicsConstants.AltitudeKm(p.Length), speed = AscentProfile.GroundSpeed(p, v);
+                    _sb.Append("<b>Reusable booster</b>  <color=#8AA0C0>launch #").Append(b.flight.id).Append("</color>\n");
+                    _sb.Append(time < home.BurnTime ? "Circling until the launch site is in reach\n" : home.IsBraking(time) ? "Braking out of orbit\n"
+                        : altitude > 120 ? "Falling back to Earth\n" : home.Glow(time) > 0.2 ? "Reentry\n" : "Gliding to the launch site\n");
+                    _sb.Append("Altitude ").Append(altitude.ToString("0")).Append(" km · ").Append(speed.ToString("0.0")).Append(" km/s\n");
+                    _sb.Append("Lands in ").Append(Duration(b.landTime - t));
                     break;
                 }
                 case TargetType.Asteroid:

@@ -33,6 +33,8 @@ namespace Orbital.Core
         public List<SpaceObject> objects = new List<SpaceObject>();
         /// <summary>Launches between lift-off and orbit insertion.</summary>
         public List<LaunchRecord> launches = new List<LaunchRecord>();
+        /// <summary>Reusable core stages between separation and landing. They steer clear of traffic: no collisions.</summary>
+        public List<HomeboundBooster> homebound = new List<HomeboundBooster>();
         /// <summary>Asteroids falling in, in orbit or flying off again.</summary>
         public List<Asteroid> asteroids = new List<Asteroid>();
         /// <summary>Countdown to the next asteroid arrival.</summary>
@@ -132,6 +134,8 @@ namespace Orbital.Core
             asteroids.RemoveAll(a => a == null);
             objects.RemoveAll(o => o == null);
             launches.RemoveAll(l => l == null);
+            if (homebound == null) homebound = new List<HomeboundBooster>(); // older saves
+            homebound.RemoveAll(b => b == null || b.flight == null);
             if (nextId < 1) nextId = 1;
             if (rngState == 0) rngState = 2463534242u;
             if (asteroidRngState == 0) asteroidRngState = 88675123u;
