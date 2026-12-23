@@ -43,7 +43,8 @@ namespace Orbital.UI
         /// <summary>10 Hz.</summary>
         public void Refresh(GameController controller)
         {
-            bool show = controller.LaunchCamOn && (controller.FollowedObjectId >= 0 || controller.FollowedLaunchId >= 0);
+            // Watching a satellite from the tracker: its row has what matters, so keep the view clear.
+            bool show = controller.LaunchCamOn && controller.WatchedSatellite < 0 && (controller.FollowedObjectId >= 0 || controller.FollowedLaunchId >= 0);
             Active = show;
             if (!show) { _id = -1; return; }
 
@@ -62,10 +63,20 @@ namespace Orbital.UI
             foreach (var l in sim.State.launches)
             {
                 if (l.id != launchId) continue;
-                double p = Math.Max(0, Math.Min(1, (sim.State.simTime - l.t0) / Math.Max(1e-6, l.ascentEnd - l.t0)));
-                b.Append("Powered flight to ").Append(sim.Config.shells[l.shell].name).Append(", ").Append(sim.Config.FamilyName(l.family))
-                 .Append("\nProgress ").AppendPercent(p).Append("   cut-off at r ").AppendFixed2(sim.Config.parkingRadius).Append(" R\n")
-                 .Append("<color=#8AA0C0>Not a free orbit yet: orbital checks start at cut-off.</color>");
+                double t = sim.State.simTime;
+                if (t < l.t0) { b.Append("On the pad, waiting for its launch window."); return; }
+                if (t > l.ascentEnd - l.coast)
+                {
+                    b.Append("In parking orbit, engine off\n<color=#8AA0C0>Coasting to the point where it burns for its target.</color>");
+                    return;
+                }
+                var climb = sim.GetClimb(l);
+                double time = sim.GetClimbTime(l, t);
+                climb.At(time, out Vec3d r, out Vec3d v, out _);
+                b.Append("T+").AppendInt((long)time).Append(" s   ").Append(time < AscentProfile.BoosterTime ? "side boosters burning" : "core stage burning")
+                 .Append("\nAltitude ").AppendFixed1(Math.Max(0, PhysicsConstants.AltitudeKm(r.Length))).Append(" km   speed ").AppendFixed2(AscentProfile.GroundSpeed(r, v))
+                 .Append(" km/s   ").AppendFixed1(climb.AccelerationG(time)).Append(" g\n")
+                 .Append("<color=#8AA0C0>Simulated: thrust, fuel, gravity, air drag. Slow motion, real seconds.</color>");
                 return;
             }
             b.Append("<color=#8AA0C0>Staging...</color>");
@@ -85,7 +96,7 @@ namespace Orbital.UI
             // Baselines: new object, or its orbit was changed by a burn / insertion (a or e jumped).
             // Objects low enough for drag get re-epoched every tick instead: their energy should only fall.
             bool draggable = o.kind != ObjectKind.Satellite && o.kind != ObjectKind.Rocket &&
-                             el.Periapsis < sim.Config.earthRadius + 7 * sim.Config.atmosphereScaleHeight;
+                             el.Periapsis < OrbitMath.AtmosphereTop;
             bool reorbited = o.id == _id && (Math.Abs(el.a - _lastA) > 1e-9 || Math.Abs(el.e - _lastE) > 1e-9);
             if (o.id != _id || (reorbited && !draggable))
             {
@@ -103,7 +114,7 @@ namespace Orbital.UI
             double km = k.kmPerSecondPerUnit;
             b.Append("<b><color=#4FD8FF>").Append(KindName(o.kind)).Append("</color></b>  #").AppendInt(o.id)
              .Append("   <color=#8AA0C0>").Append(sim.Config.shells[sim.BandOf(rl)].name).Append(", ")
-             .Append(sim.Config.FamilyName(o.family)).Append("</color>\n");
+             .Append(sim.Config.FamilyName(o.shell, o.family)).Append("</color>\n");
             b.Append("r ").AppendFixed2(rl).Append(" R   v ").AppendFixed2(vl * km).Append(" km/s   i ")
              .AppendFixed1(el.i * 180 / Math.PI).Append("°\n");
             b.Append("peri ").AppendFixed2(el.Periapsis).Append(" R   apo ").AppendFixed2(el.Apoapsis).Append(" R   e ")

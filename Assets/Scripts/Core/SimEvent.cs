@@ -13,7 +13,7 @@ namespace Orbital.Core
         OrbitInsertion,
         /// <summary>A rocket in flight was destroyed by debris (id = launch).</summary>
         LaunchLost,
-        /// <summary>Debris destroyed a satellite (id = satellite, id2 = the other tracked object or 0 for small debris).</summary>
+        /// <summary>Debris destroyed a satellite (id = satellite, id2 = the other tracked object or 0 for small debris, value2 = its plane).</summary>
         SatelliteDestroyed,
         /// <summary>A tracked debris object broke up (id = object, id2 = other or 0). value = tracked fragments made.</summary>
         Breakup,
@@ -32,19 +32,22 @@ namespace Orbital.Core
         RunawayStarted,
         RunawayEnded,
         UpgradeBought,
+        /// <summary>Satellite modules were fitted in the tracker (value = total cost, value2 = satellites, flags = the
+        /// LaunchMod, id = the satellite when it is a single one, otherwise 0).</summary>
+        ModuleFitted,
         /// <summary>Clean swept a shell (value = debris removed since the last one; pushed about twice a second while held).</summary>
         ManualClean,
+        /// <summary>Offline catch-up (value = seconds, value2 = money earned, id unused; the bank may have moved less).</summary>
         OfflineProgress,
-        /// <summary>An asteroid was captured into orbit (id = asteroid, value = payout at that moment).</summary>
+        /// <summary>An asteroid braked into orbit (id = asteroid, value = what its ore would pay now).</summary>
         AsteroidCaptured,
-        /// <summary>An asteroid left Earth orbit unrecovered (id = asteroid).</summary>
+        /// <summary>An asteroid left Earth orbit (id = asteroid, flags = 1 if it was mined).</summary>
         AsteroidDeparted,
-        /// <summary>A recovery mission is on its way (id = launch, id2 = asteroid, value = cost, value2 = family).</summary>
+        /// <summary>A mining mission was launched (id = launch, id2 = asteroid, value = cost, value2 = family).</summary>
         RecoveryLaunch,
-        /// <summary>A recovery ship met its asteroid (id = asteroid, id2 = launch, value = payout, value2 = miss distance,
-        /// flags = small debris swept from the asteroid's band, rounded).</summary>
+        /// <summary>A mining ship landed with its ore (id = asteroid, id2 = launch, value = payout).</summary>
         AsteroidRecovered,
-        /// <summary>A recovery ship missed its asteroid and deorbited (id = asteroid, id2 = launch).</summary>
+        /// <summary>A mining ship was lost on the way (id = asteroid, id2 = launch). The asteroid can be tried again.</summary>
         RecoveryMissed,
         /// <summary>Debris became a problem for the first time: the Cleanup upgrades unlock (shell = where, value = its risk).</summary>
         CleanupRevealed,
@@ -53,7 +56,12 @@ namespace Orbital.Core
         /// <summary>A band's Kessler pressure crossed the warning level (value = pressure).</summary>
         PressureCritical,
         /// <summary>Cleanup pulled down a tracked object and Salvage Contracts paid for it (value = bounty, id = object).</summary>
-        Salvage
+        Salvage,
+        /// <summary>A new asteroid was spotted on its way in (id = asteroid, value = diameter in metres, value2 = what its
+        /// ore would pay now, flags = 1 if it will pass close to the Earth).</summary>
+        AsteroidSpotted,
+        /// <summary>A mining ship reached its asteroid and started loading (id = asteroid, id2 = launch).</summary>
+        MiningStarted
     }
 
     /// <summary>

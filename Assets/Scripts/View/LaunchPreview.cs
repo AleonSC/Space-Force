@@ -11,7 +11,7 @@ namespace Orbital.View
     /// </summary>
     public sealed class LaunchPreview : MonoBehaviour
     {
-        private const int AscentPoints = 24, TransferPoints = 64, OrbitPoints = 160, BoosterPoints = 90;
+        private const int AscentPoints = 64, TransferPoints = 64, OrbitPoints = 160, BoosterPoints = 90;
 
         private GameController _controller;
         private OrbitCamera _camera;
@@ -58,24 +58,21 @@ namespace Orbital.View
             _orbit.widthMultiplier = width * 0.85f;
             _booster.widthMultiplier = width * 0.6f;
 
-            _ascent.positionCount = AscentPoints;
-            for (int i = 0; i < AscentPoints; i++)
-                _ascent.SetPosition(i, Trajectory.Ascent(sim, l, l.t0 + (l.ascentEnd - l.t0) * i / (AscentPoints - 1), out _));
+            Trajectory.DrawAscent(_ascent, sim, l, l.t0, AscentPoints);
 
             var transfer = sim.TransferOrbit(l);
             _transfer.positionCount = TransferPoints;
             for (int i = 0; i < TransferPoints; i++)
                 _transfer.SetPosition(i, WorldSpace.ToUnity(transfer.PositionAt(l.ascentEnd + (l.arrivalTime - l.ascentEnd) * i / (TransferPoints - 1), k)));
 
-            // Final orbit: circular at the band's ring radius in the transfer plane at arrival.
+            // The orbit the burn at apogee puts the satellite on.
             Vec3d apogee = transfer.PositionAt(l.arrivalTime, k);
-            double r = sim.Config.shells[l.shell].ringRadius;
-            double raan = transfer.RaanAt(l.arrivalTime);
+            var final = sim.InsertionOrbit(l, out _);
             for (int i = 0; i < OrbitPoints; i++)
-                _buffer[i] = WorldSpace.ToUnity(OrbitMath.PlanePoint(raan, l.inclination, i * System.Math.PI * 2 / OrbitPoints, r));
+                _buffer[i] = WorldSpace.ToUnity(final.PositionAt(l.arrivalTime + final.Period * i / OrbitPoints, k));
             _orbit.positionCount = OrbitPoints;
             _orbit.SetPositions(_buffer);
-            _marker.localPosition = WorldSpace.ToUnity(apogee.Normalized * r);
+            _marker.localPosition = WorldSpace.ToUnity(apogee);
             _marker.localScale = Vector3.one * (unit * 9f * (1f + 0.25f * Mathf.Sin(Time.unscaledTime * 6f)));
 
             if (LaunchMods.Has(l.mods, LaunchMod.ReusableBooster)) _booster.positionCount = 0;

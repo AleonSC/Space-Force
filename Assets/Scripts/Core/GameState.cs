@@ -18,7 +18,7 @@ namespace Orbital.Core
     [Serializable]
     public class GameState
     {
-        public const int CurrentVersion = 3;
+        public const int CurrentVersion = 4;
 
         public int version = CurrentVersion;
         public double money;
@@ -33,7 +33,7 @@ namespace Orbital.Core
         public List<SpaceObject> objects = new List<SpaceObject>();
         /// <summary>Launches between lift-off and orbit insertion.</summary>
         public List<LaunchRecord> launches = new List<LaunchRecord>();
-        /// <summary>Asteroids falling in or captured in orbit (recovery targets).</summary>
+        /// <summary>Asteroids falling in, in orbit or flying off again.</summary>
         public List<Asteroid> asteroids = new List<Asteroid>();
         /// <summary>Countdown to the next asteroid arrival.</summary>
         public double asteroidTimer;
@@ -59,7 +59,7 @@ namespace Orbital.Core
         public double sweepProgress;
         /// <summary>Milestones already celebrated (bit i = Milestones.All[i]). Cosmetic only.</summary>
         public int milestones;
-        /// <summary>Asteroids recovered so far (for milestones).</summary>
+        /// <summary>Asteroids mined so far (for milestones).</summary>
         public int asteroidsRecovered;
 
         /// <summary>Xorshift RNG state; stored so a loaded game continues deterministically.</summary>
@@ -71,7 +71,7 @@ namespace Orbital.Core
 
         public static GameState CreateNew(GameConfig config)
         {
-            var state = new GameState { money = config.startingMoney };
+            var state = new GameState { money = config.startingMoney, asteroidTimer = config.asteroidFirstArrival };
             state.Normalize(config);
             return state;
         }

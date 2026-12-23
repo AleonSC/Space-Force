@@ -21,7 +21,6 @@ namespace Orbital.UI
         private const float PickRadius = 14f;
         private const float BoxWidth = 312f, TextLeft = 48f, PadRight = 12f, PadY = 12f;
         private const float RefreshInterval = 0.1f;
-        private const double KmPerEarthRadius = 6371.0;
 
         private enum TargetType { None, Object, Ascent, Booster, Asteroid }
 
@@ -213,18 +212,23 @@ namespace Orbital.UI
                 {
                     var o = sim.State.objects[_index];
                     _sb.Append("<b>").Append(KindName(o.kind)).Append("</b>  <color=#8AA0C0>#").Append(o.id).Append("</color>\n");
-                    if (o.kind == ObjectKind.Rocket)
+                    if (o.kind == ObjectKind.Rocket && MiningStep(o) is string step) _sb.Append(step).Append('\n');
+                    else if (o.kind == ObjectKind.Rocket)
                         _sb.Append("Heading to ").Append(cfg.shells[Mathf.Clamp(LaunchShell(o), 0, cfg.shells.Length - 1)].name).Append(" (transfer coast)\n");
-                    AppendPositionLine(cfg.shells[Mathf.Clamp(o.shell, 0, cfg.shells.Length - 1)].name);
+                    AppendPositionLine(BandName(_targetPos.magnitude));
                     _sb.Append("Orbit ").Append(Km(o.orbit.Periapsis)).Append(" × ").Append(Km(o.orbit.Apoapsis))
                         .Append(" km, incl ").Append((o.orbit.i * Mathf.Rad2Deg).ToString("0.0")).Append("°\n");
                     if (o.kind == ObjectKind.Fragment) _sb.Append("Size ").Append(o.size.ToString("0.0")).Append(" m · ");
                     _sb.Append("Mass ").Append(o.mass.ToString("0")).Append(" kg");
                     if (o.kind == ObjectKind.Satellite)
                     {
-                        _sb.Append("\nLife left ").Append(Duration(o.expiry - sim.State.simTime));
+                        _sb.Append("\nLife left ").Append(Duration(sim.GetLifeLeft(o)));
                         for (int m = 0; m < LaunchMods.Count; m++)
-                            if (LaunchMods.Has(o.mods, LaunchMods.At(m))) _sb.Append(" · ").Append(LaunchMods.Name(LaunchMods.At(m)));
+                            if (LaunchMods.Has(o.mods, LaunchMods.At(m)))
+                            {
+                                _sb.Append(" · ").Append(LaunchMods.Name(LaunchMods.At(m)));
+                                if (LaunchMods.At(m) == LaunchMod.Shield && !o.ShieldOn) _sb.Append(" (off)");
+                            }
                     }
                     if (o.IsDebris) _sb.Append("\n<color=#FF8A7A>Debris: a collision hazard</color>");
                     break;
@@ -233,7 +237,8 @@ namespace Orbital.UI
                 {
                     var l = sim.State.launches[_index];
                     _sb.Append("<b>Rocket</b>  <color=#8AA0C0>launch #").Append(l.id).Append("</color>\n");
-                    _sb.Append("Climbing to ").Append(cfg.shells[l.shell].name).Append('\n');
+                    if (l.IsRecovery) _sb.Append("Mining ship, on its way to the asteroid\n");
+                    else _sb.Append("Climbing to ").Append(cfg.shells[l.shell].name).Append('\n');
                     _sb.Append("Altitude ").Append(Km(_targetPos.magnitude)).Append(" km");
                     break;
                 }
@@ -249,7 +254,7 @@ namespace Orbital.UI
                 {
                     var rocks = AsteroidView.Current;
                     if (rocks == null || !rocks.TryGet(_index, out _, out _, out float diameter, out string status)) break;
-                    _sb.Append("<b>Asteroid</b>  <color=#8AA0C0>~").Append(diameter.ToString("0")).Append(" m across</color>\n");
+                    _sb.Append("<b>Asteroid</b>  <color=#8AA0C0>~").Append(diameter < 1000 ? diameter.ToString("0") + " m" : (diameter / 1000).ToString("0.0") + " km").Append(" across</color>\n");
                     _sb.Append(status).Append('\n');
                     AppendPositionLine(BandName(_targetPos.magnitude));
                     break;
@@ -284,6 +289,15 @@ namespace Orbital.UI
             return "Beyond " + shells[shells.Length - 1].name;
         }
 
+        /// <summary>What a mining ship is doing, or null for other rockets.</summary>
+        private string MiningStep(SpaceObject rocket)
+        {
+            foreach (var l in _controller.Sim.State.launches)
+                if (l.id == rocket.launchId && l.IsRecovery)
+                    return l.phase < 3 ? "Mining ship, on its way to the asteroid" : l.phase == 3 ? "Mining ship, loading ore" : "Mining ship, bringing its ore home";
+            return null;
+        }
+
         private int LaunchShell(SpaceObject rocket)
         {
             var launches = _controller.Sim.State.launches;
@@ -292,7 +306,7 @@ namespace Orbital.UI
             return rocket.shell;
         }
 
-        private static string Km(double radius) => ((radius - 1.0) * KmPerEarthRadius).ToString("#,0");
+        private static string Km(double radius) => Orbital.Physics.PhysicsConstants.AltitudeKm(radius).ToString("#,0");
 
         private static string Duration(double seconds)
         {

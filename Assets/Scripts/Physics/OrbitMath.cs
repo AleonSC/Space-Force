@@ -12,8 +12,8 @@ namespace Orbital.Physics
 
         public static double Period(double a, in PhysicsConstants k) => 2 * Math.PI * Math.Sqrt(a * a * a / k.mu);
 
-        /// <summary>Top of the modelled atmosphere (7 scale heights): no drag above it.</summary>
-        public static double AtmosphereTop(in PhysicsConstants k) => k.earthRadius + 7 * k.scaleHeight;
+        /// <summary>Radius above which there is no drag worth modelling.</summary>
+        public const double AtmosphereTop = 1 + Atmosphere.TopKm / PhysicsConstants.EarthRadiusKm;
 
         /// <summary>
         /// Retrograde burn at the object's current position: afterwards that point is the apoapsis and the
@@ -31,55 +31,66 @@ namespace Orbital.Physics
             return OrbitalElements.FromState(p, horizontal * speed, t, k);
         }
 
-        /// <summary>Relative atmospheric density; zero above 7 scale heights (exosphere: MEO and GEO never decay).</summary>
-        public static double Density(double r, in PhysicsConstants k)
-        {
-            double h = (r - k.earthRadius) / k.scaleHeight;
-            return h > 7 ? 0 : Math.Exp(-h);
-        }
+        /// <summary>Below this altitude (km) nothing orbits: orbital drag takes the air as no denser than here.</summary>
+        private const double LowestOrbitKm = 100;
+
+        /// <summary>Air density (kg/m^3) at radius r, for things in orbit.</summary>
+        public static double Density(double r) => Atmosphere.Density(Math.Max(LowestOrbitKm, PhysicsConstants.AltitudeKm(r)));
+
+        // 12-point Gauss-Legendre rule on [0, 1].
+        private static readonly double[] GaussX = { 0.009219682876640375, 0.047941371814762573, 0.115048662902847656, 0.206341022856691276, 0.316084250500909904, 0.437383295744265543,
+            0.562616704255734457, 0.683915749499090096, 0.793658977143308724, 0.884951337097152344, 0.952058628185237427, 0.990780317123359625 };
+        private static readonly double[] GaussW = { 0.023587668193255914, 0.053469662997659215, 0.080039164271673113, 0.101583713361532961, 0.116746268269177404, 0.124573522906701393,
+            0.124573522906701393, 0.116746268269177404, 0.101583713361532961, 0.080039164271673113, 0.053469662997659215, 0.023587668193255914 };
 
         /// <summary>
-        /// Orbit-averaged drag decay of a semi-major axis, |da/dt|. Drag acts mostly near periapsis, so for
-        /// eccentric orbits the density there is weighted by the fraction of the orbit spent within a scale
-        /// height of it. <paramref name="ballistic"/> scales by area-to-mass (fragments high, stages low).
+        /// Drag averaged over one orbit (Gauss's equations with the drag force along the velocity, integrated over the
+        /// eccentric anomaly): da/dt and de/dt. Nearly all of it acts around periapsis, so an eccentric orbit loses its
+        /// apoapsis first and sinks as a whole only once it is round. <paramref name="ballistic"/> scales by
+        /// area-to-mass (fragments high, stages low).
         /// </summary>
-        public static double DecayRate(double a, double e, double ballistic, in PhysicsConstants k)
+        public static void DragRates(double a, double e, double ballistic, in PhysicsConstants k, out double da, out double de)
         {
-            double rp = a * (1 - e);
-            double rho = Density(rp, k);
-            double frac = e < 1e-4 ? 1 : Math.Min(1, Math.Sqrt(k.scaleHeight / (2 * Math.PI * a * e)));
-            return k.dragStrength * ballistic * rho * frac * Math.Sqrt(k.mu * a);
+            double b = k.dragStrength * ballistic;
+            if (e < 1e-6)
+            {
+                da = -b * Density(a) * Math.Sqrt(k.mu * a);
+                de = 0;
+                return;
+            }
+            // r - rp = a e (1 - cos E): stop where the air is e^-25 of that at periapsis.
+            double scale = Atmosphere.ScaleHeight(Math.Max(LowestOrbitKm, PhysicsConstants.AltitudeKm(a * (1 - e)))) / PhysicsConstants.EarthRadiusKm;
+            double c0 = 1 - 25 * scale / (a * e);
+            double span = c0 <= -1 ? Math.PI : Math.Acos(c0);
+            double ia = 0, ie = 0;
+            for (int i = 0; i < GaussX.Length; i++)
+            {
+                double c = Math.Cos(span * GaussX[i]);
+                double q = Math.Sqrt((1 + e * c) / (1 - e * c));
+                double w = GaussW[i] * Density(a * (1 - e * c)) * q;
+                ia += w * (1 + e * c);
+                ie += w * c;
+            }
+            da = -b * Math.Sqrt(k.mu * a) * ia * span / Math.PI;
+            de = -b * Math.Sqrt(k.mu / a) * (1 - e * e) * ie * span / Math.PI;
         }
 
         /// <summary>
-        /// Applies drag for dt: apoapsis comes down first (circularisation), then the whole orbit sinks.
-        /// Returns false if the periapsis is now inside the reentry radius.
+        /// Applies drag for dt. Returns false once the periapsis is inside the reentry radius: from there the object
+        /// simply flies down its orbit and burns up on that pass.
         /// </summary>
         public static bool ApplyDrag(ref OrbitalElements el, double t, double dt, double ballistic, in PhysicsConstants k)
         {
-            double rate = DecayRate(el.a, el.e, ballistic, k) * dt;
-            if (rate < 1e-12) return el.Periapsis > k.reentryRadius;
-            double ra = el.Apoapsis, rp = el.Periapsis;
-            if (ra - rp > 1e-4)
-            {
-                ra -= 1.8 * rate;
-                rp -= 0.2 * rate;
-                if (ra < rp) ra = rp;
-            }
-            else
-            {
-                ra -= rate;
-                rp -= rate;
-            }
-            double a = 0.5 * (ra + rp);
-            double e = (ra - rp) / (ra + rp);
-            el.Reset(t, a, e, k);
-            return rp > k.reentryRadius;
+            if (el.Periapsis <= k.reentryRadius) return false;
+            if (ballistic <= 0) return true;
+            DragRates(el.a, el.e, ballistic, k, out double da, out double de);
+            if (-da * dt < 1e-12) return true;
+            // An orbital average means nothing for losses faster than an orbit: let it take about one turn to come down.
+            double limit = (el.a - k.earthRadius) / el.Period;
+            double f = -da > limit ? limit / -da : 1;
+            el.Reset(t, el.a + da * f * dt, el.e + de * f * dt, k);
+            return el.Periapsis > k.reentryRadius;
         }
-
-        /// <summary>Residence-time removal rate for small debris in a band centred at r of thickness dr.</summary>
-        public static double BandDragRemovalRate(double r, double thickness, double ballistic, in PhysicsConstants k) =>
-            DecayRate(r, 0, ballistic, k) / thickness;
 
         // ------------------------------------------------------------------ transfers and launches
 
@@ -93,34 +104,47 @@ namespace Orbital.Physics
         }
 
         /// <summary>
-        /// Total delta-v to put a payload on a circular orbit of radius <paramref name="target"/> and inclination
-        /// <paramref name="inc"/> from a site at <paramref name="latitude"/>: ascent to the parking radius at the
-        /// transfer's perigee speed (gravity/drag losses added), minus the Earth's rotation along the launch
-        /// azimuth (cos i of the equatorial speed), plus the circularisation burn.
+        /// Delta-v from the launch pad onto an orbit through the parking radius at <paramref name="speed"/> and
+        /// inclination <paramref name="inc"/>: the Earth's rotation carries the pad along (fully used only by a launch
+        /// due east), and climbing costs gravity and drag losses.
+        /// </summary>
+        public static double AscentDeltaV(double speed, double inc, double latitude, double losses, in PhysicsConstants k)
+        {
+            double pad = k.EarthRotationRate * k.earthRadius * Math.Cos(latitude);
+            double along = Math.Max(-1, Math.Min(1, Math.Cos(inc) / Math.Max(1e-9, Math.Cos(latitude)))); // sine of the launch azimuth
+            return Math.Sqrt(Math.Max(0, speed * speed + pad * pad - 2 * speed * pad * along)) + losses;
+        }
+
+        /// <summary>
+        /// Total delta-v to put a payload on a circular orbit of radius <paramref name="target"/> from a site at
+        /// <paramref name="latitude"/>: ascent onto a transfer orbit in inclination <paramref name="inc"/>, then one
+        /// burn at its apogee that makes the orbit round and turns its plane by <paramref name="planeChange"/> radians.
         /// </summary>
         public static double LaunchDeltaV(double parking, double target, double inc, double latitude, double losses,
-            in PhysicsConstants k)
+            in PhysicsConstants k, double planeChange = 0)
         {
             double a = 0.5 * (parking + target);
-            double perigeeSpeed = VisViva(parking, a, k);
-            double rotation = k.EarthRotationRate * k.earthRadius * Math.Cos(inc);
-            double circularise = CircularSpeed(target, k) - VisViva(target, a, k);
-            _ = latitude; // inclination must be >= latitude; the rotation gain along the azimuth is cos(i) * v_eq
-            return perigeeSpeed - rotation + losses + Math.Max(0, circularise);
+            return AscentDeltaV(VisViva(parking, a, k), inc, latitude, losses, k) +
+                   PlaneChange(VisViva(target, a, k), CircularSpeed(target, k), planeChange);
         }
+
+        /// <summary>Delta-v of one burn from speed v1 to v2 with <paramref name="angle"/> between the two directions.</summary>
+        public static double PlaneChange(double v1, double v2, double angle) =>
+            Math.Sqrt(Math.Max(0, v1 * v1 + v2 * v2 - 2 * v1 * v2 * Math.Cos(angle)));
 
         /// <summary>Lowest inclination reachable from a site (a launch due east).</summary>
         public static double MinInclination(double latitude) => Math.Abs(latitude);
 
         /// <summary>
         /// Plane of a launch from a site at <paramref name="latitude"/> / <paramref name="siteLongitude"/>
-        /// (inertial) into inclination <paramref name="inc"/> on the ascending pass: the node and the site's
-        /// argument of latitude.
+        /// (inertial) into inclination <paramref name="inc"/>, on the northbound (<paramref name="ascending"/>) or the
+        /// southbound pass: the node and the site's argument of latitude.
         /// </summary>
-        public static void LaunchPlane(double latitude, double siteLongitude, double inc, out double raan, out double u0)
+        public static void LaunchPlane(double latitude, double siteLongitude, double inc, out double raan, out double u0, bool ascending = true)
         {
             double s = Math.Sin(latitude) / Math.Max(1e-6, Math.Sin(inc));
             u0 = Math.Asin(Math.Max(-1, Math.Min(1, s)));
+            if (!ascending) u0 = Math.PI - u0;
             raan = siteLongitude - Math.Atan2(Math.Cos(inc) * Math.Sin(u0), Math.Cos(u0));
         }
 
@@ -147,6 +171,16 @@ namespace Orbital.Physics
 
         public static double SiteLongitude(double longitude0, double t, in PhysicsConstants k) =>
             longitude0 + k.EarthRotationRate * t;
+
+        /// <summary>Seconds from apoapsis down to radius <paramref name="r"/> (half an orbit if it never gets that low).</summary>
+        public static double TimeFromApoapsis(in OrbitalElements el, double r)
+        {
+            double half = Math.PI / el.meanMotion;
+            if (r >= el.Apoapsis || el.e < 1e-9) return 0;
+            if (r <= el.Periapsis) return half;
+            double E = Math.Acos(Math.Max(-1, Math.Min(1, (1 - r / el.a) / el.e)));
+            return half - (E - el.e * Math.Sin(E)) / el.meanMotion;
+        }
 
         // ------------------------------------------------------------------ conjunctions
 

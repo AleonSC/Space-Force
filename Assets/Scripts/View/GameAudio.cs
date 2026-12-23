@@ -153,11 +153,13 @@ namespace Orbital.View
                     case SimEventType.ManualClean: Limited(Sfx.Zap, 0.3f * vol); break;
                     case SimEventType.Reentry: Limited(Sfx.Whoosh, 0.18f * vol); break;
                     case SimEventType.AsteroidCaptured: Limited(Sfx.Ping, 0.35f, 0.6f); break;
+                    case SimEventType.MiningStarted: Limited(Sfx.Chime, 0.5f, 0.75f); break;
                     case SimEventType.AsteroidRecovered: Limited(Sfx.Fanfare, 1f); break;
-                    case SimEventType.RecoveryMissed: Limited(Sfx.Denied, 0.6f); break;
+                    case SimEventType.RecoveryMissed: Limited(Sfx.Boom, 0.9f); break;
                     case SimEventType.RunawayStarted: Limited(Sfx.Alarm, 0.9f); break;
                     case SimEventType.RunawayEnded: Limited(Sfx.Chime, 0.7f, 0.75f); break;
-                    case SimEventType.UpgradeBought: Limited(Sfx.Cash, 0.7f); break;
+                    case SimEventType.UpgradeBought:
+                    case SimEventType.ModuleFitted: Limited(Sfx.Cash, 0.7f); break;
                     case SimEventType.CleanupRevealed: Limited(Sfx.Warning, 0.7f); break;
                 }
             }
@@ -255,14 +257,15 @@ namespace Orbital.View
 
             private static float[] Launch()
             {
-                var d = Buffer(2.2f);
+                const float Length = 4f; // about as long as the side boosters burn on screen
+                var d = Buffer(Length);
                 var rng = new System.Random(1);
                 float lp = 0, lp2 = 0, phase = 0;
                 for (int i = 0; i < d.Length; i++)
                 {
                     float t = i / (float)Rate;
-                    float env = Mathf.Clamp01(t / 0.12f) * Mathf.Clamp01((2.2f - t) / 1.4f);
-                    float cutoff = Mathf.Lerp(250f, 1200f, Mathf.Clamp01(t / 0.5f)) * Mathf.Lerp(1f, 0.5f, t / 2.2f);
+                    float env = Mathf.Clamp01(t / 0.12f) * Mathf.Clamp01((Length - t) / 2.8f);
+                    float cutoff = Mathf.Lerp(250f, 1200f, Mathf.Clamp01(t / 0.5f)) * Mathf.Lerp(1f, 0.5f, t / Length);
                     float a = 1f - Mathf.Exp(-TwoPi * cutoff / Rate);
                     float noise = (float)(rng.NextDouble() * 2 - 1);
                     lp += a * (noise - lp);

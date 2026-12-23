@@ -27,7 +27,7 @@ namespace Orbital.View
         private LineRenderer _beacon;
         private Material[] _bands;
         private float[] _selectedBlend;
-        private int _framedShell = -1;
+        private float _framedRadius = -1f;
         private Texture[] _textures;
         private float _mapFade;
         private System.Threading.Tasks.Task<EarthSurface> _surfaceTask;
@@ -156,11 +156,14 @@ namespace Orbital.View
         {
             var sim = _controller.Sim;
             int selected = sim.State.selectedShell;
-            if (selected != _framedShell)
+            // Real proportions span 1 to 8 Earth radii: frame the band being played, or the whole orbit of the asteroid
+            // being planned for.
+            float frame = (float)_controller.Config.shells[selected].outerRadius;
+            if (_controller.RecoveryMode && _controller.TryGetRecoveryTarget(out var rock)) frame = Mathf.Max(frame, (float)rock.orbit.Apoapsis);
+            if (frame != _framedRadius)
             {
-                // Real proportions span 1 to 8 Earth radii: frame the band being played.
-                _framedShell = selected;
-                _camera.FrameRadius((float)_controller.Config.shells[selected].outerRadius);
+                _framedRadius = frame;
+                _camera.FrameRadius(frame);
             }
             for (int s = 0; s < _bands.Length; s++)
             {

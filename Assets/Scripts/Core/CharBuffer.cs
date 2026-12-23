@@ -42,6 +42,15 @@ namespace Orbital.Core
             return this;
         }
 
+        /// <summary>Appends a duration as minutes and seconds, e.g. 247 -> "4:07".</summary>
+        public CharBuffer AppendClock(double seconds)
+        {
+            long s = (long)System.Math.Max(0, System.Math.Ceiling(seconds - 1e-6));
+            AppendInt(s / 60).Append(':');
+            if (s % 60 < 10) Append('0');
+            return AppendInt(s % 60);
+        }
+
         /// <summary>Appends a 0..1 fraction as a whole percent, e.g. 0.374 -> "37%".</summary>
         public CharBuffer AppendPercent(double fraction)
         {

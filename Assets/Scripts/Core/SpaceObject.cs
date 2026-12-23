@@ -7,9 +7,9 @@ namespace Orbital.Core
     {
         /// <summary>Operational satellite: station-keeps (no drag), earns income.</summary>
         Satellite,
-        /// <summary>Satellite at end of life: uncontrolled debris. No drag unless it died with deorbit thrusters.</summary>
+        /// <summary>Satellite at end of life: uncontrolled debris that sinks to drag (faster with a drag sail).</summary>
         DeadSatellite,
-        /// <summary>Spent first stage.</summary>
+        /// <summary>Spent core stage: it burns all the way to orbit, like the one that launched Sputnik.</summary>
         Booster,
         /// <summary>Spent upper stage.</summary>
         UpperStage,
@@ -42,19 +42,30 @@ namespace Orbital.Core
         /// <summary>Fragment characteristic length (m); 0 for intact hardware.</summary>
         public double size;
         public OrbitalElements orbit;
-        /// <summary>Satellites: end-of-life time.</summary>
+        /// <summary>Satellites: end-of-life time at the normal drain rate. Modules that change the drain move it every
+        /// tick, so the real time left is <c>SimulationService.GetLifeLeft</c>.</summary>
         public double expiry;
+        /// <summary>Satellites: full lifespan at launch, normal drain (0 in older saves).</summary>
+        public double lifespan;
+        /// <summary>GEO satellites drifting to their slot: when they come round to it and make the orbit round (0 = on station).</summary>
+        public double stationAt;
+        /// <summary>The player switched this satellite's shield off (it stays fitted).</summary>
+        public bool shieldOff;
         public double born;
         /// <summary>Launch this object came from (rockets), or 0.</summary>
         public int launchId;
 
         public bool IsDebris => kind != ObjectKind.Satellite && kind != ObjectKind.Rocket;
+
+        /// <summary>Carries an energy shield that is switched on.</summary>
+        public bool ShieldOn => !shieldOff && LaunchMods.Has(mods, LaunchMod.Shield);
     }
 
     /// <summary>
-    /// A launch in progress: ascent, then a Hohmann transfer coast, then circularisation. A recovery mission
-    /// (<see cref="targetAsteroid"/>) coasts on its transfer orbit instead, looking for its asteroid for one full
-    /// orbit, then deorbits if it missed. <see cref="t0"/> can lie in the future (a scheduled launch waits on the pad).
+    /// A launch in progress: ascent, perhaps a coast round the parking orbit, then half a transfer orbit up to its
+    /// apogee, and a burn there. A satellite launch makes its orbit round and is done; a mining mission
+    /// (<see cref="targetAsteroid"/>) meets its asteroid there, loads ore, and falls back to Earth with it.
+    /// <see cref="t0"/> can lie in the future (the ship waits on the pad for its launch window).
     /// </summary>
     [Serializable]
     public class LaunchRecord
@@ -67,19 +78,27 @@ namespace Orbital.Core
         /// <summary>Transfer burn: the rocket enters its transfer orbit, the first stage separates.</summary>
         public double ascentEnd;
         /// <summary>Seconds spent coasting in the parking orbit between the powered ascent and the transfer burn
-        /// (moves the burn, and so the apoapsis, further round the orbit). 0 for satellite launches.</summary>
+        /// (moves the burn, and so the apogee, further round the orbit).</summary>
         public double coast;
         public double fairingTime;
+        /// <summary>Apogee of the transfer: the satellite's insertion, or the meeting with the asteroid.</summary>
         public double arrivalTime;
-        /// <summary>Orbit plane and the argument of latitude of the transfer perigee.</summary>
+        /// <summary>Orbit plane and the argument of latitude of the transfer perigee, at the transfer burn.</summary>
         public double raan, inclination, perigeeU;
-        /// <summary>0 = ascent, 1 = coasting with fairing, 2 = coasting, fairing gone.</summary>
+        /// <summary>0 = ascent, 1 = coasting with fairing, 2 = coasting, fairing gone, 3 = loading ore at the asteroid,
+        /// 4 = falling back to Earth with it.</summary>
         public int phase;
         public int rocketId;
-        /// <summary>Recovery missions: the asteroid this ship is sent to meet (0 for satellite launches).</summary>
-        public int targetAsteroid;
-        /// <summary>Recovery missions: apoapsis of the transfer orbit (the shell's ring radius for satellite launches).</summary>
+        /// <summary>Apogee of the transfer orbit (0 in older saves: the shell's ring radius).</summary>
         public double apogeeRadius;
+        /// <summary>GEO: the burn at apogee also turns the orbit onto the equator, and the satellite then drifts this
+        /// far round the ring (radians, east positive) to its own slot.</summary>
+        public bool equatorial;
+        public double drift;
+        /// <summary>Mining missions: the asteroid this ship is sent to (0 for satellite launches).</summary>
+        public int targetAsteroid;
+        /// <summary>Mining missions: when the ship leaves the asteroid and when it lands, and what its ore pays then.</summary>
+        public double leaveTime, landTime, payout;
 
         public bool IsRecovery => targetAsteroid > 0;
     }

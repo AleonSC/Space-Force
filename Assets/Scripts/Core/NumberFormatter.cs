@@ -18,6 +18,13 @@ namespace Orbital.Core
             return new string(buf, 0, len);
         }
 
+        /// <summary>A duration as minutes and seconds: 4:07.</summary>
+        public static string Clock(double seconds)
+        {
+            long s = (long)Math.Max(0, Math.Ceiling(seconds - 1e-6));
+            return s / 60 + ":" + (s % 60).ToString("00");
+        }
+
         /// <summary>Writes the formatted number at <paramref name="pos"/>; returns the new end position.</summary>
         public static int Write(double value, char[] buf, int pos)
         {

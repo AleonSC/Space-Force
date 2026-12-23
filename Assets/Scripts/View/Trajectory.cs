@@ -6,45 +6,46 @@ using UnityEngine;
 namespace Orbital.View
 {
     /// <summary>
-    /// The visual-only parts of a flight the simulation does not track as objects: the ascent from the pad to
-    /// main-engine cut-off (vertical rise, then a pitch-over onto the transfer orbit's perigee) and a reusable
-    /// booster's fly-back to the launch site.
+    /// The parts of a flight that are not tracked objects, in Unity space: the simulated climb from the pad (see
+    /// <see cref="SimulationService.AscentAt"/>) and a reusable booster's fly-back to the launch site, which is a drawn path.
     /// </summary>
     public static class Trajectory
     {
         public const double BoosterReturnTime = 3.0;
 
-        /// <summary>
-        /// Ascent position at time t (clamped to the ascent window), in Unity space. A launch with a parking coast
-        /// climbs to the parking orbit, then glides round it until the transfer burn.
-        /// </summary>
+        /// <summary>The rocket on its way to the transfer burn at time t: where it is and which way it points.</summary>
         public static Vector3 Ascent(SimulationService sim, LaunchRecord l, double t, out Vector3 direction)
         {
-            double poweredEnd = l.ascentEnd - l.coast;
-            double period = sim.ParkingPeriod;
-            double coastStartU = l.perigeeU - l.coast * 2 * System.Math.PI / period;
-            double parking = sim.Config.parkingRadius;
-            if (l.coast > 0 && t > poweredEnd)
-            {
-                double u = coastStartU + 2 * System.Math.PI * (System.Math.Min(t, l.ascentEnd) - poweredEnd) / period;
-                direction = WorldSpace.ToUnity(OrbitMath.PlaneDirection(l.raan, l.inclination, u)).normalized;
-                return WorldSpace.ToUnity(OrbitMath.PlanePoint(l.raan, l.inclination, u, parking));
-            }
-            double span = System.Math.Max(1e-3, poweredEnd - l.t0);
-            float s = Mathf.Clamp01((float)((t - l.t0) / span));
-            Vector3 site = WorldSpace.ToUnity(sim.SitePosition(System.Math.Min(t, poweredEnd)));
-            Vector3 end = WorldSpace.ToUnity(OrbitMath.PlanePoint(l.raan, l.inclination, coastStartU, parking));
-            Vector3 p = Point(site, end, s);
-            Vector3 q = Point(site, end, Mathf.Min(1f, s + 0.02f));
-            direction = s >= 0.999f ? (end - Point(site, end, 0.98f)).normalized : (q - p).normalized;
-            return p;
+            sim.AscentAt(l, t, out Vec3d p, out Vec3d d);
+            direction = WorldSpace.ToUnity(d);
+            return WorldSpace.ToUnity(p);
         }
 
-        private static Vector3 Point(Vector3 site, Vector3 end, float s)
+        /// <summary>
+        /// Draws the climb as a line from time <paramref name="from"/> to the transfer burn. Points are closest together
+        /// near the end, where the rocket is fastest.
+        /// </summary>
+        public static void DrawAscent(LineRenderer line, SimulationService sim, LaunchRecord l, double from, int points)
         {
-            // Climb first (radius rises like sqrt), pitch over late (angle like s^2).
-            float r = Mathf.Lerp(site.magnitude, end.magnitude, Mathf.Sqrt(s));
-            return Vector3.Slerp(site.normalized, end.normalized, s * s) * r;
+            line.positionCount = from < l.ascentEnd ? points : 0;
+            double cutOff = l.ascentEnd - l.coast;
+            int coasting = l.coast > 0 ? points / 2 : 0, climbing = points - coasting;
+            for (int i = 0; i < line.positionCount; i++)
+            {
+                double t;
+                if (i < climbing && from < cutOff)
+                {
+                    double left = 1 - (double)i / (climbing - 1);
+                    t = cutOff - (cutOff - from) * left * left * left;
+                }
+                else
+                {
+                    double start = System.Math.Max(from, cutOff);
+                    int first = from < cutOff ? climbing : 0;
+                    t = start + (l.ascentEnd - start) * (i - first + 1) / (points - first);
+                }
+                line.SetPosition(i, Ascent(sim, l, t, out _));
+            }
         }
 
         /// <summary>A reusable booster flying back from cut-off to the (moving) launch site.</summary>

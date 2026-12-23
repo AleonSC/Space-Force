@@ -19,39 +19,37 @@ namespace Orbital.Core
         [Tooltip("Offline progress is capped to this many seconds.")]
         public double offlineCapSeconds = 3600;
         public float autosaveIntervalSeconds = 30f;
-        public double startingMoney = 25;
+        public double startingMoney = 30;
         [Tooltip("In-game calendar pace: calendar days per game second. The date starts at Sputnik 1 (4 Oct 1957) and stops when a band goes into Kessler runaway.")]
         public double calendarDaysPerSecond = 20;
 
         [Header("Shells (index 0 = LEO, 1 = MEO, 2 = GEO)")]
         public ShellConfig[] shells = CreateDefaultShells();
 
-        [Header("Physics (Earth radii, game seconds)")]
-        [Tooltip("Gravitational parameter. With GEO at 6.61 Earth radii its period equals the Earth's rotation (geostationary).")]
-        public double mu = 0.6;
-        public double earthRadius = 1.0;
-        [Tooltip("Objects whose periapsis falls below this burn up.")]
-        public double reentryRadius = 1.02;
-        [Tooltip("Oblateness (real Earth 1.08e-3; compressed so orbital planes visibly precess).")]
-        public double j2 = 0.003;
-        [Tooltip("Atmosphere scale height; no drag above 7 of them (top of LEO).")]
-        public double atmosphereScaleHeight = 0.05;
-        public double dragStrength = 0.012;
+        [Header("Physics (the real Earth; Earth radii, game seconds)")]
+        [Tooltip("One sidereal day in game seconds. Gravity follows from it, so orbits keep their real periods relative to the Earth's spin.")]
         public double earthRotationPeriod = 138;
-        [Tooltip("Game velocity unit in km/s (LEO speed ~7.7 km/s), for breakup energies.")]
-        public double kmPerSecondPerUnit = 10.2;
+        [Tooltip("Oblateness: turns orbital planes (a 98 degree LEO plane by about one degree a day, sun-synchronous).")]
+        public double j2 = Orbital.Physics.PhysicsConstants.EarthJ2;
+        [Tooltip("Objects that come down to this radius (128 km up) burn up.")]
+        public double reentryRadius = 1.02;
+        [Tooltip("Satellite drag coefficient x area / mass (m^2/kg).")]
+        public double dragAreaToMass = 0.022;
+        [Tooltip("How much faster than the orbits decay runs (1 = real). Real LEO debris takes decades to come down; here it takes about a minute.")]
+        public double dragSpeedup = 150000;
 
         [Header("Launch geometry")]
         [Tooltip("Launch site latitude (degrees). Inclinations below it cannot be reached.")]
         public double launchSiteLatitude = 28.5;
         [Tooltip("Orbital planes the player can launch into (inclination, degrees).")]
-        public double[] inclinationFamilies = { 28.5, 53, 97.5 };
+        public double[] inclinationFamilies = { 28.5, 53, 98.5 };
         public string[] inclinationNames = { "Low 28\u00b0", "Mid 53\u00b0", "Polar 98\u00b0" };
-        [Tooltip("Parking orbit radius where the first stage separates.")]
+        [Tooltip("Parking orbit radius (383 km up) where the first stage separates.")]
         public double parkingRadius = 1.06;
-        public double ascentTime = 1.3;
-        [Tooltip("Ascent losses (gravity + drag), velocity units.")]
-        public double ascentLosses = 0.15;
+        [Tooltip("Seconds the climb to the parking orbit is shown for. It really takes 0.9 (nine minutes): it plays in slow motion, speeding up to game speed at the end.")]
+        public double ascentTime = 7;
+        [Tooltip("What gravity and drag cost during the climb, velocity units (2.28 km/s, as simulated by AscentProfile).")]
+        public double ascentLosses = 0.223;
         [Tooltip("Effective exhaust velocity: cost scales with exp(delta-v / ve) (rocket equation).")]
         public double exhaustVelocity = 0.39;
         [Tooltip("Fairing jettison, as a fraction of the transfer coast.")]
@@ -76,7 +74,7 @@ namespace Orbital.Core
         public double trackedFragmentSize = 1.5;
         public double untrackedFragmentSize = 0.9;
         public double breakupCountScale = 1;
-        public double breakupSpreadBoost = 6;
+        public double breakupSpreadBoost = 1;
         public int maxTrackedFragments = 8;
         [Tooltip("Net untracked pieces created when two untracked pieces collide (they are consumed).")]
         public int fragmentsPerDebrisHit = 5;
@@ -97,14 +95,18 @@ namespace Orbital.Core
         public double baseLaunchCooldown = 1.5;
         [Tooltip("Auto-launcher interval at upgrade level 1, in seconds.")]
         public double autoLaunchBaseInterval = 6;
+        [Tooltip("The auto-launcher only launches satellites expected to earn this many times their price.")]
+        public double autoLaunchMinReturn = 2;
 
         [Header("Launch mods (cost = fraction of the base launch cost)")]
-        public double shieldCost = 0.5;
+        public double shieldCost = 0.15;
         [Tooltip("Chance a shielded satellite or rocket survives a debris hit.")]
-        public double shieldSatelliteSaveChance = 0.6;
+        public double shieldSatelliteSaveChance = 0.8;
         public double reusableBoosterCost = 0.25;
         public double stageDisposalCost = 0.15;
         public double deorbitKitCost = 0.2;
+        public double solarPanelsCost = 0.3;
+        public double ionDriveCost = 0.2;
         [Tooltip("Rideshare: satellites carried by one launch.")]
         public int rideshareSatellites = 3;
         public double rideshareCost = 0.8;
@@ -112,6 +114,18 @@ namespace Orbital.Core
         public double rideshareLifespan = 0.6;
         [Tooltip("Small untracked debris a rideshare dispenser sheds at deployment (springs, adapters, covers).")]
         public double rideshareDebris = 2;
+
+        [Header("Satellite modules (how fast lifespan runs down; the factors multiply)")]
+        [Tooltip("Lifespan drain while the energy shield is on.")]
+        public double shieldDrain = 1.25;
+        [Tooltip("Lifespan drain with extra solar panels.")]
+        public double solarPanelsDrain = 0.7;
+        [Tooltip("Lifespan drain with an ion drive.")]
+        public double ionDriveDrain = 0.8;
+        [Tooltip("Extra income from a satellite with extra solar panels (more power for its payload).")]
+        public double solarPanelsIncome = 0.25;
+        [Tooltip("Extra income from a satellite with an ion drive (it holds a better position).")]
+        public double ionDriveIncome = 0.15;
 
         [Header("Satellites")]
         [Tooltip("Small untracked debris shed when a satellite dies without deorbit tech (the dead bus itself stays tracked).")]
@@ -131,7 +145,7 @@ namespace Orbital.Core
 
         [Header("Sustainability")]
         [Tooltip("Income multiplier = max(min, averageShellHealth^exponent).")]
-        public double sustainabilityExponent = 2;
+        public double sustainabilityExponent = 3;
         public double sustainabilityMinimum = 0.1;
 
         [Header("Hot-band premium (crowded bands pay more)")]
@@ -155,44 +169,74 @@ namespace Orbital.Core
         [Tooltip("Bounty per tracked object pulled down by cleanup, per Salvage Contracts level, as a multiple of the band's base launch cost. Scaled by (1 + band pressure).")]
         public double salvageBountyFactor = 0.1;
 
-        [Header("Asteroids and recovery missions")]
+        [Tooltip("Drag of a dead satellite with a drag sail, relative to one without.")]
+        public double dragSailBallistic = 5;
+
+        [Header("Asteroids")]
+        [Tooltip("Seconds before the first asteroid of a new game shows up.")]
+        public double asteroidFirstArrival = 240;
         [Tooltip("Seconds between asteroid arrivals (random in this range).")]
-        public double asteroidIntervalMin = 40, asteroidIntervalMax = 80;
-        public int maxAsteroids = 4;
-        [Tooltip("Seconds an asteroid falls in before it is captured (it cannot be met before).")]
-        public double asteroidFallTime = 20;
+        public double asteroidIntervalMin = 420, asteroidIntervalMax = 840;
+        public int maxAsteroids = 2;
+        [Tooltip("Seconds an asteroid is seen falling in before it brakes into orbit, and flying off when it leaves.")]
+        public double asteroidFallTime = 60;
         [Tooltip("Seconds a captured asteroid stays in orbit before it leaves again.")]
-        public double asteroidStayMin = 180, asteroidStayMax = 360;
-        [Tooltip("Chance an asteroid is captured in each shell (LEO, MEO, GEO).")]
-        public double[] asteroidShellWeights = { 0.45, 0.4, 0.15 };
-        [Tooltip("Highest inclination of a captured asteroid (degrees); some arrive retrograde.")]
-        public double asteroidMaxInclination = 70;
-        public double asteroidRetrogradeChance = 0.15;
-        [Tooltip("Mission cost as a multiple of the base launch cost of the shell the ship flies to.")]
-        public double recoveryCostFactor = 2;
-        [Tooltip("Reward as a multiple of the base launch cost of the asteroid's shell (random in this range).")]
-        public double asteroidRewardMin = 6, asteroidRewardMax = 12;
-        [Tooltip("A recovery ship grabs its asteroid within this fraction of the asteroid's orbit radius.")]
-        public double recoveryCaptureFraction = 0.035;
-        [Tooltip("Share of the asteroid's band's small debris a successful recovery sweeps up on the way home.")]
-        public double recoverySweepFraction = 0.25;
+        public double asteroidStayMin = 600, asteroidStayMax = 900;
+        [Tooltip("Lowest point of a captured asteroid's orbit (Earth radii): far beyond GEO at 6.6.")]
+        public double asteroidOrbitMin = 10, asteroidOrbitMax = 14;
+        public double asteroidMaxEccentricity = 0.25;
+        [Tooltip("Chance an asteroid swings past close to the Earth, and how low its orbit then dips (Earth radii).")]
+        public double asteroidCloseChance = 0.05;
+        public double asteroidCloseMin = 1.5, asteroidCloseMax = 5;
+        [Tooltip("Highest inclination of a captured asteroid (degrees); a few arrive retrograde.")]
+        public double asteroidMaxInclination = 45;
+        public double asteroidRetrogradeChance = 0.08;
+        [Tooltip("Diameter (metres). Small ones are the most common, as in space.")]
+        public double asteroidDiameterMin = 300, asteroidDiameterMax = 10000;
+
+        [Header("Asteroid mining missions (prices grow with the company: they are seconds of its income)")]
+        [Tooltip("Ore a ship brings home from the smallest asteroid, in seconds of income; it grows with diameter to the power below.")]
+        public double asteroidOreSeconds = 70;
+        public double asteroidOreSizePower = 0.55;
+        [Tooltip("Mission price in seconds of income for the reference delta-v; more delta-v costs more (rocket equation).")]
+        public double recoveryCostSeconds = 12;
+        [Tooltip("Delta-v of an average mission (velocity units).")]
+        public double recoveryReferenceDeltaV = 1.473;
+        [Tooltip("Income per second used for a company that earns less than this.")]
+        public double asteroidMinimumIncome = 10;
+        [Tooltip("Seconds a ship spends at the asteroid loading ore.")]
+        public double recoveryMiningTime = 12;
+        [Tooltip("Longest a ship may wait on the pad for its launch window (seconds).")]
+        public double recoveryMaxWait = 90;
 
         [Header("Upgrades")]
         public UpgradeDefinition[] upgrades = CreateDefaultUpgrades();
 
         public double TickInterval => 1.0 / ticksPerSecond;
+        /// <summary>Distances are in Earth radii.</summary>
+        public double earthRadius => 1;
         public int FamilyCount => inclinationFamilies.Length;
-        public double FamilyInclination(int family) => inclinationFamilies[family] * System.Math.PI / 180.0;
+        /// <summary>Inclination (radians) a launch in plane <paramref name="family"/> climbs into.</summary>
+        public double LaunchInclination(int family) => inclinationFamilies[family] * System.Math.PI / 180.0;
+        /// <summary>Inclination (radians) satellites of a plane end up in: over the equator for GEO's lowest one.</summary>
+        public double FamilyInclination(int shell, int family) => IsEquatorial(shell, family) ? 0 : LaunchInclination(family);
+        /// <summary>The upper stage turns this plane onto the equator when it arrives (a geostationary orbit).</summary>
+        public bool IsEquatorial(int shell, int family) => family == 0 && shells[shell].equatorial;
         public double LaunchLatitude => launchSiteLatitude * System.Math.PI / 180.0;
-        public string FamilyName(int family) =>
+        public string FamilyName(int shell, int family) => IsEquatorial(shell, family) ? "Equator 0\u00b0" :
             inclinationNames != null && family < inclinationNames.Length ? inclinationNames[family] : inclinationFamilies[family] + "\u00b0";
 
-        public Orbital.Physics.PhysicsConstants Physics => new Orbital.Physics.PhysicsConstants
+        public Orbital.Physics.PhysicsConstants Physics
         {
-            mu = mu, earthRadius = earthRadius, reentryRadius = reentryRadius, j2 = j2,
-            scaleHeight = atmosphereScaleHeight, dragStrength = dragStrength,
-            earthRotationPeriod = earthRotationPeriod, kmPerSecondPerUnit = kmPerSecondPerUnit
-        };
+            get
+            {
+                var k = Orbital.Physics.PhysicsConstants.RealEarth(earthRotationPeriod);
+                k.j2 = j2;
+                k.reentryRadius = reentryRadius;
+                k.dragStrength = dragAreaToMass * Orbital.Physics.PhysicsConstants.EarthRadiusKm * 1000 * dragSpeedup;
+                return k;
+            }
+        }
 
         public Orbital.Physics.BreakupParams Breakup => new Orbital.Physics.BreakupParams
         {
@@ -209,6 +253,8 @@ namespace Orbital.Core
                 case LaunchMod.StageDisposal: return stageDisposalCost;
                 case LaunchMod.DeorbitKit: return deorbitKitCost;
                 case LaunchMod.Rideshare: return rideshareCost;
+                case LaunchMod.SolarPanels: return solarPanelsCost;
+                case LaunchMod.IonDrive: return ionDriveCost;
                 default: return 0;
             }
         }
@@ -235,24 +281,30 @@ namespace Orbital.Core
 
         public static ShellConfig[] CreateDefaultShells()
         {
-            // Real proportions (Earth radii): LEO 130-2200 km with traffic near 760 km, MEO up to 25,000 km with
-            // the GPS-like ring at 20,200 km, GEO at 35,786 km. Only LEO has drag; MEO and GEO debris stays forever.
+            // Real proportions (Earth radii): LEO 130-2200 km with traffic near 765 km, MEO up to 25,000 km with
+            // the GPS ring at 20,200 km (two orbits a day), GEO at 35,790 km (one). Only LEO has drag; MEO and GEO
+            // debris stays forever, and it stays near the ring where the traffic is (trafficThickness).
+            // Planes pay for what they see: polar LEO passes over the whole planet, tilted MEO is where navigation
+            // satellites fly, and an equatorial GEO satellite hovers over one spot.
             return new[]
             {
                 new ShellConfig
                 {
-                    name = "LEO", launchCost = 10, launchCostGrowth = 1.085, incomePerSatellite = 1, cleanCost = 15, autoCleanCostPerPiece = 1,
-                    satelliteLifespan = 240, launchDebris = 1, ringRadius = 1.12, innerRadius = 1.02, outerRadius = 1.35
+                    name = "LEO", launchCost = 9, launchCostGrowth = 1.085, incomePerSatellite = 1, cleanCost = 15, autoCleanCostPerPiece = 1,
+                    satelliteLifespan = 240, launchDebris = 1, ringRadius = 1.12, innerRadius = 1.02, outerRadius = 1.35,
+                    debrisDecayTime = 450, planeIncome = new[] { 1, 1.05, 1.15 }
                 },
                 new ShellConfig
                 {
                     name = "MEO", launchCost = 500, launchCostGrowth = 1.09, incomePerSatellite = 12, cleanCost = 600, autoCleanCostPerPiece = 40,
-                    satelliteLifespan = 480, launchDebris = 1, ringRadius = 4.17, innerRadius = 1.35, outerRadius = 5.0
+                    satelliteLifespan = 480, launchDebris = 1, ringRadius = 4.1644, innerRadius = 1.35, outerRadius = 5.0,
+                    trafficThickness = 0.06, planeIncome = new[] { 1, 1.05, 1.15 }
                 },
                 new ShellConfig
                 {
                     name = "GEO", launchCost = 25000, launchCostGrowth = 1.12, incomePerSatellite = 150, cleanCost = 30000, autoCleanCostPerPiece = 2000,
-                    satelliteLifespan = 900, launchDebris = 1, ringRadius = 6.61, innerRadius = 5.0, outerRadius = 8.0
+                    satelliteLifespan = 900, launchDebris = 1, ringRadius = 6.61106, innerRadius = 5.0, outerRadius = 8.0,
+                    trafficThickness = 0.04, equatorial = true, slotSpread = 0, planeIncome = new[] { 1.12, 1, 1.05 }
                 },
             };
         }
@@ -268,9 +320,11 @@ namespace Orbital.Core
                 new UpgradeDefinition("launch_cooldown", "Pad Turnaround", "Launch cooldown -15% per level.",
                     UpgradeCategory.Launch, UpgradeEffect.LaunchCooldownMultiplier, 40, 2.5, 4, 0.15),
                 new UpgradeDefinition("reusable_boosters", "Clean Separation", "Launch debris -20% per level: fewer separation pieces, and fairings caught for reuse.",
-                    UpgradeCategory.Launch, UpgradeEffect.LaunchDebrisReduction, 150, 2.5, 4, 0.20),
+                    UpgradeCategory.Launch, UpgradeEffect.LaunchDebrisReduction, 90, 2, 4, 0.20),
                 new UpgradeDefinition("auto_launcher", "Auto-Launcher", "Launches to the selected shell automatically. Extra levels: -20% interval.",
                     UpgradeCategory.Launch, UpgradeEffect.AutoLauncher, 250, 3, 5, 0.20),
+                new UpgradeDefinition("heavy_lift", "Heavy Lifters", "Bigger rockets: launches cost another 8% less per level.",
+                    UpgradeCategory.Launch, UpgradeEffect.LaunchCostMultiplier, 60000, 2.2, 15, 0.08),
 
                 // Satellites
                 // Absorbed the retired "solar_arrays" line (GameState.Normalize converts old saves).
@@ -278,32 +332,36 @@ namespace Orbital.Core
                     UpgradeCategory.Satellites, UpgradeEffect.SatelliteLifespan, 100, 2.6, 6, 0.5),
                 new UpgradeDefinition("sat_income", "Better Transponders", "Satellite income +25% per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.SatelliteIncome, 80, 2.5, 5, 0.25),
+                new UpgradeDefinition("global_network", "Global Network", "Worldwide contracts: satellite income +20% per level.",
+                    UpgradeCategory.Satellites, UpgradeEffect.SatelliteIncome, 40000, 1.7, 25, 0.20),
+                new UpgradeDefinition("ore_refinery", "Orbital Refinery", "Asteroid ore is worth +15% per level.",
+                    UpgradeCategory.Satellites, UpgradeEffect.AsteroidIncome, 5000, 2.2, 12, 0.15),
                 new UpgradeDefinition("sat_deorbit", "Onboard Deorbit", "25% per level: expired satellites deorbit instead of becoming debris.",
-                    UpgradeCategory.Satellites, UpgradeEffect.DeorbitChance, 200, 2.5, 4, 0.25),
-                new UpgradeDefinition("deorbit_thrusters", "Deorbit Thrusters", "Satellites that die afterwards lose altitude to drag instead of holding their orbit.",
-                    UpgradeCategory.Satellites, UpgradeEffect.DeorbitThrusters, 150, 1, 1, 1),
+                    UpgradeCategory.Satellites, UpgradeEffect.DeorbitChance, 110, 2, 4, 0.25),
+                new UpgradeDefinition("deorbit_thrusters", "Drag Sails", "Satellites that die in LEO unfold a sail and fall out of orbit 5 times faster.",
+                    UpgradeCategory.Satellites, UpgradeEffect.DragSails, 90, 1, 1, 1),
                 new UpgradeDefinition("formation_flying", "Compact Buses", "Satellite collision cross-section -13% per level.",
-                    UpgradeCategory.Satellites, UpgradeEffect.ShellCapacity, 400, 3, 4, 0.15),
+                    UpgradeCategory.Satellites, UpgradeEffect.ShellCapacity, 220, 2.3, 4, 0.15),
 
                 // Tracking
                 new UpgradeDefinition("radar", "Radar Network", "Predicts conjunctions with +15% of untracked debris per level (enables dodges).",
-                    UpgradeCategory.Tracking, UpgradeEffect.TrackedFraction, 120, 2.5, 4, 0.15),
+                    UpgradeCategory.Tracking, UpgradeEffect.TrackedFraction, 70, 2, 4, 0.15),
                 new UpgradeDefinition("avoidance", "Collision Avoidance", "Satellites dodge +20% of predicted conjunctions per level.",
-                    UpgradeCategory.Tracking, UpgradeEffect.DodgeChance, 200, 2.5, 4, 0.20),
+                    UpgradeCategory.Tracking, UpgradeEffect.DodgeChance, 110, 2, 4, 0.20),
                 new UpgradeDefinition("catalog", "Debris Catalog", "Manual Clean removes +100% per level.",
-                    UpgradeCategory.Tracking, UpgradeEffect.ManualCleanPower, 80, 2.5, 4, 1.0),
+                    UpgradeCategory.Tracking, UpgradeEffect.ManualCleanPower, 60, 2, 4, 1.0),
                 new UpgradeDefinition("targeting", "Targeting Data", "All cleanup tech +25% per level.",
-                    UpgradeCategory.Tracking, UpgradeEffect.CleanupEfficiency, 600, 3, 4, 0.25),
+                    UpgradeCategory.Tracking, UpgradeEffect.CleanupEfficiency, 300, 2.3, 4, 0.25),
 
                 // Cleanup
                 new UpgradeDefinition("nets", "Capture Nets", "Removes 0.5 debris/s per level in LEO.",
-                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 300, 1.8, 6, 0.5, LEO),
+                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 200, 1.8, 6, 0.5, LEO),
                 new UpgradeDefinition("tugs", "Debris Tugs", "Removes 0.4 debris/s per level in MEO and GEO.",
-                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 1500, 2, 6, 0.4, MEO | GEO),
+                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 1000, 2, 6, 0.4, MEO | GEO),
                 new UpgradeDefinition("laser", "Ground Laser", "Removes 3 debris/s per level in LEO.",
                     UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 2500, 2.5, 4, 3.0, LEO),
                 new UpgradeDefinition("salvage", "Salvage Contracts", "Cleanup refunds 25% of its cost per level, and every object pulled down pays a bounty (more in hot bands).",
-                    UpgradeCategory.Cleanup, UpgradeEffect.Salvage, 400, 3, 3, 0.25),
+                    UpgradeCategory.Cleanup, UpgradeEffect.Salvage, 250, 2.5, 3, 0.25),
                 new UpgradeDefinition("sweepers", "Sweeper Drones", "Removes 1 debris/s per level in every shell.",
                     UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 10000, 2.5, 4, 1.0, LEO | MEO | GEO),
             };

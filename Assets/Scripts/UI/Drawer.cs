@@ -89,6 +89,9 @@ namespace Orbital.UI
         /// <summary>How much of it is on screen, 0..1.</summary>
         public float Open => _open;
 
+        /// <summary>0 while not in use, 1 while in use (open or put away), and in between as it comes and goes.</summary>
+        public float Present => _present;
+
         private bool Horizontal => _side == Side.Top || _side == Side.Bottom;
 
         /// <summary>The middle of the tab, in screen pixels.</summary>
@@ -122,18 +125,18 @@ namespace Orbital.UI
         }
 
         /// <summary>
-        /// Moves the panel along the top or bottom edge so that it is centred <paramref name="x"/> from the screen's middle
-        /// (a panel as wide as the screen moves only its tab).
+        /// Moves the panel along its edge: <paramref name="at"/> is the anchored position on that axis. A panel as wide as
+        /// the screen moves only its tab.
         /// </summary>
-        public void CentreOn(float x)
+        public void MoveAlong(float at)
         {
             bool wide = Panel.anchorMin.x != Panel.anchorMax.x;
-            float now = wide ? _tab.anchoredPosition.x : _home.x;
-            if (Mathf.Abs(now - x) < 0.05f) return;
-            if (wide) _tab.anchoredPosition = new Vector2(x, _tab.anchoredPosition.y);
+            float now = wide ? _tab.anchoredPosition.x : Horizontal ? _home.x : _home.y;
+            if (Mathf.Abs(now - at) < 0.05f) return;
+            if (wide) _tab.anchoredPosition = new Vector2(at, _tab.anchoredPosition.y);
             else
             {
-                _home.x = x;
+                if (Horizontal) _home.x = at; else _home.y = at;
                 Place();
             }
         }

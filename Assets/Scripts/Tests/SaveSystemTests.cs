@@ -31,7 +31,12 @@ namespace Orbital.Tests
             state.money = 5000;
             var sim = new SimulationService(_config, state);
             sim.Launch(0);
-            sim.Advance(5);
+            sim.Advance(16);
+            // A satellite with a shield that is switched off again.
+            var sat = state.objects.Find(o => o.kind == ObjectKind.Satellite);
+            Assert.IsTrue(sim.UseModule(sat.id, LaunchMod.Shield));
+            Assert.IsTrue(sim.UseModule(sat.id, LaunchMod.Shield));
+            Assert.IsTrue(sat.shieldOff);
             sim.SelectFamily(2);
             sim.ToggleLaunchMod(LaunchMod.Shield);
             sim.ToggleLaunchMod(LaunchMod.DeorbitKit);
@@ -39,9 +44,11 @@ namespace Orbital.Tests
             sim.BuyUpgrade(_config.FindUpgradeIndex("launch_cooldown"));
             sim.SelectShell(1);
             sim.Advance(12.3);
-            // A recovery ship waiting on the pad for the asteroid that is falling in.
-            var rock = state.asteroids[0];
-            sim.LaunchRecovery(rock.id, state.simTime + 30, rock.orbit.i, rock.orbit.a, 2.5);
+            // A mining ship on its way to an asteroid.
+            state.asteroidTimer = 0;
+            sim.Advance(1);
+            state.launchCooldown = 0;
+            Assert.IsTrue(sim.LaunchMission(sim.PlanMission(state.asteroids[0], MissionPriority.Fastest)));
             sim.Advance(0.5);
             state.lastSaveUnixSeconds = 1700000000;
             return state;
@@ -133,6 +140,8 @@ namespace Orbital.Tests
                 Assert.AreEqual(x.orbit.m0, y.orbit.m0);
                 Assert.AreEqual(x.orbit.raan, y.orbit.raan);
                 Assert.AreEqual(x.expiry, y.expiry);
+                Assert.AreEqual(x.lifespan, y.lifespan);
+                Assert.AreEqual(x.shieldOff, y.shieldOff);
             }
             Assert.AreEqual(a.launches.Count, b.launches.Count);
             for (int k = 0; k < a.launches.Count; k++)
@@ -140,6 +149,8 @@ namespace Orbital.Tests
                 Assert.AreEqual(a.launches[k].targetAsteroid, b.launches[k].targetAsteroid);
                 Assert.AreEqual(a.launches[k].coast, b.launches[k].coast);
                 Assert.AreEqual(a.launches[k].apogeeRadius, b.launches[k].apogeeRadius);
+                Assert.AreEqual(a.launches[k].landTime, b.launches[k].landTime);
+                Assert.AreEqual(a.launches[k].payout, b.launches[k].payout);
             }
             Assert.AreEqual(a.asteroids.Count, b.asteroids.Count);
             for (int k = 0; k < a.asteroids.Count; k++)
@@ -147,7 +158,8 @@ namespace Orbital.Tests
                 Assert.AreEqual(a.asteroids[k].id, b.asteroids[k].id);
                 Assert.AreEqual(a.asteroids[k].orbit.a, b.asteroids[k].orbit.a);
                 Assert.AreEqual(a.asteroids[k].arrival, b.asteroids[k].arrival);
-                Assert.AreEqual(a.asteroids[k].reward, b.asteroids[k].reward);
+                Assert.AreEqual(a.asteroids[k].diameter, b.asteroids[k].diameter);
+                Assert.AreEqual(a.asteroids[k].mined, b.asteroids[k].mined);
             }
             Assert.AreEqual(a.asteroidTimer, b.asteroidTimer);
             Assert.AreEqual(a.asteroidRngState, b.asteroidRngState);
