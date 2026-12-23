@@ -209,6 +209,17 @@ namespace Orbital.Core
         [Tooltip("Longest a ship may wait on the pad for its launch window (seconds).")]
         public double recoveryMaxWait = 90;
 
+        [Header("Moon base")]
+        [Tooltip("The Moon opens once this much has been earned in total and a satellite is in the highest band.")]
+        public double moonUnlockEarned = 1e7;
+        [Tooltip("Seconds the quick flight takes to climb to the Moon's distance (the cheap one takes about 690).")]
+        public double moonFastFlight = 420;
+        [Tooltip("Seconds the landing burn is shown for. It really takes 1.2 (twelve minutes): it plays in slow motion, like the climb.")]
+        public double moonLandingTime = 9;
+        [Tooltip("Delta-v of the cheapest flights (velocity units): building prices are for these, more delta-v costs more.")]
+        public double moonReferenceDeltaV = 1.52;
+        public MoonBuildingDefinition[] moonBuildings = CreateDefaultMoonBuildings();
+
         [Header("Upgrades")]
         public UpgradeDefinition[] upgrades = CreateDefaultUpgrades();
 
@@ -306,6 +317,19 @@ namespace Orbital.Core
                     satelliteLifespan = 900, launchDebris = 1, ringRadius = 6.61106, innerRadius = 5.0, outerRadius = 8.0,
                     trafficThickness = 0.04, equatorial = true, slotSpread = 0, planeIncome = new[] { 1.12, 1, 1.05 }
                 },
+            };
+        }
+
+        public static MoonBuildingDefinition[] CreateDefaultMoonBuildings()
+        {
+            return new[]
+            {
+                new MoonBuildingDefinition("ice_mine", "Ice Mine", "Launches cost 10% less", "Shackleton crater, south pole", -89.5, 0,
+                    UpgradeEffect.LaunchCostMultiplier, 1e6, 3, 5, 0.10),
+                new MoonBuildingDefinition("solar_field", "Solar Field", "Satellites earn 10% more", "Sea of Tranquility", 0.7, 23.5,
+                    UpgradeEffect.SatelliteIncome, 1.5e6, 3, 5, 0.10),
+                new MoonBuildingDefinition("far_side_radar", "Far-side Radar", "Debris hits satellites 15% less", "Daedalus crater, far side", -5.9, 179.4,
+                    UpgradeEffect.HitReduction, 1.2e6, 3, 5, 0.15),
             };
         }
 

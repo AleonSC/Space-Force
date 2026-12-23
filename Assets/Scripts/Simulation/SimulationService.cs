@@ -65,7 +65,7 @@ namespace Orbital.Simulation
             rate /= _familyCount;
             double trackedSigma = CrossSection(Config.satelliteRadius + Config.fragmentRadius) / Mods.capacityMultiplier;
             rate += _trackedDebris[shell] * trackedSigma * ShellSpeed(shell) * _meanRelSpeed[shell] / Config.shells[shell].DebrisVolume;
-            return rate * (1 - Mods.dodgeChance * Mods.trackedFraction);
+            return rate * (1 - Mods.SmallDebrisDodge);
         }
 
         /// <summary>Risk shown to the player: the chance a satellite is destroyed by debris before its end of life.</summary>
@@ -420,6 +420,7 @@ namespace Orbital.Simulation
 
             RefreshDerived();
             CheckCleanupReveal();
+            CheckMoonOpen();
             double earned = IncomePerSecond * dt;
             State.money += earned;
             State.totalEarned += earned;

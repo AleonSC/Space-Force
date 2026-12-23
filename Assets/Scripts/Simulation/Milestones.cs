@@ -48,6 +48,17 @@ namespace Orbital.Simulation
             return best;
         }
 
+        /// <summary>Company size on the way to the Moon; it stays short of the target until the Moon is really open.</summary>
+        private static double MoonProgress(SimulationService sim) =>
+            sim.State.moonOpen ? 1e7 : Math.Min(0.99, sim.State.totalEarned / sim.Config.moonUnlockEarned) * 1e7;
+
+        private static double MoonBuildings(SimulationService sim)
+        {
+            int n = 0;
+            foreach (var b in sim.State.moonBase) if (b.level > 0) n++;
+            return n;
+        }
+
         public static readonly Entry[] All =
         {
             new Entry(0, "First satellite in orbit", "Put a satellite in orbit", 1, TotalSatellites),
@@ -66,6 +77,9 @@ namespace Orbital.Simulation
             new Entry(4, "Clean operator: 15 sats under 5% risk", "15 satellites in one band under 5% risk", 15, CleanFleet),
             new Entry(4, "Sustainable: 40 sats under 5% risk", "40 satellites in one band under 5% risk", 40, CleanFleet),
             new Entry(2, "Billionaire: $1B earned", "Earn $1B in total", 1e9, s => s.State.totalEarned),
+            new Entry(5, "The Moon is within reach", "Earn $10M, with a GEO satellite", 1e7, MoonProgress),
+            new Entry(5, "Touchdown: first Moon building", "Land a building on the Moon [B]", 1, MoonBuildings),
+            new Entry(5, "Moon base: three sites", "Build at three places on the Moon", 3, MoonBuildings),
         };
 
         public static bool IsReached(SimulationService sim, int i) => All[i].progress(sim) >= All[i].target;

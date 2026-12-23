@@ -790,6 +790,164 @@ namespace Orbital.Tests
             Assert.IsTrue(sim.IsMineable(a), "another ship can be sent");
         }
 
+        // ------------------------------------------------------------------ the Moon
+
+        private SimulationService SimWithMoon(double start = 0, Action<GameState> setup = null) =>
+            NewSim(TestConfigs.Default(), s =>
+            {
+                s.simTime = start;
+                s.moonOpen = true;
+                setup?.Invoke(s);
+            });
+
+        [Test]
+        public void Moon_OpensForABigCompanyWithASatelliteInTheHighestBand()
+        {
+            var sim = NewSim(TestConfigs.Default());
+            sim.State.totalEarned = _config.moonUnlockEarned * 2;
+            sim.Advance(0.5);
+            Assert.IsFalse(sim.State.moonOpen, "nothing in GEO yet");
+            Assert.IsNull(sim.PlanMoonFlight(0, MissionPriority.Cheapest));
+            AddSatellites(sim.State, 1, 2, _config.shells[2].ringRadius);
+            sim.Advance(0.5);
+            Assert.IsTrue(sim.State.moonOpen);
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.MoonOpened));
+            sim.State.objects.Clear();
+            sim.Advance(0.5);
+            Assert.IsTrue(sim.State.moonOpen, "it stays open");
+        }
+
+        [Test]
+        public void MoonFlights_FollowOneUnbrokenPath_DownToTheSite()
+        {
+            foreach (double start in new[] { 0.0, 777, 1900, 2800, 3600 }) // all round the Moon's orbit
+            {
+                var sim = SimWithMoon(start);
+                var k = sim.Physics;
+                for (int b = 0; b < _config.moonBuildings.Length; b++)
+                    foreach (var priority in new[] { MissionPriority.Cheapest, MissionPriority.Fastest })
+                    {
+                        string which = _config.moonBuildings[b].id + ", " + priority + " at " + start;
+                        var plan = sim.PlanMoonFlight(b, priority);
+                        Assert.IsNotNull(plan, which);
+                        var l = plan.flight;
+                        var path = sim.GetLunarPath(l);
+                        Vec3d pad = sim.SitePosition(l.t0 + sim.AscentLag).Normalized;
+                        Assert.Less(Math.Abs(Vec3d.Dot(pad, sim.ParkingOrbit(l).Normal(l.t0))), 0.01, which + ": the pad is under the orbit at lift-off");
+                        Assert.Less((sim.ParkingOrbit(l).PositionAt(l.ascentEnd, k) - sim.TransferOrbit(l).PositionAt(l.ascentEnd, k)).Length, 1e-9, which);
+
+                        // From the Earth's gravity into the Moon's: same place, same velocity.
+                        sim.TransferOrbit(l).StateAt(l.arrivalTime, k, out Vec3d p, out Vec3d v);
+                        sim.Moon.StateAt(l.arrivalTime, out Vec3d mp, out Vec3d mv);
+                        Assert.AreEqual(sim.Moon.SphereOfInfluence, (p - mp).Length, 1e-6, which);
+                        path.At(l.arrivalTime, out Vec3d q, out Vec3d w, out _);
+                        Assert.Less((p - mp - q).Length, 1e-7, which);
+                        Assert.Less((v - mv - w).Length, 1e-7, which);
+
+                        foreach (double t in new[] { path.CaptureTime, path.DropTime, path.BrakingTime })
+                        {
+                            path.At(t - 1e-6, out Vec3d before, out _, out _);
+                            path.At(t + 1e-6, out Vec3d after, out _, out _);
+                            Assert.Less((before - after).Length, 1e-5, which + ": no jump");
+                        }
+                        Assert.AreEqual(LunarPath.OrbitKm, (path.OrbitRadius - sim.Moon.Radius) * PhysicsConstants.EarthRadiusKm, 0.1, which + ": height of its orbit");
+                        for (double t = path.EntryTime; t < path.LandTime; t += 0.05) Assert.GreaterOrEqual(path.HeightAt(t), -1e-9, which + ": above the ground");
+                        path.At(path.LandTime, out q, out w, out Vec3d nose);
+                        Vec3d site = sim.MoonSite(b, path.LandTime);
+                        Assert.Less((q - site * sim.Moon.Radius).Length * PhysicsConstants.EarthRadiusKm, 0.001, which + ": lands on the spot");
+                        Assert.Less(w.Length, 1e-6, which + ": softly");
+                        Assert.Greater(Vec3d.Dot(nose, site), 0.99, which + ": upright");
+                    }
+                var cheap = sim.PlanMoonFlight(0, MissionPriority.Cheapest);
+                var fast = sim.PlanMoonFlight(0, MissionPriority.Fastest);
+                Assert.Less(cheap.TotalDv, fast.TotalDv);
+                Assert.Less(fast.flight.landTime, cheap.flight.landTime);
+                Assert.Greater(cheap.flight.landTime - cheap.flight.t0, 550);
+                Assert.Less(fast.flight.landTime - fast.flight.t0, 500);
+                UnityEngine.Object.DestroyImmediate(_config);
+            }
+            _config = null;
+        }
+
+        [Test]
+        public void MoonCargo_AddsItsBonusWhenItLands()
+        {
+            var sim = SimWithMoon();
+            int ice = Array.FindIndex(_config.moonBuildings, b => b.effect == UpgradeEffect.LaunchCostMultiplier);
+            var plan = sim.PlanMoonFlight(ice, MissionPriority.Fastest);
+            double money = sim.State.money, cost = sim.GetMoonCost(ice, plan.TotalDv), launch = sim.GetLaunchCost(0);
+            Assert.IsTrue(sim.SendMoonCargo(plan));
+            Assert.AreEqual(money - cost, sim.State.money, 1e-3);
+            Assert.IsNull(sim.PlanMoonFlight(ice, MissionPriority.Cheapest), "one ship per site");
+            Assert.AreEqual(0, sim.GetInFlightCount(0) + sim.GetInFlightCount(1) + sim.GetInFlightCount(2), "cargo ships do not take satellite slots");
+
+            var l = plan.flight;
+            sim.Advance(l.ascentEnd - sim.State.simTime + 0.2);
+            Assert.AreEqual(1, Count(sim, ObjectKind.Rocket));
+            foreach (var o in sim.State.objects)
+                if (o.kind == ObjectKind.Booster) Assert.Less(o.orbit.Apoapsis, 1.5, "the first stage stays in the low orbit");
+            sim.Advance(l.arrivalTime - sim.State.simTime + 0.2);
+            Assert.AreEqual(0, Count(sim, ObjectKind.Rocket), "gone from Earth orbit");
+            Assert.AreEqual(0, Count(sim, ObjectKind.Fairing));
+            Assert.AreEqual(1, sim.State.launches.Count);
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.MoonReached));
+            Assert.AreEqual(launch, sim.GetLaunchCost(0), 1e-6, "no bonus before it lands");
+            sim.Advance(l.landTime - sim.State.simTime + 0.2);
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.MoonLanding));
+            Assert.AreEqual(0, sim.State.launches.Count);
+            Assert.AreEqual(1, sim.GetMoonLevel(ice));
+            Assert.AreEqual(launch * (1 - _config.moonBuildings[ice].valuePerLevel), sim.GetLaunchCost(0), 1e-6 * launch);
+            Assert.Greater(sim.PlanMoonFlight(ice, MissionPriority.Cheapest).building, -1, "the next level can follow");
+            Assert.Greater(sim.GetMoonCost(ice, plan.TotalDv), 2 * cost);
+            sim.State.moonBase[ice].level = _config.moonBuildings[ice].maxLevel;
+            Assert.IsNull(sim.PlanMoonFlight(ice, MissionPriority.Cheapest), "fully built");
+        }
+
+        [Test]
+        public void MoonCargo_LostToDebris_CanBeReplaced()
+        {
+            var sim = SimWithMoon();
+            var plan = sim.PlanMoonFlight(1, MissionPriority.Fastest);
+            Assert.IsTrue(sim.SendMoonCargo(plan));
+            sim.Advance(plan.flight.ascentEnd - sim.State.simTime + 0.2);
+            sim.State.shells[0].untracked[0] = sim.State.shells[0].untracked[1] = sim.State.shells[0].untracked[2] = 1e8; // a wall of debris in LEO
+            sim.Advance(0.5);
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.MoonCargoLost));
+            Assert.AreEqual(0, CountEvents(sim, 0, SimEventType.LaunchLost));
+            Assert.AreEqual(0, sim.State.launches.Count);
+            Assert.AreEqual(0, sim.GetMoonLevel(1));
+            Assert.IsTrue(sim.CanBuildOnMoon(1), "another ship can be sent");
+        }
+
+        [Test]
+        public void MoonCargo_LandsWhileOffline()
+        {
+            var sim = SimWithMoon();
+            Assert.IsTrue(sim.SendMoonCargo(sim.PlanMoonFlight(2, MissionPriority.Cheapest)));
+            sim.SimulateOffline(3600);
+            Assert.AreEqual(1, sim.GetMoonLevel(2));
+            Assert.AreEqual(0, sim.State.launches.Count);
+        }
+
+        [Test]
+        public void FarSideRadar_LowersTheDebrisRisk_EvenWithEveryTrackingUpgrade()
+        {
+            var sim = SimWithMoon(0, s =>
+            {
+                for (int i = 0; i < _config.upgrades.Length; i++) s.upgrades[i].level = _config.upgrades[i].maxLevel;
+                s.shells[0].untracked[0] = 500;
+                AddSatellites(s, 10, 0, _config.shells[0].ringRadius);
+            });
+            int radar = Array.FindIndex(_config.moonBuildings, b => b.effect == UpgradeEffect.HitReduction);
+            double before = sim.Mods.SmallDebrisDodge, tracked = sim.Mods.TrackedDodge;
+            Assert.AreEqual(sim.Mods.dodgeChance, tracked, 1e-12, "no radar, no change");
+            sim.State.moonBase[radar].level = 2;
+            sim.Mods.Recompute(_config, sim.State);
+            double through = Math.Pow(1 - _config.moonBuildings[radar].valuePerLevel, 2);
+            Assert.AreEqual((1 - before) * through, 1 - sim.Mods.SmallDebrisDodge, 1e-12);
+            Assert.AreEqual((1 - tracked) * through, 1 - sim.Mods.TrackedDodge, 1e-12);
+        }
+
         [Test]
         public void Version3Save_DropsOldAsteroidsAndTheirShips()
         {
