@@ -141,22 +141,19 @@ namespace Orbital.UI
             _pressure.Value.Commit();
 
             var r = _riskText.Begin();
-            double cleanup = sim.Mods.cleanupRate[_shell];
-            if (cleanup > 0)
+            double cleanup = sim.Mods.cleanupRate[_shell], spend = sim.GetAutoCleanSpendRate(_shell);
+            if (spend > 0)
             {
-                double spend = sim.GetAutoCleanSpendRate(_shell);
-                if (spend > 0)
-                    r.Append("<color=#4FD8FF>-").AppendFixed1(cleanup).Append("/s</color> <color=#FFB36B>-$")
-                     .AppendNumber(spend).Append("/s</color>  ");
-                else if (sim.GetUntrackedDebris(_shell) >= 1)
-                    r.Append("<color=#FFB36B>cleanup unpaid</color>  ");
+                if (cleanup > 0) r.Append("<color=#4FD8FF>-").AppendFixed1(cleanup).Append("/s</color> ");
+                r.Append("<color=#FFB36B>-$").AppendNumber(spend).Append("/s</color>  ");
             }
+            else if (sim.IsCleanupUnpaid(_shell)) r.Append("<color=#FFB36B>cleanup unpaid</color>  ");
             r.Append("<b><color=#EAF2FC>").AppendPercent(risk).Append("</color></b>");
             _riskText.Commit();
 
             var l = _launch.Begin();
             l.Append("Launch <b><color=#FFD27A>$").AppendNumber(sim.GetLaunchCost(_shell)).Append("</color></b>  ·  each earns <b><color=#5CF0AE>$")
-             .AppendNumber(cfg.incomePerSatellite * sim.Mods.incomeMultiplier * (1 + premium) * sim.GetIncomeFactor(_shell, sim.State.selectedFamily, sim.State.launchMods)).Append("/s</color></b>");
+             .AppendNumber(cfg.incomePerSatellite * sim.IncomeMultiplier * (1 + premium) * sim.GetIncomeFactor(_shell, sim.State.selectedFamily, sim.State.launchMods)).Append("/s</color></b>");
             _launch.Commit();
 
             double calls = sim.GetCloseCallsPerMinute(_shell);

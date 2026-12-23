@@ -10,7 +10,7 @@ namespace Orbital.Simulation
     {
         /// <summary>Launches and buys launch/satellite upgrades only; never cleans or tracks.</summary>
         IgnoreCleanup,
-        /// <summary>Same economy, but clicks Clean, buys cleanup/tracking/deorbit early and avoids risky shells.</summary>
+        /// <summary>Same economy, but clicks Clean, buys cleanup/avoidance/deorbit early and avoids risky shells.</summary>
         CleanupEarly,
         /// <summary>Greedy player who launches flat out into hot bands for the premium, and sweeps a band only when
         /// its risk climbs past the middle of the hot zone.</summary>
@@ -135,7 +135,7 @@ namespace Orbital.Simulation
                 for (int u = 0; u < cfg.upgrades.Length; u++)
                 {
                     var def = cfg.upgrades[u];
-                    if (def.effect != UpgradeEffect.CleanupRate || !sim.CanAffordUpgrade(u)) continue;
+                    if (!IsAutoCleanup(def.effect) || !sim.CanAffordUpgrade(u)) continue;
                     bool needed = false;
                     for (int i = 0; i < sim.ShellCount; i++)
                         if (def.AffectsShell(i) && (sim.GetRisk(i) > 0.04 || sim.GetSatelliteCount(i) > 0 && sim.GetRisk(i) > 0.01)) needed = true;
@@ -196,7 +196,7 @@ namespace Orbital.Simulation
             for (int u = 0; u < cfg.upgrades.Length; u++)
             {
                 // Auto cleanup would flatten the heat it farms; it sweeps by hand instead.
-                if (!sim.IsUpgradeRevealed(u) || !sim.CanAffordUpgrade(u) || cfg.upgrades[u].effect == UpgradeEffect.CleanupRate ||
+                if (!sim.IsUpgradeRevealed(u) || !sim.CanAffordUpgrade(u) || IsAutoCleanup(cfg.upgrades[u].effect) ||
                     cfg.upgrades[u].effect == UpgradeEffect.AsteroidIncome) continue;
                 double cost = sim.GetUpgradeCost(u);
                 if (cost < cheapest) { cheapest = cost; pick = u; }
@@ -207,23 +207,25 @@ namespace Orbital.Simulation
             if (!sweep && sim.Launch(target)) result.launches++;
         }
 
+        private static bool IsAutoCleanup(UpgradeEffect effect) =>
+            effect == UpgradeEffect.CleanupRate || effect == UpgradeEffect.CaptureRate;
+
         private static bool Allowed(UpgradeDefinition def, bool clean, double maxRisk)
         {
             if (def.effect == UpgradeEffect.AsteroidIncome) return false; // these players do not mine asteroids
-            // The clean strategy buys debris-mitigation upgrades early, and tracking/cleanup once risk is noticeable.
-            if (clean) return maxRisk > 0.04 || (def.category != UpgradeCategory.Tracking && def.category != UpgradeCategory.Cleanup);
+            // The clean strategy buys debris-mitigation upgrades early, and avoidance/cleanup once risk is noticeable.
+            if (clean) return maxRisk > 0.04 || (def.effect != UpgradeEffect.DodgeChance && def.category != UpgradeCategory.Cleanup);
             // The dirty strategy ignores anything that only helps orbital health.
             switch (def.effect)
             {
                 case UpgradeEffect.CleanupRate:
+                case UpgradeEffect.CaptureRate:
                 case UpgradeEffect.CleanupEfficiency:
                 case UpgradeEffect.ManualCleanPower:
-                case UpgradeEffect.TrackedFraction:
                 case UpgradeEffect.DodgeChance:
                 case UpgradeEffect.DeorbitChance:
-                case UpgradeEffect.DragSails:
                 case UpgradeEffect.LaunchDebrisReduction:
-                case UpgradeEffect.ShellCapacity:
+                case UpgradeEffect.HitReduction:
                     return false;
                 default:
                     return true;

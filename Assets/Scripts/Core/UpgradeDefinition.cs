@@ -17,7 +17,7 @@ namespace Orbital.Core
         public int maxLevel = 4;
         /// <summary>Effect strength per level; meaning depends on <see cref="effect"/>.</summary>
         public double valuePerLevel;
-        /// <summary>Bit mask of shells affected (bit 0 = LEO, 1 = MEO, 2 = GEO). Only used by CleanupRate.</summary>
+        /// <summary>Bit mask of shells affected (bit 0 = LEO, 1 = MEO, 2 = GEO). Only used by CleanupRate and CaptureRate.</summary>
         public int shellMask;
 
         public UpgradeDefinition() { }

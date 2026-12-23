@@ -74,7 +74,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 - **Bands** (real altitudes): LEO 130–2,200 km, traffic near 765 km; MEO up to 25,000 km, ring at the GPS altitude of 20,200 km; GEO at 35,790 km, over the equator for the lowest plane: those satellites hover over one spot. The camera frames whichever band is selected.
 - **Scale on screen**: objects are drawn a few pixels wide wherever they are, like a tracking map, so the real gaps between them show at every zoom. Only the launch cam's target is drawn as a big model.
 - **Orbits**: two-body Kepler propagation plus secular J2 (planes precess, apsides rotate) with the real value, so polar LEO is sun-synchronous. Burns only change speed: every flight is one continuous path.
-- **Drag**: the real atmosphere (CIRA-72 density table up to 1,000 km and beyond), averaged round the orbit. The apoapsis drops first, then the whole orbit sinks, and the object reenters. LEO debris decays in minutes. MEO and GEO debris stays forever, as in real life. Spent core stages reenter within seconds. Dead satellites sink too; the *Drag Sails* upgrade makes them fall 5 times faster.
+- **Drag**: the real atmosphere (CIRA-72 density table up to 1,000 km and beyond), averaged round the orbit. The apoapsis drops first, then the whole orbit sinks, and the object reenters. LEO debris decays in minutes. MEO and GEO debris stays forever, as in real life. Spent core stages reenter within seconds. Dead satellites sink too; with the *Onboard Deorbit* upgrade they unfold a sail and fall 5 times faster.
 - **Planes**: three inclination families: 28° (0° for GEO), 53° and polar 98°. Harder planes cost more, pay more (up to +15%) and cross more traffic. In GEO the equator pays best.
 - **Tracked objects**: satellites, dead satellites, boosters, upper stages, fairings, fragments and rockets in flight, up to 2500.
 - **Conjunctions**: a 3D grid hash finds tracked-tracked approaches. Contact happens at the closest approach within each tick.
@@ -90,7 +90,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 - **Launch mods**:
   - *Reusable Booster*: no core stage left in orbit. It flies home by itself, simulated (`ReturnProfile`): a braking burn, reentry and a glide back to the pad on fold-out wings, steering like the Space Shuttle. That takes about 11 s. After a polar launch the Earth has turned the pad too far away, so it circles for about a minute (half a day of game time) until the pad comes back under its orbit. It avoids traffic, so it never collides.
   - *Stage Disposal*: the upper stage deorbits.
-  - *Deorbit Kit*: the satellite burns into the atmosphere at end of life.
+  - *Deorbit Kit*: the satellite burns into the atmosphere at end of life. Free once *Onboard Deorbit* is maxed, which does the same for every satellite.
   - *Rideshare*: three smallsats per launch for +80%, so each satellite costs about 40% less. The catch: they live 0.6× as long and the dispenser leaves 2 extra small debris.
 
   Hover an add-on button for its live effect on the selected band (debris per launch, without → with).
@@ -103,7 +103,11 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 - **Asteroids**: 300 m to 10 km wide, one every 7–14 minutes, and they stay 10–15 minutes. Nearly all orbit far beyond GEO (at least 57,000 km up); about 1 in 20 swings down among the satellites. Small ones are the most common, as in space.
 - **Mining missions**: the planner tries every meeting time and flies the real thing: lift-off when the pad is under the right plane, a coast, half a transfer orbit that ends exactly at the asteroid, a burn to match its speed, and a burn home. The price follows the rocket equation. Ore pays by asteroid size and by your income at launch, so missions stay worth it all game. Only debris can stop a ship.
 - **Auto-launcher**: skips launches that would not earn back at least twice their price, and shows "waiting".
-- **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. *Clean Separation* cuts launch debris and catches fairings for reuse. *Salvage Contracts* refund 25% of all cleanup spending per level and pay a bounty for every object cleanup pulls down (bigger in hot bands).
+- **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. Each of the 19 upgrades has its own job:
+  - *Launch*: *Bulk Contracts* cut every launch price, *Heavy Lifters* slow the price climb as a band fills up. *Pad Turnaround* speeds up launches by hand and by the *Auto-Launcher*. *Clean Separation* catches fairings and small pieces; boosters and upper stages need the add-ons above.
+  - *Satellites*: *Better Transponders* raise all income, *Global Network* pays per band with satellites in it, so losing a band to a cascade costs that share too. *Compact Buses* get hit less, *Collision Avoidance* dodges hits.
+  - *Cleanup*: *Capture Nets* pull down large objects in every band, paid per object. *Ground Laser* (LEO), *Debris Tugs* (MEO and GEO) and *Sweeper Drones* (all bands) clear small debris, paid per piece. *Targeting Data* speeds up all four, *Debris Catalog* the sweep by hand. *Salvage Contracts* refund 25% of all cleanup spending per level and pay a bounty for every object cleanup pulls down (bigger in hot bands).
+  - Upgrades that were merged (*Solar Arrays*, *Drag Sails*, *Radar Network*) are converted when an older save loads (`GameState.WithRetired`).
 - **Risk**: `1 - exp(-hit rate × lifespan)`, the chance that a satellite is lost before it expires.
 - **The core tension: greed vs. sustainability.**
   - *Hot-band premium*: a crowded band pays more. Income per satellite rises with the band's risk, from the gold line (10%) to +75% at the red line (60%), and drops to zero the moment the band goes runaway. The same risk destroys satellites and lowers sustainability, so the best play is to run a band hot and sweep it back before it tips over.
@@ -128,4 +132,5 @@ Window > General > Test Runner > EditMode > Run All.
 - Conjunctions, shields, expiry, v1 migration, save/load and determinism, offline cap.
 - Balance targets: early income, crowding at 5 minutes, dirty LEO runaway at 10–20 minutes, the clean strategy never running away, clean out-earning dirty, and riding the hot zone staying out of runaway within 15% of clean earnings.
 - Cascade pressure matching the runaway criterion, the critical warning, the hot-band premium, near misses not changing outcomes, Salvage Contracts and Rideshare.
+- Upgrades: every level of every upgrade changes something, cards match the numbers, and retired ones convert once.
 - Satellite modules: lifespan drain and its offsets, fitting, switching shields, whole-fleet fitting, new launches.

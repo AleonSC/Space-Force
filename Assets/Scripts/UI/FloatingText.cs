@@ -201,7 +201,7 @@ namespace Orbital.UI
         /// <summary>What one satellite in the band earns per second right now (after the dirty-sky multiplier).</summary>
         private static double PerSatellite(SimulationService sim, int shell, int family, int mods) =>
             shell >= 0 && shell < sim.ShellCount
-                ? sim.Config.shells[shell].incomePerSatellite * sim.Mods.incomeMultiplier * sim.SustainabilityMultiplier * sim.GetIncomeFactor(shell, family, mods)
+                ? sim.Config.shells[shell].incomePerSatellite * sim.IncomeMultiplier * sim.SustainabilityMultiplier * sim.GetIncomeFactor(shell, family, mods)
                 : 0;
     }
 }

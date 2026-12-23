@@ -110,18 +110,10 @@ namespace Orbital.Core
             }
 
             var old = upgrades ?? new List<UpgradeLevel>();
-            // Retired "solar_arrays" (lifespan +100%/level) folds into Hardened Buses: each level counts as two.
-            int solarArrays = 0;
-            foreach (var u in old)
-                if (u != null && u.id == "solar_arrays") solarArrays = Math.Max(0, u.level);
             var ordered = new List<UpgradeLevel>(config.upgrades.Length);
             foreach (var def in config.upgrades)
             {
-                int level = 0;
-                foreach (var u in old)
-                    if (u != null && u.id == def.id) { level = Math.Max(0, u.level); break; }
-                if (def.id == "sat_lifespan") level += 2 * solarArrays;
-                level = Math.Min(level, def.maxLevel);
+                int level = Math.Min(WithRetired(old, def.id, SavedLevel(old, def.id)), def.maxLevel);
                 ordered.Add(new UpgradeLevel { id = def.id, level = level });
             }
             upgrades = ordered;
@@ -144,5 +136,34 @@ namespace Orbital.Core
         }
 
         public int GetUpgradeLevel(int index) => upgrades[index].level;
+
+        private static int SavedLevel(List<UpgradeLevel> saved, string id)
+        {
+            foreach (var u in saved)
+                if (u != null && u.id == id) return Math.Max(0, u.level);
+            return 0;
+        }
+
+        /// <summary>
+        /// Level of upgrade <paramref name="id"/> after folding in the upgrades that were merged into it. A retired id
+        /// is only in saves from before its merge (loading drops it), so this counts once.
+        /// </summary>
+        private static int WithRetired(List<UpgradeLevel> saved, string id, int level)
+        {
+            switch (id)
+            {
+                case "sat_lifespan": // Solar Arrays: lifespan +100% per level, twice a Long-Life Buses level
+                    return level + 2 * SavedLevel(saved, "solar_arrays");
+                case "sat_deorbit": // Drag Sails now come with the first level
+                    return Math.Max(level, Math.Min(1, SavedLevel(saved, "deorbit_thrusters")));
+                case "avoidance": // Radar Network: two levels cost about as much as one of the merged upgrade
+                    return Math.Max(level, SavedLevel(saved, "radar") / 2);
+                case "laser": // Capture Nets used to clear small debris in LEO: three levels cost more than the first laser
+                    bool before = saved.Exists(u => u != null && u.id == "radar");
+                    return before && SavedLevel(saved, "nets") >= 3 ? Math.Max(level, 1) : level;
+                default:
+                    return level;
+            }
+        }
     }
 }
