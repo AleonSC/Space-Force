@@ -8,6 +8,7 @@ namespace Orbital.View
     /// <summary>
     /// Particle effects (flashes, sparks, exhaust, smoke) and the single consumer of the simulation's event
     /// stream for world visuals: every event carries where it happened, so effects appear at the real spot.
+    /// An explosion in orbit always means that things collided: nothing else there may look like one.
     /// </summary>
     [DefaultExecutionOrder(-50)]
     public sealed class EffectsView : MonoBehaviour
@@ -263,7 +264,6 @@ namespace Orbital.View
                         if (e.type == SimEventType.Launch) Shake(-1, 0.25f);
                         break;
                     case SimEventType.StageSeparation:
-                        Flash(p, Hot, 0.8f);
                         Burst(p, Vector3.zero, 6, 0.06f, Smoke, 0.3f, 0.8f);
                         break;
                     case SimEventType.BoosterLanded:
@@ -281,6 +281,7 @@ namespace Orbital.View
                         break;
                     case SimEventType.SatelliteDestroyed:
                     case SimEventType.LaunchLost:
+                    case SimEventType.RecoveryMissed:
                     case SimEventType.Breakup:
                         Flash(p, Hot, 3f, 0.5f);
                         Flash(p, Fire, 2f, 0.9f);
@@ -293,6 +294,9 @@ namespace Orbital.View
                         Shake(e.shell, lost ? 0.45f : Mathf.Min(0.35f, 0.12f + 0.01f * (float)e.value));
                         break;
                     case SimEventType.DebrisCollision:
+                        // The simulation only knows the band: show it on a piece that can be seen, never in empty space.
+                        if (Debris == null || !Debris.PickVisible(e.shell, _rng, out var piece)) break;
+                        p = WorldSpace.ToUnity(piece.PositionAt(_controller.RenderTime, sim.Physics));
                         Flash(p, Fire, 1f, 0.4f);
                         Burst(p, Vector3.zero, 6, 0.12f, Fire, 0.2f, 0.9f);
                         Sparks(p, 7, 2.4f, Hot, 0.5f);
@@ -328,10 +332,6 @@ namespace Orbital.View
                     case SimEventType.SatelliteDeorbited:
                         Flash(p, e.type == SimEventType.CleanupDeorbit ? Green : Cyan, 1.2f, 0.5f);
                         Burst(p, Vector3.zero, 6, 0.05f, Cyan, 0.2f, 0.8f);
-                        break;
-                    case SimEventType.Reentry:
-                        Flash(p, Fire, 1.6f, 0.7f);
-                        Burst(p, -outward * 0.05f, 10, 0.06f, Fire, 0.3f, 1.2f);
                         break;
                     case SimEventType.AsteroidCaptured:
                         Flash(p, Dust, 1.4f, 0.6f);
@@ -485,15 +485,12 @@ namespace Orbital.View
                         z.hit = true;
                         Flash(target, LaserCore, 1.3f, 0.25f);
                         Flash(target, Laser, 0.9f, 0.5f);
-                        Burst(target, Vector3.zero, 10, 0.1f, Fire, 0.18f, 0.7f);
-                        Sparks(target, 6, 2.2f, Hot, 0.45f);
-                        Burst(target, Vector3.zero, 5, 0.05f, Smoke, 0.25f, 0.9f);
                     }
                 }
                 else if (fade > 0.5f)
                 {
                     // Sizzle while the beam keeps burning.
-                    Emit(target, RandomDir() * Scale(target) * 0.6f, Scale(target) * 0.15f, 0.3f, Hot);
+                    Emit(target, RandomDir() * Scale(target) * 0.6f, Scale(target) * 0.15f, 0.3f, LaserCore);
                 }
                 _zaps[i] = z;
             }
