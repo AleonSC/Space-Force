@@ -5,7 +5,7 @@ namespace Orbital.View
 {
     public enum Sfx
     {
-        Launch, Thump, Chime, Boom, Crackle, Ping, Zap, Whoosh, Fanfare, Cash, Denied, Alarm, Warning, Heartbeat, Milestone, Click
+        Launch, Thump, Chime, Boom, Crackle, Ping, Zap, Fanfare, Cash, Denied, Alarm, Warning, Heartbeat, Milestone, Click
     }
 
     /// <summary>
@@ -36,7 +36,7 @@ namespace Orbital.View
         /// <summary>Minimum real seconds between two plays of each sound (index = Sfx).</summary>
         private static readonly float[] MinInterval =
         {
-            0.25f, 0.08f, 0.07f, 0.12f, 0.09f, 0.12f, 0.05f, 0.3f, 0.5f, 0.05f, 0.15f, 1.5f, 0.6f, 0.3f, 0.5f, 0.03f
+            0.25f, 0.08f, 0.07f, 0.12f, 0.09f, 0.12f, 0.05f, 0.5f, 0.05f, 0.15f, 1.5f, 0.6f, 0.3f, 0.5f, 0.03f
         };
 
         public bool Muted
@@ -152,7 +152,6 @@ namespace Orbital.View
                     case SimEventType.ShieldHit: Limited(Sfx.Ping, 0.45f * vol); break;
                     case SimEventType.CleanupDeorbit: Limited(Sfx.Zap, 0.3f * vol, 0.8f); break;
                     case SimEventType.ManualClean: Limited(Sfx.Zap, 0.3f * vol); break;
-                    case SimEventType.Reentry: Limited(Sfx.Whoosh, 0.18f * vol); break;
                     case SimEventType.AsteroidCaptured: Limited(Sfx.Ping, 0.35f, 0.6f); break;
                     case SimEventType.MiningStarted: Limited(Sfx.Chime, 0.5f, 0.75f); break;
                     case SimEventType.AsteroidRecovered: Limited(Sfx.Fanfare, 1f); break;
@@ -200,7 +199,6 @@ namespace Orbital.View
                     case Sfx.Crackle: d = Crackle(); break;
                     case Sfx.Ping: d = Ping(); break;
                     case Sfx.Zap: d = Zap(); break;
-                    case Sfx.Whoosh: d = Whoosh(); break;
                     case Sfx.Fanfare: d = Arpeggio(new[] { 523.25f, 659.25f, 783.99f, 1046.5f }, 0.09f, 0.9f); break;
                     case Sfx.Milestone: d = Arpeggio(new[] { 392f, 523.25f, 659.25f, 783.99f, 1046.5f, 1318.5f }, 0.07f, 1.3f); break;
                     case Sfx.Cash: d = Cash(); break;
@@ -347,22 +345,6 @@ namespace Orbital.View
                     float t = i / (float)Rate;
                     phase += TwoPi * Mathf.Lerp(2200f, 380f, Mathf.Sqrt(t / 0.2f)) / Rate;
                     d[i] = Soft(phase, 2.5f) * Env(t, 0.002f, 16f);
-                }
-                return d;
-            }
-
-            private static float[] Whoosh()
-            {
-                var d = Buffer(0.9f);
-                var rng = new System.Random(6);
-                float lp = 0, lp2 = 0;
-                for (int i = 0; i < d.Length; i++)
-                {
-                    float t = i / (float)Rate;
-                    float a = 1f - Mathf.Exp(-TwoPi * Mathf.Lerp(400f, 2000f, Mathf.Sin(t / 0.9f * Mathf.PI)) / Rate);
-                    lp += a * ((float)(rng.NextDouble() * 2 - 1) - lp);
-                    lp2 += a * (lp - lp2);
-                    d[i] = (lp - lp2) * Mathf.Sin(t / 0.9f * Mathf.PI);
                 }
                 return d;
             }

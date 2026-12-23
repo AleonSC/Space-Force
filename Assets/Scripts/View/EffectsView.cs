@@ -329,10 +329,6 @@ namespace Orbital.View
                         Flash(p, e.type == SimEventType.CleanupDeorbit ? Green : Cyan, 1.2f, 0.5f);
                         Burst(p, Vector3.zero, 6, 0.05f, Cyan, 0.2f, 0.8f);
                         break;
-                    case SimEventType.Reentry:
-                        Flash(p, Fire, 1.6f, 0.7f);
-                        Burst(p, -outward * 0.05f, 10, 0.06f, Fire, 0.3f, 1.2f);
-                        break;
                     case SimEventType.AsteroidCaptured:
                         Flash(p, Dust, 1.4f, 0.6f);
                         break;
