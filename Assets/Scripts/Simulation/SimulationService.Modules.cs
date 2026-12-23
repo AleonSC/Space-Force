@@ -43,7 +43,10 @@ namespace Orbital.Simulation
         public double GetModuleCost(SpaceObject o, LaunchMod mod) => ModuleCost(o, mod, GetLaunchCost(o.shell, o.family, 0));
 
         private double ModuleCost(SpaceObject o, LaunchMod mod, double launchCost) =>
-            launchCost * Config.LaunchModCost(mod) / SatellitesPerLaunch(o.mods);
+            launchCost * Config.LaunchModCost(mod) * ModuleSize(o.mods);
+
+        /// <summary>Rideshare smallsats carry smaller, cheaper modules.</summary>
+        private double ModuleSize(int mods) => LaunchMods.Has(mods, LaunchMod.Rideshare) ? Config.rideshareLifespan : 1;
 
         /// <summary>
         /// Uses a module on one satellite: fits it if it is missing (paid), or switches a fitted shield on or off

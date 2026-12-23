@@ -76,22 +76,26 @@ namespace Orbital.UI
                                     ((int)e.value2 == 1 ? " satellite" : " satellites") + "</color>");
                         break;
                     case SimEventType.AsteroidCaptured:
-                        AddLine(Stamp(e.time) + "<color=#E2CDA6>Asteroid " + e.id + " captured in " + ShellName(e.shell) +
-                                ", worth $" + NumberFormatter.Format(e.value) + ". [M] to plan a recovery</color>");
+                        AddLine(Stamp(e.time) + "<color=#E2CDA6>The asteroid is in orbit. Its ore is worth $" + NumberFormatter.Format(e.value) + ": [M] to mine it</color>");
                         break;
                     case SimEventType.AsteroidDeparted:
-                        AddLine(Stamp(e.time) + "<color=#9AABC4>Asteroid " + e.id + " left Earth orbit</color>");
+                        AddLine(Stamp(e.time) + "<color=#9AABC4>The asteroid " + (e.flags != 0 ? "has left, mined out" : "has left with its ore") + "</color>");
+                        break;
+                    case SimEventType.AsteroidSpotted:
+                        AddLine(Stamp(e.time) + "<color=#FFD27A><b>" + Metres(e.value) + " asteroid on its way in</b>" +
+                                (e.flags != 0 ? ", and it will pass close to the Earth!" : "") + " [M]</color>");
+                        break;
+                    case SimEventType.MiningStarted:
+                        AddLine(Stamp(e.time) + "<color=#FFD27A>The mining ship has reached the asteroid</color>");
                         break;
                     case SimEventType.RecoveryLaunch:
-                        AddLine(Stamp(e.time) + "<color=#FFD27A>Recovery ship launched for asteroid " + e.id2 + "</color>");
+                        AddLine(Stamp(e.time) + "<color=#FFD27A>Mining ship ordered: it lifts off when its launch window opens</color>");
                         break;
                     case SimEventType.AsteroidRecovered:
-                        AddLine(Stamp(e.time) + "<color=#5CF0AE><b>Asteroid " + e.id + " recovered!</b> +$" + NumberFormatter.Format(e.value) +
-                                (e.flags > 0 ? ", swept " + e.flags + " debris" : "") +
-                                " (passed " + (int)(e.value2 * 6371) + " km away)</color>");
+                        AddLine(Stamp(e.time) + "<color=#5CF0AE><b>The mining ship landed with its ore!</b> +$" + NumberFormatter.Format(e.value) + "</color>");
                         break;
                     case SimEventType.RecoveryMissed:
-                        AddLine(Stamp(e.time) + "<color=#FF9C6B>Recovery ship missed asteroid " + e.id + " and deorbited</color>");
+                        AddLine(Stamp(e.time) + "<color=#FF9C6B>Debris destroyed the mining ship. You can send another</color>");
                         break;
                     case SimEventType.CleanupRevealed:
                         AddLine(Stamp(e.time) + "<color=#FFD27A><b>Debris is becoming a problem in " + ShellName(e.shell) +
@@ -116,6 +120,8 @@ namespace Orbital.UI
                 _text.text = string.Join("\n", _lines, 0, _lineCount);
             }
         }
+
+        private static string Metres(double m) => m < 1000 ? (int)m + " m" : (m / 1000).ToString("0.0") + " km";
 
         private void FlushCoalesced()
         {

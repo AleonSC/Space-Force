@@ -6,11 +6,16 @@ namespace Orbital.Tests
 {
     public class PhysicsTests
     {
-        private static PhysicsConstants K(double j2 = 0) => new PhysicsConstants
+        private static PhysicsConstants K(double j2 = 0)
         {
-            mu = 1.5, earthRadius = 1, reentryRadius = 1.12, j2 = j2, scaleHeight = 0.29, dragStrength = 0.0806,
-            earthRotationPeriod = 120, kmPerSecondPerUnit = 8.7
-        };
+            var k = PhysicsConstants.RealEarth(138);
+            k.j2 = j2;
+            k.reentryRadius = 1.02;
+            k.dragStrength = 2.1e10;
+            return k;
+        }
+
+        private const double Deg = Math.PI / 180;
 
         private static OrbitalElements Orbit(double a, double e, double iDeg, double raan, double argp, double m0, PhysicsConstants k)
         {
@@ -99,25 +104,103 @@ namespace Orbital.Tests
         }
 
         [Test]
-        public void Drag_CircularisesThenReenters_LowFirst_GeoNever()
+        public void Constants_AreTheRealEarth()
+        {
+            var k = PhysicsConstants.RealEarth(138);
+            double real = PhysicsConstants.SiderealDaySeconds / 138; // real seconds per game second
+            double Hours(double r) => OrbitMath.Period(r, k) * real / 3600;
+            double KmS(double r) => OrbitMath.CircularSpeed(r, k) * k.kmPerSecondPerUnit;
+            double Radius(double km) => 1 + km / PhysicsConstants.EarthRadiusKm;
+            Assert.AreEqual(92.4 / 60, Hours(Radius(400)), 0.01, "the ISS goes round in 92 minutes");
+            Assert.AreEqual(7.67, KmS(Radius(400)), 0.01, "at 7.67 km/s");
+            Assert.AreEqual(11.967, Hours(Radius(20182)), 0.01, "GPS: twice a sidereal day");
+            Assert.AreEqual(23.934, Hours(Radius(35786)), 0.01, "GEO: once a sidereal day");
+            Assert.AreEqual(3.07, KmS(Radius(35786)), 0.01);
+            Assert.AreEqual(11.19, Math.Sqrt(2 * k.mu) * k.kmPerSecondPerUnit, 0.02, "escape speed from the surface");
+        }
+
+        [Test]
+        public void SunSynchronousOrbit_TurnsOncePerYear()
+        {
+            var k = PhysicsConstants.RealEarth(138);
+            double DegPerDay(double km, double inc) =>
+                Orbit(1 + km / PhysicsConstants.EarthRadiusKm, 0, inc, 0, 0, 0, k).raanDot * 138 * (86400 / PhysicsConstants.SiderealDaySeconds) / Deg;
+            Assert.AreEqual(360 / 365.24, DegPerDay(765, 98.45), 0.01, "a 765 km orbit at 98.45 degrees keeps up with the Sun");
+            Assert.AreEqual(-5.0, DegPerDay(400, 51.6), 0.05, "the ISS's orbit turns 5 degrees west a day");
+        }
+
+        [Test]
+        public void Atmosphere_MatchesTheReferenceTable()
+        {
+            Assert.AreEqual(3.725e-12, Atmosphere.Density(400), 1e-15);
+            Assert.AreEqual(6.967e-13, Atmosphere.Density(500), 1e-16);
+            Assert.AreEqual(3.019e-15, Atmosphere.Density(1000), 1e-18);
+            for (double km = 101; km < 2100; km += 1)
+                Assert.Less(Atmosphere.Density(km), Atmosphere.Density(km - 1), "thinner with height, at " + km);
+            Assert.AreEqual(0, Atmosphere.Density(20200), "nothing left at GPS height");
+        }
+
+        [Test]
+        public void Drag_LowFirst_GeoNever_AndApoapsisComesDownFirst()
         {
             var k = K();
             double Lifetime(double a, double e)
             {
                 var el = Orbit(a, e, 30, 0, 0, 0, k);
                 double t = 0;
-                while (OrbitMath.ApplyDrag(ref el, t, 0.5, 1, k)) { t += 0.5; if (t > 20000) return double.PositiveInfinity; }
+                while (OrbitMath.ApplyDrag(ref el, t, 0.25, 1, k)) { t += 0.25; if (t > 20000) return double.PositiveInfinity; }
                 return t;
             }
-            double leo = Lifetime(1.9, 0), low = Lifetime(1.6, 0);
-            Assert.Less(low, leo, "lower orbits decay faster");
-            Assert.Less(leo, 600, "LEO debris clears within minutes");
-            Assert.IsTrue(double.IsPositiveInfinity(Lifetime(3.5, 0)), "GEO does not decay");
+            Assert.Less(Lifetime(1.08, 0), Lifetime(1.12, 0) / 2, "lower orbits decay much faster");
+            Assert.Less(Lifetime(1.12, 0), 120, "LEO debris clears within minutes");
+            Assert.IsTrue(double.IsPositiveInfinity(Lifetime(4.17, 0)), "MEO does not decay");
 
-            var ecc = Orbit(2.2, 0.2, 30, 0, 0, 0, k);
+            var ecc = Orbit(1.3, 0.17, 30, 0, 0, 0, k);
             double ra0 = ecc.Apoapsis, rp0 = ecc.Periapsis;
-            for (int s = 0; s < 40; s++) OrbitMath.ApplyDrag(ref ecc, s, 1, 1, k);
-            Assert.Greater(ra0 - ecc.Apoapsis, 5 * (rp0 - ecc.Periapsis), "apoapsis comes down first");
+            for (int s = 0; s < 40; s++) OrbitMath.ApplyDrag(ref ecc, s * 0.1, 0.1, 1, k);
+            Assert.Greater(ra0 - ecc.Apoapsis, 0.01);
+            Assert.Greater(ra0 - ecc.Apoapsis, 10 * (rp0 - ecc.Periapsis), "apoapsis comes down first");
+        }
+
+        [Test]
+        public void DragRates_MatchNumericalIntegration()
+        {
+            // Independent check: fly two orbits with the drag force itself and compare with the orbit-averaged rates.
+            var k = K();
+            k.dragStrength *= 1e-3; // gentle, so the orbit hardly changes while it is averaged
+            foreach (var (a, e) in new[] { (1.09, 0.0), (1.10, 0.02), (1.3, 0.2), (3.0, 0.64) })
+            {
+                var el = Orbit(a, e, 50, 0.3, 0.7, Math.PI, k);
+                el.StateAt(0, k, out Vec3d r, out Vec3d v);
+                Vec3d A(Vec3d p, Vec3d u)
+                {
+                    double d = p.Length;
+                    return p * (-k.mu / (d * d * d)) - u * (0.5 * k.dragStrength * OrbitMath.Density(d) * u.Length);
+                }
+                int n = 40000;
+                double h = 2 * el.Period / n;
+                for (int s = 0; s < n; s++)
+                {
+                    Vec3d a1 = A(r, v), v1 = v;
+                    Vec3d v2 = v + a1 * (h / 2), a2 = A(r + v1 * (h / 2), v2);
+                    Vec3d v3 = v + a2 * (h / 2), a3 = A(r + v2 * (h / 2), v3);
+                    Vec3d v4 = v + a3 * h, a4 = A(r + v3 * h, v4);
+                    r = r + (v1 + v2 * 2 + v3 * 2 + v4) * (h / 6);
+                    v = v + (a1 + a2 * 2 + a3 * 2 + a4) * (h / 6);
+                }
+                var after = OrbitalElements.FromState(r, v, n * h, k);
+                OrbitMath.DragRates(a, e, 1, k, out double da, out double de);
+                Assert.AreEqual(after.a - a, da * n * h, 0.03 * Math.Abs(after.a - a), "size of the orbit, e = " + e);
+                if (e > 0) Assert.AreEqual(after.e - e, de * n * h, 0.05 * Math.Abs(after.e - e), "its shape, e = " + e);
+            }
+        }
+
+        [Test]
+        public void Kepler_SolvesVeryStretchedOrbits()
+        {
+            foreach (double e in new[] { 0.0, 0.5, 0.9, 0.95, 0.98 })
+                for (double E = -3.1; E <= 3.1; E += 0.05)
+                    Assert.AreEqual(E, Kepler.SolveEccentric(E - e * Math.Sin(E), e), 1e-7, "e = " + e);
         }
 
         [Test]
@@ -126,6 +209,8 @@ namespace Orbital.Tests
             var k = K();
             OrbitMath.Hohmann(1.6, 3.5, k, out double dv1, out double dv2, out double time);
             Assert.Greater(dv1, 0); Assert.Greater(dv2, 0);
+            OrbitMath.Hohmann(1 + 300 / PhysicsConstants.EarthRadiusKm, 1 + 35786 / PhysicsConstants.EarthRadiusKm, k, out double up, out double round, out _);
+            Assert.AreEqual(3.89, (up + round) * k.kmPerSecondPerUnit, 0.02, "300 km to GEO takes 3.9 km/s, as in the textbooks");
             var el = Orbit(0.5 * (1.6 + 3.5), (3.5 - 1.6) / (3.5 + 1.6), 28.5, 0, 0, 0, k);
             Assert.AreEqual(1.6, el.PositionAt(0, k).Length, 1e-9);
             Assert.AreEqual(3.5, el.PositionAt(time, k).Length, 1e-9);

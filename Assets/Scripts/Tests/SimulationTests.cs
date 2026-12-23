@@ -67,7 +67,7 @@ namespace Orbital.Tests
             foreach (var o in sim.State.objects) if (o.kind == ObjectKind.Satellite) sat = o;
             Assert.AreEqual(_config.shells[0].ringRadius, sat.orbit.a, 0.03, "inserted at the ring");
             Assert.Less(sat.orbit.e, 1e-6, "circular");
-            Assert.AreEqual(_config.FamilyInclination(1), sat.orbit.i, 1e-6, "in the chosen plane");
+            Assert.AreEqual(_config.FamilyInclination(0, 1), sat.orbit.i, 1e-6, "in the chosen plane");
         }
 
         [Test]
@@ -116,6 +116,66 @@ namespace Orbital.Tests
             double sameRate = same.GetCollisionRate(0);
             var mixed = NewSim(TestConfigs.Default(), s => { s.shells[0].untracked[0] = 150; s.shells[0].untracked[2] = 150; });
             Assert.Greater(mixed.GetCollisionRate(0), sameRate * 1.5, "crossing planes means higher relative speed");
+        }
+
+        [Test]
+        public void Launch_PreviewAndFlightAgree_AndNothingJumps()
+        {
+            // Every band and plane: the satellite goes exactly where the preview said, and no burn moves anything.
+            var sim = NewSim(TestConfigs.Default(), s => s.asteroidTimer = 1e9);
+            var k = sim.Physics;
+            for (int shell = 0; shell < 3; shell++)
+            for (int family = 0; family < 3; family++)
+            {
+                sim.State.launchCooldown = 0;
+                sim.SelectFamily(family);
+                var plan = sim.PlanLaunch(shell, family, sim.State.simTime);
+                Assert.IsTrue(sim.Launch(shell));
+                var l = sim.State.launches[0];
+                Assert.AreEqual(plan.arrivalTime, l.arrivalTime, 1e-9);
+                Assert.Less((sim.ParkingOrbit(l).PositionAt(l.ascentEnd, k) - sim.TransferOrbit(l).PositionAt(l.ascentEnd, k)).Length, 1e-9, "transfer burn");
+                var final = sim.InsertionOrbit(plan, out double trim);
+                Assert.Less((final.PositionAt(l.arrivalTime, k) - sim.TransferOrbit(l).PositionAt(l.arrivalTime, k)).Length, 1e-9, "insertion burn");
+                sim.Advance(l.arrivalTime - sim.State.simTime + 0.15);
+                Assert.AreEqual(0, sim.State.launches.Count);
+                SpaceObject sat = null;
+                foreach (var o in sim.State.objects) if (o.kind == ObjectKind.Satellite) sat = o;
+                double t = sim.State.simTime;
+                Assert.Less((final.PositionAt(t, k) - sat.orbit.PositionAt(t, k)).Length, 1e-9, "flew to where the preview showed");
+                Assert.AreEqual(_config.FamilyInclination(shell, family), sat.orbit.i, 1e-6);
+            }
+        }
+
+        [Test]
+        public void GeostationarySatellites_HoverOverTheirSlots()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => s.asteroidTimer = 1e9);
+            var k = sim.Physics;
+            for (int i = 0; i < 4; i++)
+            {
+                sim.State.launchCooldown = 0;
+                Assert.IsTrue(sim.Launch(2));
+                sim.Advance(20);
+            }
+            sim.Advance(2.5 * _config.earthRotationPeriod);
+            double Longitude(SpaceObject o, double t)
+            {
+                Vec3d p = o.orbit.PositionAt(t, k);
+                return Math.Atan2(p.y, p.x) - k.EarthRotationRate * t;
+            }
+            int sats = 0;
+            double first = 0;
+            foreach (var o in sim.State.objects)
+            {
+                if (o.kind != ObjectKind.Satellite) continue;
+                double t = sim.State.simTime, lon = Longitude(o, t);
+                Assert.Less(o.orbit.e, 1e-6);
+                Assert.Less(o.orbit.i, 1e-6, "over the equator");
+                Assert.AreEqual(0, Kepler.Wrap(Longitude(o, t + 10 * _config.earthRotationPeriod) - lon), 0.002, "still over the same place ten days later");
+                if (sats++ == 0) first = lon;
+                else Assert.Greater(Math.Abs(Kepler.Wrap(lon - first)), 0.01, "each has its own slot");
+            }
+            Assert.AreEqual(4, sats);
         }
 
         [Test]
@@ -267,13 +327,13 @@ namespace Orbital.Tests
         }
 
         [Test]
-        public void DeadSatellite_HoldsOrbit_UnlessDeorbitThrusters_AndCleanupCollectsIt()
+        public void DeadSatellite_SinksToDrag_FasterWithASail_AndCleanupCollectsIt()
         {
             var cfg = TestConfigs.Default();
-            int thrusters = System.Array.FindIndex(cfg.upgrades, u => u.effect == UpgradeEffect.DeorbitThrusters);
+            int sails = System.Array.FindIndex(cfg.upgrades, u => u.effect == UpgradeEffect.DragSails);
             SimulationService Make(bool owned) => NewSim(cfg, s =>
             {
-                if (owned) s.upgrades[thrusters].level = 1;
+                if (owned) s.upgrades[sails].level = 1;
                 s.objects.Add(new SpaceObject { id = 1, kind = ObjectKind.Satellite, shell = 0, mass = 500, radius = 0.008,
                     orbit = new OrbitalElements { a = 1.12, i = 0.5 }, expiry = 1, born = -10 });
                 s.nextId = 10;
@@ -283,21 +343,20 @@ namespace Orbital.Tests
             plain.Advance(1.2);
             Assert.IsTrue(plain.TryGetObject(1, out var dead));
             Assert.AreEqual(ObjectKind.DeadSatellite, dead.kind);
-            double a0 = dead.orbit.a;
-            plain.Advance(20);
+            Assert.AreEqual(1.12, dead.orbit.a, 0.001, "it starts on the orbit it was holding");
+            plain.Advance(8);
             Assert.IsTrue(plain.TryGetObject(1, out dead));
-            Assert.AreEqual(a0, dead.orbit.a, 1e-12, "no drag on a dead satellite without thrusters");
+            double sunk = 1.12 - dead.orbit.a;
+            Assert.Greater(sunk, 0, "nothing holds it up any more");
             Assert.IsTrue(plain.Clean(0), "cleanup can collect it");
             Assert.Less(dead.orbit.Periapsis, cfg.reentryRadius);
             plain.Advance(30);
             Assert.IsFalse(plain.TryGetObject(1, out _), "collected dead satellite reentered");
 
-            var withThrusters = Make(true);
-            withThrusters.Advance(1.2);
-            Assert.IsTrue(withThrusters.TryGetObject(1, out var decaying));
-            a0 = decaying.orbit.a;
-            withThrusters.Advance(5);
-            if (withThrusters.TryGetObject(1, out decaying)) Assert.Less(decaying.orbit.a, a0, "thrusters: it decays");
+            var withSail = Make(true);
+            withSail.Advance(1.2);
+            withSail.Advance(8);
+            if (withSail.TryGetObject(1, out var sailing)) Assert.Greater(1.12 - sailing.orbit.a, 3 * sunk, "a sail brings it down much faster");
         }
 
         [Test]
@@ -312,7 +371,7 @@ namespace Orbital.Tests
                 s.nextId = 10;
             }
             var sim = NewSim(TestConfigs.Default(), Setup);
-            sim.Advance(1.2);
+            sim.Advance(1.1);
             Assert.IsTrue(sim.TryGetObject(2, out var dead));
             Assert.AreEqual(ObjectKind.DeadSatellite, dead.kind);
             Assert.AreEqual(_config.expiredSatelliteDebris, sim.GetUntrackedDebris(0), 0.02, "only the dead bus without a kit sheds debris");
@@ -335,6 +394,21 @@ namespace Orbital.Tests
             sim.SetAutoLaunch(true);
             sim.Advance(1);
             Assert.AreEqual(1, sim.State.shells[0].totalLaunches, "resumes with the countdown it had");
+        }
+
+        [Test]
+        public void AutoLauncher_DoesNotBuySatellitesThatCannotPay()
+        {
+            var cfg = TestConfigs.Default();
+            int index = System.Array.FindIndex(cfg.upgrades, u => u.effect == UpgradeEffect.AutoLauncher);
+            var sim = NewSim(cfg, s => s.upgrades[index].level = 1);
+            Assert.IsTrue(sim.IsLaunchWorthIt(0));
+            sim.Advance(1500);
+            Assert.IsTrue(sim.AutoLaunchHolding || !sim.IsLaunchWorthIt(0), "it stops once the band is full");
+            int sats = sim.GetSatelliteCount(0) + sim.GetInFlightCount(0);
+            Assert.Greater(sats, 5);
+            Assert.Less(sim.GetLaunchCost(0) / 1.09, sim.GetExpectedEarnings(0), "the last one it bought still paid for itself");
+            Assert.IsTrue(sim.CanLaunch(0), "the player can still launch by hand");
         }
 
         [Test]
@@ -412,6 +486,21 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void OfflineReport_IsWhatWasEarned_NeverNegative()
+        {
+            var cfg = TestConfigs.Default();
+            int index = System.Array.FindIndex(cfg.upgrades, u => u.effect == UpgradeEffect.AutoLauncher);
+            var sim = NewSim(cfg, s => { s.money = 5000; s.upgrades[index].level = 1; }); // the auto-launcher spends most of it
+            double earned = sim.State.totalEarned;
+            sim.SimulateOffline(120);
+            var e = sim.Events.Get(sim.Events.Head - 1);
+            Assert.AreEqual(SimEventType.OfflineProgress, e.type);
+            Assert.AreEqual(sim.State.totalEarned - earned, e.value2, 1e-9);
+            Assert.GreaterOrEqual(e.value2, 0);
+            Assert.Less(sim.State.money, 5000 + e.value2, "launches were paid from it");
+        }
+
+        [Test]
         public void NumberFormatter_Suffixes()
         {
             Assert.AreEqual("950", NumberFormatter.Format(950));
@@ -421,34 +510,20 @@ namespace Orbital.Tests
             Assert.AreEqual("123K", NumberFormatter.Format(123456));
         }
 
-        // ------------------------------------------------------------------ asteroids and recovery
+        // ------------------------------------------------------------------ asteroids and mining missions
 
-        /// <summary>An asteroid already in orbit: circular at radius r, inclination inc (degrees), staying a long time.</summary>
-        private static Asteroid AddAsteroid(SimulationService sim, double r, double incDeg, double raan = 1.0)
+        /// <summary>A new game whose first asteroid (from this seed) turns up on the first tick.</summary>
+        private SimulationService SimWithAsteroid(uint seed, Action<GameState> setup = null)
         {
-            var orbit = new OrbitalElements { a = r, e = 0, i = incDeg * Math.PI / 180, raan = raan, argp = 0, m0 = 0, epoch = sim.State.simTime };
-            orbit.UpdateRates(sim.Physics);
-            var a = new Asteroid
+            var sim = NewSim(TestConfigs.Default(), s =>
             {
-                id = sim.State.nextId++, orbit = orbit, arrival = sim.State.simTime, departure = sim.State.simTime + 10000,
-                reward = 1000, entryFactor = 1.6
-            };
-            sim.State.asteroids.Add(a);
-            return a;
-        }
-
-        /// <summary>The player's search: for each parking coast, the best launch time in the next Earth turn.</summary>
-        private static void BestPlan(SimulationService sim, Asteroid a, out double t0, out double coast, out double miss)
-        {
-            double inc = Math.Max(sim.MinRecoveryInclination, Math.Min(sim.MaxRecoveryInclination, a.orbit.i));
-            double now = sim.State.simTime;
-            t0 = now; coast = 0; miss = double.PositiveInfinity;
-            for (int k = 0; k < 12; k++)
-            {
-                double c = sim.ParkingPeriod * k / 12;
-                double t = sim.FindBestLaunchTime(a, inc, a.orbit.a, c, now, now + sim.Config.earthRotationPeriod, 0.5, out double m);
-                if (m < miss) { miss = m; t0 = t; coast = c; }
-            }
+                s.asteroidRngState = seed * 2654435761u | 1;
+                s.asteroidTimer = 0;
+                setup?.Invoke(s);
+            });
+            sim.Tick();
+            sim.State.asteroidTimer = 1e9; // just the one
+            return sim;
         }
 
         private static int CountEvents(SimulationService sim, long from, SimEventType type)
@@ -460,97 +535,168 @@ namespace Orbital.Tests
         }
 
         [Test]
-        public void Asteroids_FallIn_AreCaptured_AndLeave()
+        public void Asteroids_AreRareBigAndFarOut()
         {
-            var config = TestConfigs.Default();
-            config.asteroidStayMin = config.asteroidStayMax = 50;
-            var sim = NewSim(config);
-            long cursor = sim.Events.Head;
-            sim.Advance(1);
-            Assert.AreEqual(1, sim.State.asteroids.Count, "the first asteroid starts falling in at once");
-            var a = sim.State.asteroids[0];
-            Assert.AreEqual(sim.TickInterval + config.asteroidFallTime, a.arrival, 1e-6, "spawned on the first tick");
-            Assert.IsFalse(a.InOrbitAt(sim.State.simTime));
-            Assert.Greater(a.orbit.Periapsis, config.reentryRadius, "captured clear of reentry");
-            Assert.Greater(a.reward, 0);
+            int close = 0;
+            const int N = 400;
+            double smallest = 1e9, biggest = 0;
+            for (uint seed = 1; seed <= N; seed++)
+            {
+                var sim = SimWithAsteroid(seed);
+                Assert.AreEqual(1, sim.State.asteroids.Count);
+                var a = sim.State.asteroids[0];
+                smallest = Math.Min(smallest, a.diameter);
+                biggest = Math.Max(biggest, a.diameter);
+                Assert.Greater(a.orbit.Periapsis, 1.2, "never into the Earth");
+                Assert.Greater(a.orbit.Apoapsis, 9.9);
+                if (a.orbit.Periapsis < _config.shells[2].outerRadius) close++;
+                else Assert.GreaterOrEqual(a.orbit.Periapsis, _config.asteroidOrbitMin - 1e-9, "far beyond GEO");
+                Assert.Greater(a.entryFactor * a.entryFactor * (1 + a.orbit.e), 2, "falls in faster than escape speed: from deep space");
+                UnityEngine.Object.DestroyImmediate(_config);
+            }
+            Assert.Greater(close, 0, "now and then one comes close");
+            Assert.Less(close, N * 0.1);
+            var cfg = TestConfigs.Default();
+            _config = cfg;
+            Assert.GreaterOrEqual(smallest, cfg.asteroidDiameterMin);
+            Assert.Less(smallest, cfg.asteroidDiameterMin * 1.05);
+            Assert.Greater(biggest, cfg.asteroidDiameterMax * 0.5);
+            Assert.GreaterOrEqual(cfg.asteroidIntervalMin, 300, "many minutes apart");
+        }
 
-            sim.Advance(config.asteroidFallTime + 0.2);
-            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.AsteroidCaptured));
+        [Test]
+        public void Asteroid_FallsIn_StaysAWhile_AndLeaves()
+        {
+            var sim = SimWithAsteroid(3);
+            var a = sim.State.asteroids[0];
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.AsteroidSpotted));
+            Assert.IsFalse(a.InOrbitAt(sim.State.simTime));
+            sim.Advance(_config.asteroidFallTime + 0.2);
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.AsteroidCaptured));
             Assert.IsTrue(a.InOrbitAt(sim.State.simTime));
             sim.Advance(a.departure - sim.State.simTime + 0.2);
-            Assert.IsFalse(sim.TryGetAsteroid(a.id, out _), "gone after its stay");
-            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.AsteroidDeparted));
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.AsteroidDeparted));
+            Assert.IsNull(sim.PlanMission(a, MissionPriority.Cheapest), "too late");
+            sim.Advance(_config.asteroidFallTime + 0.2);
+            Assert.IsFalse(sim.TryGetAsteroid(a.id, out _), "out of sight");
         }
 
         [Test]
-        public void Recovery_FlyingThePredictedWindow_RecoversTheAsteroidAndPays()
+        public void Missions_AreFlownByOrbitalMechanics_AndAlwaysMeetTheAsteroid()
         {
-            var sim = NewSim(TestConfigs.Default(), s => { s.asteroidTimer = 1e9; s.shells[0].untracked[0] = 40; }); // no random arrivals
-            var a = AddAsteroid(sim, 1.25, 40);
-            BestPlan(sim, a, out double t0, out double coast, out double miss);
-            Assert.LessOrEqual(miss, sim.CaptureRange(a), "a window exists with the planner's settings");
-
-            double inc = a.orbit.i, cost = sim.GetRecoveryCost(a.orbit.a), money = sim.State.money;
-            long cursor = sim.Events.Head;
-            Assert.IsTrue(sim.LaunchRecovery(a.id, t0, inc, a.orbit.a, coast));
-            Assert.AreEqual(money - cost, sim.State.money, 1e-6);
-            Assert.IsFalse(sim.LaunchRecovery(a.id, t0, inc, a.orbit.a, coast), "one ship per asteroid");
-            Assert.AreEqual(0, sim.GetInFlightCount(0), "recovery ships do not take satellite slots");
-
-            var l = sim.State.launches[0];
-            sim.Advance(sim.RecoveryEnd(l) - sim.State.simTime + 0.5);
-            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.AsteroidRecovered));
-            Assert.IsFalse(sim.TryGetAsteroid(a.id, out _));
-            Assert.AreEqual(0, sim.State.launches.Count);
-            Assert.AreEqual(0, Count(sim, ObjectKind.Rocket), "the ship heads home with its catch");
-            double payout = 0;
-            int swept = 0;
-            for (long c = cursor; c < sim.Events.Head; c++)
+            for (uint seed = 1; seed <= 12; seed++)
             {
-                var e = sim.Events.Get(c);
-                if (e.type == SimEventType.AsteroidRecovered) { payout = e.value; swept = e.flags; }
+                var sim = SimWithAsteroid(seed);
+                var k = sim.Physics;
+                sim.Advance(1 + seed * 23); // some still falling in, some long in orbit
+                var a = sim.State.asteroids[0];
+                foreach (var priority in new[] { MissionPriority.Cheapest, MissionPriority.Fastest })
+                {
+                    var plan = sim.PlanMission(a, priority);
+                    Assert.IsNotNull(plan, "seed " + seed);
+                    var l = plan.flight;
+                    Vec3d pad = sim.SitePosition(l.t0).Normalized;
+                    Assert.Less(Math.Abs(Vec3d.Dot(pad, sim.ParkingOrbit(l).Normal(l.t0))), 0.01, "the pad is under the orbit at lift-off");
+                    Assert.GreaterOrEqual(Math.Sin(l.inclination), Math.Sin(_config.LaunchLatitude) - 1e-6, "an inclination the pad can reach");
+                    Assert.Less((sim.ParkingOrbit(l).PositionAt(l.ascentEnd, k) - sim.TransferOrbit(l).PositionAt(l.ascentEnd, k)).Length, 1e-9, "the burn starts where the coast ends");
+                    Assert.Less((sim.TransferOrbit(l).PositionAt(l.arrivalTime, k) - a.orbit.PositionAt(l.arrivalTime, k)).Length, 1e-6, "they meet, to within metres");
+                    Assert.Greater(l.arrivalTime, a.arrival);
+                    Assert.Less(l.leaveTime, a.departure);
+                    var home = sim.ReturnOrbit(l, a);
+                    Assert.Less((home.PositionAt(l.leaveTime, k) - a.orbit.PositionAt(l.leaveTime, k)).Length, 1e-9);
+                    Assert.AreEqual(_config.reentryRadius, home.PositionAt(l.landTime, k).Length, 1e-6, "comes down when the plan says");
+                }
+                var cheap = sim.PlanMission(a, MissionPriority.Cheapest);
+                var fast = sim.PlanMission(a, MissionPriority.Fastest);
+                Assert.LessOrEqual(cheap.cost, fast.cost * 1.001);
+                Assert.LessOrEqual(fast.flight.landTime, cheap.flight.landTime + 0.01);
+                UnityEngine.Object.DestroyImmediate(_config);
             }
-            Assert.AreEqual(a.reward * sim.SustainabilityMultiplier, payout, 0.05 * a.reward, "pays the reward times the income multiplier");
-            Assert.AreEqual(money - cost + payout, sim.State.money, 1e-3 * money + 1e-6 * money, "payout received (plus a little income)");
-            Assert.GreaterOrEqual(swept, 1, "the catch sweeps debris from the asteroid's band");
+            _config = null;
         }
 
         [Test]
-        public void Recovery_AMiss_DeorbitsTheShip_AndPaysNothing()
+        public void Mission_CostsNow_PaysOnLanding_AndTheAsteroidIsMinedOnce()
         {
-            var sim = NewSim(TestConfigs.Default(), s => s.asteroidTimer = 1e9);
-            var a = AddAsteroid(sim, 3.0, 40);
-            double apogee = 1.5; // nowhere near the asteroid's orbit
-            var plan = sim.PlanRecovery(a.id, sim.State.simTime, a.orbit.i, apogee, 0);
-            Assert.Greater(sim.PredictMiss(plan, a, out _), sim.CaptureRange(a));
+            var sim = SimWithAsteroid(5);
+            var a = sim.State.asteroids[0];
+            var plan = sim.PlanMission(a, MissionPriority.Cheapest);
+            double money = sim.State.money = 1e6, ore = sim.GetOreValue(a);
+            Assert.Greater(ore, 3 * plan.cost, "worth going for");
+            Assert.IsTrue(sim.LaunchMission(plan));
+            Assert.AreEqual(money - plan.cost, sim.State.money, 1e-6);
+            Assert.IsNull(sim.PlanMission(a, MissionPriority.Cheapest), "one ship per asteroid");
+            Assert.AreEqual(0, sim.GetInFlightCount(2), "mining ships do not take satellite slots");
 
-            long cursor = sim.Events.Head;
-            Assert.IsTrue(sim.LaunchRecovery(a.id, sim.State.simTime, a.orbit.i, apogee, 0));
-            var l = sim.State.launches[0];
-            sim.Advance(sim.RecoveryEnd(l) - sim.State.simTime + 0.5);
-            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.RecoveryMissed));
-            Assert.AreEqual(0, CountEvents(sim, cursor, SimEventType.AsteroidRecovered));
-            Assert.IsTrue(sim.TryGetAsteroid(a.id, out _), "the asteroid is still there for another try");
+            var l = plan.flight;
+            sim.Advance(l.arrivalTime - sim.State.simTime + 0.3);
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.MiningStarted));
+            Assert.IsTrue(sim.TryGetObject(l.rocketId, out var ship));
+            double t = sim.State.simTime;
+            ship.orbit.StateAt(t, sim.Physics, out Vec3d p, out Vec3d v);
+            a.orbit.StateAt(t, sim.Physics, out Vec3d q, out Vec3d w);
+            Assert.Less((p - q).Length + (v - w).Length, 1e-9, "flying alongside the asteroid");
+
+            double before = sim.State.money;
+            sim.Advance(l.landTime - sim.State.simTime + 0.2);
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.AsteroidRecovered));
+            Assert.AreEqual(before + ore, sim.State.money, 1e-6, "paid what was promised at launch");
+            Assert.AreEqual(1, sim.State.asteroidsRecovered);
             Assert.AreEqual(0, sim.State.launches.Count);
             Assert.AreEqual(0, Count(sim, ObjectKind.Rocket));
-            sim.Advance(30);
-            Assert.AreEqual(0, CountEvents(sim, cursor, SimEventType.LaunchLost));
-            Assert.GreaterOrEqual(CountEvents(sim, cursor, SimEventType.Reentry), 1, "the ship burns up instead of staying as debris");
+            Assert.IsTrue(a.mined);
+            Assert.IsNull(sim.PlanMission(a, MissionPriority.Cheapest), "no ore left");
         }
 
         [Test]
-        public void Recovery_Coast_MovesTheBurnRoundTheParkingOrbit()
+        public void Ore_GrowsWithSizeAndWithTheCompany()
         {
-            var sim = NewSim(TestConfigs.Default(), s => s.asteroidTimer = 1e9);
-            var a = AddAsteroid(sim, 4.0, 50);
-            double quarter = sim.ParkingPeriod / 4;
-            var direct = sim.PlanRecovery(a.id, 10, a.orbit.i, 4.0, 0);
-            var coasted = sim.PlanRecovery(a.id, 10, a.orbit.i, 4.0, quarter);
-            Assert.AreEqual(direct.ascentEnd + quarter, coasted.ascentEnd, 1e-9);
-            Assert.AreEqual(direct.perigeeU + Math.PI / 2, coasted.perigeeU, 1e-9, "a quarter period = a quarter turn");
-            Assert.AreEqual(direct.raan, coasted.raan, 1e-12, "same plane");
-            var apo = sim.TransferOrbit(coasted);
-            Assert.AreEqual(4.0, apo.Apoapsis, 1e-9);
+            var sim = SimWithAsteroid(5);
+            var a = sim.State.asteroids[0];
+            a.diameter = 500;
+            double small = sim.GetOreValue(a);
+            a.diameter = 5000;
+            Assert.Greater(sim.GetOreValue(a), 3 * small);
+            a.diameter = 500;
+            AddSatellites(sim.State, 20, 1, 4.1644);
+            sim.Advance(0.3);
+            Assert.AreEqual(small * sim.IncomePerSecond / _config.asteroidMinimumIncome, sim.GetOreValue(a), 1e-6 * small);
+        }
+
+        [Test]
+        public void MiningShip_LostToDebris_CanBeReplaced()
+        {
+            var sim = SimWithAsteroid(5);
+            var a = sim.State.asteroids[0];
+            var plan = sim.PlanMission(a, MissionPriority.Fastest);
+            Assert.IsTrue(sim.LaunchMission(plan));
+            sim.Advance(plan.flight.ascentEnd - sim.State.simTime + 0.2);
+            Assert.AreEqual(1, Count(sim, ObjectKind.Rocket));
+            sim.State.shells[0].untracked[0] = sim.State.shells[0].untracked[2] = 1e8; // a wall of debris in LEO
+            sim.Advance(0.5);
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.RecoveryMissed));
+            Assert.AreEqual(0, sim.State.launches.Count);
+            Assert.IsTrue(sim.IsMineable(a), "another ship can be sent");
+        }
+
+        [Test]
+        public void Version3Save_DropsOldAsteroidsAndTheirShips()
+        {
+            var sim = NewSim(TestConfigs.Default(), s =>
+            {
+                s.version = 3;
+                s.asteroids.Add(new Asteroid { id = 5, orbit = new OrbitalElements { a = 2, i = 0.5 }, arrival = -10, departure = 100, entryFactor = 1.5 });
+                s.objects.Add(new SpaceObject { id = 6, kind = ObjectKind.Rocket, orbit = new OrbitalElements { a = 1.5, e = 0.2, i = 0.5 }, launchId = 7 });
+                s.objects.Add(new SpaceObject { id = 8, kind = ObjectKind.DeadSatellite, orbit = new OrbitalElements { a = 1.12, i = 0.5 } });
+                s.launches.Add(new LaunchRecord { id = 7, rocketId = 6, phase = 1, targetAsteroid = 5, apogeeRadius = 2, arrivalTime = 50 });
+                s.nextId = 9;
+            });
+            Assert.AreEqual(GameState.CurrentVersion, sim.State.version);
+            Assert.AreEqual(0, sim.State.asteroids.Count);
+            Assert.AreEqual(0, sim.State.launches.Count);
+            Assert.AreEqual(1, sim.State.objects.Count, "the ship went with it");
+            Assert.AreEqual(1, sim.State.objects[0].ballistic, "dead satellites now feel drag");
+            sim.Advance(5);
         }
 
         // ------------------------------------------------------------------ balance regression
@@ -650,7 +796,7 @@ namespace Orbital.Tests
             sim.State.shells[0].untracked[2] = 100;
             sim.Tick(); // the flux updates on the tick
             Assert.IsFalse(sim.State.shells[0].runaway, "pressure " + sim.GetPressure(0));
-            baseIncome = sim.GetSatelliteCount(0) * cfg.shells[0].incomePerSatellite;
+            baseIncome = sim.GetSatelliteCount(0) * cfg.shells[0].incomePerSatellite; // all in the basic plane
             double risk = sim.GetRisk(0);
             Assert.Greater(risk, cfg.hotRiskStart);
             double premium = sim.GetHotPremium(0);
@@ -703,7 +849,7 @@ namespace Orbital.Tests
             {
                 s.money = 10000;
                 s.objects.Add(new SpaceObject { id = 1, kind = ObjectKind.DeadSatellite, shell = 1, mass = 500, radius = 0.008,
-                    orbit = new OrbitalElements { a = 4.17, i = 0.5 }, born = -10 });
+                    orbit = new OrbitalElements { a = 4.1644, i = 0.5 }, born = -10 });
                 s.nextId = 10;
                 s.shells[1].untracked[0] = 100;
             });
@@ -745,12 +891,32 @@ namespace Orbital.Tests
             }
         }
 
+        [Test]
+        public void PlanesAndPowerModules_RaiseIncome()
+        {
+            var cfg = TestConfigs.Default();
+            var sim = NewSim(cfg, s =>
+            {
+                AddSatellites(s, 3, 1, 4.1644);
+                s.objects[1].family = 2;
+                s.objects[2].mods = (int)(LaunchMod.SolarPanels | LaunchMod.IonDrive);
+            });
+            double one = cfg.shells[1].incomePerSatellite;
+            Assert.AreEqual(one, sim.GetSatelliteIncome(sim.State.objects[0]), 1e-9);
+            Assert.AreEqual(one * cfg.shells[1].PlaneIncome(2), sim.GetSatelliteIncome(sim.State.objects[1]), 1e-9);
+            Assert.Greater(cfg.shells[1].PlaneIncome(2), 1, "the harder plane pays more");
+            Assert.AreEqual(one * (1 + cfg.solarPanelsIncome) * (1 + cfg.ionDriveIncome), sim.GetSatelliteIncome(sim.State.objects[2]), 1e-9);
+            double sum = 0;
+            foreach (var o in sim.State.objects) sum += sim.GetSatelliteIncome(o);
+            Assert.AreEqual(sum, sim.GetShellIncome(1), 1e-9, "the band earns what its satellites earn");
+        }
+
         // ------------------------------------------------------------------ satellite modules
 
         /// <summary>One MEO satellite (no drag, no debris) with the given modules.</summary>
         private static void OneSatellite(GameState s, int mods, double life = 100)
         {
-            var el = new OrbitalElements { a = 4.17, e = 0, i = 0.5, raan = 0, argp = 0, m0 = 0, epoch = 0 };
+            var el = new OrbitalElements { a = 4.1644, e = 0, i = 0.5, raan = 0, argp = 0, m0 = 0, epoch = 0 };
             s.objects.Add(new SpaceObject { id = 1, kind = ObjectKind.Satellite, orbit = el, shell = 1, mass = 500,
                 radius = 0.003, lifespan = life, expiry = life, born = -10, mods = mods });
             s.nextId = 100;

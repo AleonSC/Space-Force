@@ -15,12 +15,7 @@ Controls:
 - **T** (or the speed button): game speed x1, x2, x4, x8.
 - **S** (or TRACKER): satellite tracker, in place of the upgrades panel. Lists every working satellite with the lifespan it has left, and fits or switches its modules (see *Satellite modules*). Click a satellite to watch it up close; click it again (or Esc) to go back.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
-- **M** (or RECOVERY): asteroid recovery planner. Asteroids fall in every minute or so and stay in orbit for a few minutes. Pick one (**Tab**), then shape your recovery ship's flight until the preview's gap turns green (the ship passes inside the capture bubble), and launch (**Enter**). A hit pays the asteroid's reward times the income multiplier (a dirty sky cuts it like all income) and sweeps 25% of the small debris in the asteroid's band; a miss deorbits the ship. Settings (**Shift** = big steps, hold to repeat):
-  - **[ ]** launch time: the site turns with the Earth, so timing sets the orbit plane's orientation and when you arrive.
-  - **; '** inclination (from the site's latitude up to retrograde).
-  - **, .** parking coast: wait in low orbit before the transfer burn, which moves the apogee round the orbit (needed for asteroids on low-inclination orbits).
-  - **- =** apogee: the top of the transfer orbit.
-  - **N** (FIND WINDOW): sets the launch time to the best one in the next Earth turn, for your other settings.
+- **M** (or MINING): asteroid mining. Shows the asteroid (**Tab** for the next one) and two ready-made flights to it, the cheapest and the fastest (**N** swaps). **Enter** (or SEND SHIP) sends the ship. It waits for its launch window, flies there, loads ore and lands with the money; the panel follows it all the way.
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
 - **Date** (top centre): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
 - **V**: mute or unmute sound (remembered).
@@ -30,12 +25,12 @@ Controls:
 - **Sound**: every sound is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
 - **Popups**: `+$x/s` where a satellite starts earning, `-$x/s` where one is lost, `+$x` for an asteroid, `-N debris` while sweeping, and `-$cost` beside the money counter for each spend.
 - **Money counter**: rolls towards the real figure, punches on income, flashes red on spends. A launch you can't afford shakes the button.
-- **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, asteroid catches and runaway.
+- **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, ore landings and runaway.
 - **Danger**: as a band nears runaway, its ring throbs, the edges of the view pulse red and a heartbeat speeds up. Banners warn when a band becomes crowded and again when it nears a cascade.
 - **Milestones**: a "next goal" strip under the date (satellite counts, new bands, money earned, asteroids, clean busy bands). Reaching one plays a fanfare banner. They are cosmetic, with no rewards, so balance is unchanged.
 
 ### Manual editor steps
-- If you made `Assets/Resources/GameConfig.asset` with an earlier version, delete or recreate it (**Tools > Orbital > Create GameConfig Asset**). An old asset keeps the old compressed distances and gravity, which overrides the real-scale defaults.
+- If you made `Assets/Resources/GameConfig.asset` with an earlier version, delete or recreate it (**Tools > Orbital > Create GameConfig Asset**). An old asset keeps the old balance values, which override the new defaults.
 - None for colours, input or player builds: the project switches itself to linear colour space, reads input through whichever system is enabled, and ships its shaders from `Resources`.
 
 ### Look
@@ -47,12 +42,12 @@ Controls:
 ## Layout
 ```
 Assets/Scripts/
-  Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach),
+  Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach), Atmosphere,
                BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
   Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, GameInput, GameState, ShellState,
                SimEvent(Buffer), UpgradeDefinition, SaveSystem, GameController, Bootstrap, ...
   Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Recovery: asteroids,
-               recovery planning, miss prediction, capture; + .Modules: satellite modules, lifespan drain), Modifiers,
+               mining missions; + .Modules: satellite modules, lifespan drain), Modifiers,
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
                LaunchPreview, RecoveryPreview, AsteroidView, Trajectory, WorldSpace, ViewColors
@@ -64,22 +59,30 @@ Assets/Scripts/
 The simulation is authoritative and deterministic. Views only read `State.objects`, `State.launches` and events, and propagate orbits to a smooth render time. Commands go through `GameController`.
 
 ## Physical model
-Units: Earth radii and game seconds. Distances are real proportions; time is compressed (LEO orbit ~10 s, GEO = one 138 s Earth day, so GEO really is geostationary).
-- **Bands** (real altitudes): LEO 130–2,200 km, traffic near 760 km; MEO up to 25,000 km, ring at the GPS altitude of 20,200 km; GEO at 35,786 km. The camera frames whichever band is selected.
+Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, orbit heights, speeds, periods and delta-v are the real ones.
+
+**What is not to scale**, so that a game fits in an evening (all in `GameConfig`):
+- *Time*: 1 game second = 10.4 real minutes (one Earth day = 138 s, an ISS-height orbit = 9 s).
+- *Orbital decay* runs 150,000× faster on top of that (`dragSpeedup`). Its shape is real: which orbits decay first, and how.
+- *Collision sizes* are enlarged (about 20 km for a satellite). With true sizes, collisions would take decades.
+- *Satellite lifespans, the calendar and debris counts* are game values.
+- *Left out*: the pull of the Moon and Sun. The ascent to the parking orbit is a drawn path, not a simulated rocket. Real asteroids are not captured this easily: the braking burn at the start of their orbit is a stand-in.
+
+- **Bands** (real altitudes): LEO 130–2,200 km, traffic near 765 km; MEO up to 25,000 km, ring at the GPS altitude of 20,200 km; GEO at 35,790 km, over the equator for the lowest plane: those satellites hover over one spot. The camera frames whichever band is selected.
 - **Scale on screen**: objects are drawn a few pixels wide wherever they are, like a tracking map, so the real gaps between them show at every zoom. Only the launch cam's target is drawn as a big model.
-- **Collision cross-sections** are still enlarged (about 20 km for a satellite). With true sizes of a few metres, collisions would take decades of real time. This is the one deliberate fudge, and it lives in `GameConfig` (Objects section).
-- **Orbits**: two-body Kepler propagation plus secular J2 (planes precess, apsides rotate).
-- **Drag**: exponential atmosphere up to the top of LEO. The apoapsis drops first, then the whole orbit sinks, and the object reenters. LEO debris decays in minutes. MEO and GEO debris stays forever, as in real life. Spent first stages reenter within seconds; real ones don't reach orbit. Dead satellites hold the orbit they died on (no drag) unless the *Deorbit Thrusters* upgrade was owned when they died; cleanup tech (Clean, nets, tugs, ...) can still push them into reentry.
-- **Planes**: three inclination families: 28°, 53° and polar 98°.
+- **Orbits**: two-body Kepler propagation plus secular J2 (planes precess, apsides rotate) with the real value, so polar LEO is sun-synchronous. Burns only change speed: every flight is one continuous path.
+- **Drag**: the real atmosphere (CIRA-72 density table up to 1,000 km and beyond), averaged round the orbit. The apoapsis drops first, then the whole orbit sinks, and the object reenters. LEO debris decays in minutes. MEO and GEO debris stays forever, as in real life. Spent first stages reenter within seconds; real ones don't reach orbit. Dead satellites sink too; the *Drag Sails* upgrade makes them fall 5 times faster.
+- **Planes**: three inclination families: 28° (0° for GEO), 53° and polar 98°. Harder planes cost more, pay more (up to +15%) and cross more traffic. In GEO the equator pays best.
 - **Tracked objects**: satellites, dead satellites, boosters, upper stages, fairings, fragments and rockets in flight, up to 2500.
 - **Conjunctions**: a 3D grid hash finds tracked-tracked approaches. Contact happens at the closest approach within each tick.
-- **Untracked debris**: small debris is a count per band and family. It hits things through a kinetic-gas flux, `n · σ · v_rel`. Relative speed depends on the angle between planes, so polar debris hits a 28° satellite harder than debris in its own plane.
+- **Untracked debris**: small debris is a count per band and family, spread through LEO but concentrated round the ring in MEO and GEO, where the traffic is. It hits things through a kinetic-gas flux, `n · σ · v_rel`. Relative speed depends on the angle between planes, so polar debris hits a 28° satellite harder than debris in its own plane.
 - **Breakups**: NASA standard breakup model. A hit above 40 J/g is catastrophic. The fragment count follows `0.1 M^0.75 L^-1.71`, fragments get log-normal Δv, and big fragments become tracked objects while small ones join the untracked cloud.
 - **Launches**: they lift off from a 28.5° latitude site on the rotating Earth. Δv depends on the target band and the plane, so polar launches cost more (rocket equation) and the cost is shown on the plane buttons. The flight is:
   - ascent to a parking radius;
+  - a coast in the parking orbit when needed;
   - Hohmann transfer;
   - fairing jettison;
-  - circularization at apogee.
+  - circularization at apogee (for GEO also the turn onto the equator, then one slow lap to reach its slot).
   The first stage and upper stage stay in orbit as real objects.
 - **Launch mods**:
   - *Reusable Booster*: no first stage left in orbit.
@@ -89,11 +92,14 @@ Units: Earth radii and game seconds. Distances are real proportions; time is com
 
   Each add-on button shows its live effect on the selected band (debris per launch, without → with).
 - **Satellite modules** (in the satellite tracker, per satellite, for a whole band, or for new launches). They change the satellite's model, and how fast its lifespan runs down; the factors multiply (`GameConfig`, Satellite modules section):
-  - *Debris Shield*: an energy bubble that stops 60% of debris hits, but burns lifespan 1.5x as fast while it is on. Once fitted it switches on and off for free.
-  - *Solar Panels*: two more pairs of wings, lifespan x0.7 as fast.
-  - *Ion Drive*: fuel tanks and a glowing engine, lifespan x0.8 as fast. All three together (x0.84) more than offset the shield.
+  - *Debris Shield*: an energy bubble that stops 80% of debris hits, but burns lifespan 1.25x as fast while it is on. Once fitted it switches on and off for free.
+  - *Solar Panels*: two more pairs of wings, lifespan x0.7 as fast, +25% income.
+  - *Ion Drive*: fuel tanks and a glowing engine, lifespan x0.8 as fast, +15% income. All three together drain x0.7.
 
-  Fitting costs what the module adds to a launch at that moment (+25%, +30%, +20%). A shield picked for new launches also protects the rocket on its way up.
+  Fitting costs what the module adds to a launch at that moment (+15%, +30%, +20%). A shield picked for new launches also protects the rocket on its way up.
+- **Asteroids**: 300 m to 10 km wide, one every 7–14 minutes, and they stay 10–15 minutes. Nearly all orbit far beyond GEO (at least 57,000 km up); about 1 in 20 swings down among the satellites. Small ones are the most common, as in space.
+- **Mining missions**: the planner tries every meeting time and flies the real thing: lift-off when the pad is under the right plane, a coast, half a transfer orbit that ends exactly at the asteroid, a burn to match its speed, and a burn home. The price follows the rocket equation. Ore pays by asteroid size and by your income at launch, so missions stay worth it all game. Only debris can stop a ship.
+- **Auto-launcher**: skips launches that would not earn back at least twice their price, and shows "full: low profit".
 - **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. *Clean Separation* cuts launch debris and catches fairings for reuse. *Salvage Contracts* refund 25% of all cleanup spending per level and pay a bounty for every object cleanup pulls down (bigger in hot bands).
 - **Risk**: `1 - exp(-hit rate × lifespan)`, the chance that a satellite is lost before it expires.
 - **The core tension: greed vs. sustainability.**
@@ -102,7 +108,7 @@ Units: Earth radii and game seconds. Distances are real proportions; time is com
   - *Near misses*: small debris passing close to a satellite blinks amber and shows as near misses per minute on the band card. About 12 per real hit. Display only: they run on their own random stream and never change the simulation.
 - **Runaway**: Kessler criterion. A band is in runaway when debris-debris collisions alone would double its debris faster than drag and cleanup remove it.
 - **Offline progress**: coarse 1 s steps without tracked conjunctions.
-- **Saves**: version 3. Version 2 saves (compressed space) have their orbits moved to the same relative place in the real-scale bands; flights in progress are dropped. Version 1 saves migrate too.
+- **Saves**: version 4. Older saves lose asteroids and the ships sent to them; everything else carries over. Version 2 saves (compressed space) have their orbits moved to the same relative place in the real-scale bands; flights in progress are dropped. Version 1 saves migrate too.
 
 ## Tools menu
 - **Tools > Orbital > Run Balance Sim**: runs the three scripted strategies (ignore cleanup, clean early, ride the hot zone) headlessly and logs money, debris, risk and runaway timing at 2/5/15/30 minutes, plus PASS/FAIL for each balance target.
@@ -111,7 +117,8 @@ Units: Earth radii and game seconds. Distances are real proportions; time is com
 
 ## Tests
 Window > General > Test Runner > EditMode > Run All.
-- Physics: Kepler, J2, drag and the breakup model.
+- Physics against real reference values: ISS, GPS and GEO periods and speeds, escape speed, sun-synchronous precession, atmosphere density, drag against numerical integration, and the breakup model.
+- Geostationary satellites hovering, launches without jumps, mining missions meeting their asteroid.
 - Launch lifecycle and mods, plane costs, n² collision scaling and inclination-dependent flux.
 - Conjunctions, shields, expiry, v1 migration, save/load and determinism, offline cap.
 - Balance targets: early income, crowding at 5 minutes, dirty LEO runaway at 10–20 minutes, the clean strategy never running away, clean out-earning dirty, and riding the hot zone staying out of runaway within 15% of clean earnings.

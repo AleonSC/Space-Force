@@ -4,22 +4,25 @@ using Orbital.Physics;
 namespace Orbital.Core
 {
     /// <summary>
-    /// A small asteroid captured into Earth orbit: a target for recovery missions. It falls in on a hyperbolic
-    /// path, is captured at <see cref="arrival"/> (the periapsis of that path, which is where its <see cref="orbit"/>
-    /// starts) and leaves again at <see cref="departure"/>. Recovering it pays <see cref="reward"/>.
-    /// Not a tracked object: it does not collide with debris and only recovery ships interact with it.
+    /// An asteroid visiting the Earth. It falls in from deep space on a hyperbola and brakes into <see cref="orbit"/> at
+    /// that path's lowest point (<see cref="arrival"/>), usually far beyond GEO. At <see cref="departure"/> it speeds up
+    /// again and flies off. While it is in orbit a mining ship can meet it and bring back ore, once.
+    /// Not a tracked object: nothing collides with it.
     /// </summary>
     [Serializable]
     public class Asteroid
     {
         public int id;
         public OrbitalElements orbit;
-        /// <summary>Capture time: before it the asteroid is still falling in and cannot be met.</summary>
+        /// <summary>Diameter in metres.</summary>
+        public double diameter;
+        /// <summary>When it brakes into orbit, and when it leaves again.</summary>
         public double arrival;
         public double departure;
-        public double reward;
-        /// <summary>Entry speed as a multiple of the orbit's speed at capture (for the fall-in animation, > sqrt 2).</summary>
+        /// <summary>Speed on the hyperbola as a multiple of the orbit's speed, where the two meet.</summary>
         public double entryFactor;
+        /// <summary>A mining ship has taken its ore: there is nothing left to go for.</summary>
+        public bool mined;
 
         public bool InOrbitAt(double t) => t >= arrival && t < departure;
     }

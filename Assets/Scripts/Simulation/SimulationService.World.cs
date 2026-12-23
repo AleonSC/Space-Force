@@ -8,7 +8,7 @@ namespace Orbital.Simulation
     /// <summary>The physical world: tracked objects, launches, the untracked debris field and collisions.</summary>
     public sealed partial class SimulationService
     {
-        /// <summary>Separation-spring push on the first stage (velocity units).</summary>
+        /// <summary>Speed a spent stage backs away with (velocity units, 100 m/s).</summary>
         public const double StagePush = 0.01;
 
         /// <summary>Target periapsis of deorbit burns: inside the reentry radius, above the ground.</summary>
@@ -22,9 +22,10 @@ namespace Orbital.Simulation
         private BreakupParams _bp;
         private readonly Func<double> _rand;
         private int _familyCount;
-        private double[,] _relSpeed;   // mean relative-speed factor between inclination families
-        private double _meanRelSpeed;  // average over all family pairs
+        private double[][,] _relSpeed;   // [shell][f, g]: mean relative-speed factor between inclination families
+        private double[] _meanRelSpeed;  // [shell]: average over all family pairs
 
+        private double[] _incomeWeight = Array.Empty<double>(); // satellites weighted by what their plane and modules earn
         private int[] _satellites = Array.Empty<int>(), _inFlight = Array.Empty<int>(), _trackedDebris = Array.Empty<int>();
         private double[] _shellSpeed = Array.Empty<double>();
         /// <summary>Expected near misses per second across each shell's satellites, from the last tick.</summary>
@@ -47,17 +48,23 @@ namespace Orbital.Simulation
             _k = Config.Physics;
             _bp = Config.Breakup;
             _familyCount = Config.FamilyCount;
-            _relSpeed = new double[_familyCount, _familyCount];
-            double sum = 0;
-            for (int f = 0; f < _familyCount; f++)
-            for (int g = 0; g < _familyCount; g++)
-            {
-                _relSpeed[f, g] = OrbitMath.MeanRelativeSpeedFactor(Config.FamilyInclination(f), Config.FamilyInclination(g), Config.relativeSpeedFloor);
-                sum += _relSpeed[f, g];
-            }
-            _meanRelSpeed = sum / (_familyCount * _familyCount);
-
             int n = State.shells.Length;
+            _relSpeed = new double[n][,];
+            _meanRelSpeed = new double[n];
+            for (int s = 0; s < n; s++)
+            {
+                var rel = _relSpeed[s] = new double[_familyCount, _familyCount];
+                double sum = 0;
+                for (int f = 0; f < _familyCount; f++)
+                for (int g = 0; g < _familyCount; g++)
+                {
+                    rel[f, g] = OrbitMath.MeanRelativeSpeedFactor(Config.FamilyInclination(s, f), Config.FamilyInclination(s, g), Config.relativeSpeedFloor);
+                    sum += rel[f, g];
+                }
+                _meanRelSpeed[s] = sum / (_familyCount * _familyCount);
+            }
+
+            _incomeWeight = new double[n];
             _satellites = new int[n];
             _closeCallRate = new double[n];
             _inFlight = new int[n];
@@ -68,6 +75,7 @@ namespace Orbital.Simulation
 
             if (State.version < 2) MigrateFromVersion1();
             else if (State.version < 3) MigrateFromVersion2();
+            else if (State.version < 4) MigrateFromVersion3();
 
             int maxId = 0;
             foreach (var o in State.objects) maxId = Math.Max(maxId, o.id);
@@ -82,6 +90,25 @@ namespace Orbital.Simulation
                 _pos[i] = _prev[i] = State.objects[i].orbit.PositionAt(State.simTime, _k);
             }
             UpdateFlux();
+        }
+
+        /// <summary>Version-3 saves: asteroids were small and close by, with ships steered by hand. They are dropped (the
+        /// ship's price is lost), and the next asteroid is a new one.</summary>
+        private void MigrateFromVersion3()
+        {
+            foreach (var l in State.launches)
+                if (l.IsRecovery) State.objects.RemoveAll(o => o.id == l.rocketId);
+            State.launches.RemoveAll(l => l.IsRecovery);
+            foreach (var o in State.objects)
+                if (o.kind == ObjectKind.DeadSatellite && o.ballistic <= 0) o.ballistic = 1; // dead satellites used to ignore drag
+            DropAsteroids();
+            State.version = GameState.CurrentVersion;
+        }
+
+        private void DropAsteroids()
+        {
+            State.asteroids.Clear();
+            State.asteroidTimer = Config.asteroidFirstArrival;
         }
 
         // Version-2 saves used compressed distances: Earth 1, reentry 1.12, rings 1.9 / 2.5 / 3.5, band edges 2.2 / 3.0 / 6.0.
@@ -105,6 +132,7 @@ namespace Orbital.Simulation
                 o.shell = BandOf(o.orbit.a);
             }
             State.launches.Clear();
+            DropAsteroids();
             State.version = GameState.CurrentVersion;
         }
 
@@ -127,7 +155,7 @@ namespace Orbital.Simulation
                 for (int k = 0; k < sh.satelliteExpiry.Count; k++)
                 {
                     int family = k % _familyCount;
-                    var el = CircularOrbit(Config.shells[s].ringRadius, Config.FamilyInclination(family),
+                    var el = CircularOrbit(Config.shells[s].ringRadius, Config.FamilyInclination(s, family),
                         _rand() * Math.PI * 2, _rand() * Math.PI * 2, State.simTime);
                     var o = NewObject(ObjectKind.Satellite, el, s, family);
                     o.mods = k < sh.satelliteMods.Count ? sh.satelliteMods[k] : 0;
@@ -139,6 +167,7 @@ namespace Orbital.Simulation
                 sh.satelliteExpiry.Clear();
                 sh.satelliteMods.Clear();
             }
+            DropAsteroids();
             State.version = GameState.CurrentVersion;
         }
 
@@ -153,13 +182,14 @@ namespace Orbital.Simulation
             return shells.Length - 1;
         }
 
-        public int FamilyOf(double inclination)
+        /// <summary>Plane family nearest to an inclination, for debris in <paramref name="shell"/>.</summary>
+        public int FamilyOf(int shell, double inclination)
         {
             int best = 0;
             double bestD = double.MaxValue;
             for (int f = 0; f < _familyCount; f++)
             {
-                double d = Math.Abs(Config.FamilyInclination(f) - inclination);
+                double d = Math.Abs(Config.FamilyInclination(shell, f) - inclination);
                 if (d < bestD) { bestD = d; best = f; }
             }
             return best;
@@ -180,23 +210,74 @@ namespace Orbital.Simulation
         /// </summary>
         public LaunchRecord PlanLaunch(int shell, int family, double t0)
         {
-            double inc = Config.FamilyInclination(family);
-            double lat = Config.LaunchLatitude;
-            OrbitMath.LaunchPlane(lat, OrbitMath.SiteLongitude(0, t0, _k), inc, out double raan, out double u0);
-            OrbitMath.Hohmann(Config.parkingRadius, Config.shells[shell].ringRadius, _k, out _, out _, out double transfer);
-            double ascentEnd = t0 + Config.ascentTime;
-            return new LaunchRecord
+            var sc = Config.shells[shell];
+            double inc = Config.LaunchInclination(family);
+            OrbitMath.LaunchPlane(Config.LaunchLatitude, OrbitMath.SiteLongitude(0, t0, _k), inc, out double raan, out double u0);
+            var l = new LaunchRecord
             {
-                shell = shell, family = family, mods = State.launchMods, t0 = t0, ascentEnd = ascentEnd,
-                fairingTime = ascentEnd + transfer * Config.fairingJettisonAt, arrivalTime = ascentEnd + transfer,
-                raan = raan, inclination = inc, perigeeU = u0 + AscentDownrange
+                shell = shell, family = family, mods = State.launchMods, t0 = t0, raan = raan, inclination = inc,
+                perigeeU = u0 + AscentDownrange, equatorial = Config.IsEquatorial(shell, family),
+                // Each satellite gets its own altitude slot; the next launch's is known in advance.
+                apogeeRadius = sc.ringRadius + (Slot(State.nextId, 1) - 0.5) * sc.slotSpread
             };
+            if (l.equatorial)
+            {
+                // Geostationary: burn where the parking orbit crosses the equator, so the apogee is over the equator
+                // too and one burn there can both round the orbit and turn its plane. Either crossing will do; the
+                // satellite then drifts up to 55 degrees along the ring to its own slot.
+                var transfer = TransferOrbit(l);
+                double lead = transfer.argpDot * Math.PI / transfer.meanMotion; // the apsides turn a little on the way up
+                double node = Math.PI * Math.Ceiling((l.perigeeU + lead) / Math.PI);
+                if (Slot(State.nextId, 2) < 0.5) node += Math.PI;
+                CoastTo(l, node - lead);
+                l.drift = (Slot(State.nextId, 3) * 2 - 1) * MaxGeoDrift;
+            }
+            Schedule(l);
+            return l;
         }
 
-        /// <summary>The transfer orbit of a planned or active launch (perigee at main-engine cut-off).</summary>
+        /// <summary>Furthest a new geostationary satellite drifts from where it arrived (radians).</summary>
+        private const double MaxGeoDrift = 55 * Math.PI / 180;
+
+        /// <summary>A repeatable number in 0..1 for launch <paramref name="id"/>, so the preview and the launch agree.</summary>
+        private static double Slot(int id, int salt)
+        {
+            uint x = (uint)id * 2654435761u ^ (uint)salt * 40503u;
+            x ^= x >> 15; x *= 2246822519u; x ^= x >> 13; x *= 3266489917u; x ^= x >> 16;
+            return x / 4294967296.0;
+        }
+
+        /// <summary>The parking orbit's elements for a launch: circular, passing its transfer burn at cut-off.</summary>
+        public OrbitalElements ParkingOrbit(LaunchRecord l)
+        {
+            var el = new OrbitalElements { a = Config.parkingRadius, i = l.inclination, raan = l.raan, m0 = l.perigeeU, epoch = l.ascentEnd };
+            el.UpdateRates(_k);
+            return el;
+        }
+
+        /// <summary>Lets a planned launch coast round its parking orbit until its burn is at argument of latitude
+        /// <paramref name="u"/> (its node drifts meanwhile, as the Earth's bulge makes it).</summary>
+        private void CoastTo(LaunchRecord l, double u)
+        {
+            var parking = ParkingOrbit(l);
+            l.coast = (u - l.perigeeU) / (parking.meanMotion + parking.argpDot);
+            l.perigeeU = u;
+            l.raan += parking.raanDot * l.coast;
+        }
+
+        /// <summary>Fills in a planned launch's times from its lift-off, coast and transfer orbit.</summary>
+        private void Schedule(LaunchRecord l)
+        {
+            l.ascentEnd = l.t0 + Config.ascentTime + l.coast;
+            double transfer = Math.PI / TransferOrbit(l).meanMotion;
+            l.fairingTime = l.ascentEnd + transfer * Config.fairingJettisonAt;
+            l.arrivalTime = l.ascentEnd + transfer;
+        }
+
+        /// <summary>The transfer orbit of a planned or active launch (perigee at the transfer burn).</summary>
         public OrbitalElements TransferOrbit(LaunchRecord l)
         {
-            double rp = Config.parkingRadius, ra = l.IsRecovery ? l.apogeeRadius : Config.shells[l.shell].ringRadius;
+            double rp = Config.parkingRadius, ra = l.apogeeRadius > 0 ? l.apogeeRadius : Config.shells[l.shell].ringRadius;
             var el = new OrbitalElements
             {
                 a = 0.5 * (rp + ra), e = (ra - rp) / (ra + rp), i = l.inclination, raan = l.raan,
@@ -204,6 +285,38 @@ namespace Orbital.Simulation
             };
             el.UpdateRates(_k);
             return el;
+        }
+
+        /// <summary>
+        /// The satellite's orbit right after the burn at apogee, and the time of the last trim onto its ring (0 if it
+        /// is there already). Geostationary satellites first fly one turn on a slightly longer or shorter orbit, which
+        /// moves them along the ring to their slot.
+        /// </summary>
+        public OrbitalElements InsertionOrbit(LaunchRecord l, out double trimAt)
+        {
+            var transfer = TransferOrbit(l);
+            transfer.StateAt(l.arrivalTime, _k, out Vec3d p, out _);
+            double r = p.Length;
+            Vec3d normal = l.equatorial ? new Vec3d(0, 0, 1) : transfer.Normal(l.arrivalTime);
+            Vec3d along = Vec3d.Cross(normal, p).Normalized;
+            trimAt = 0;
+            double a = r;
+            if (l.drift != 0)
+            {
+                // One turn of the drift orbit takes less than a day to move east, more to move west.
+                a = r * Math.Pow(1 - l.drift / (2 * Math.PI), 2.0 / 3.0);
+            }
+            var el = OrbitalElements.FromState(p, along * OrbitMath.VisViva(r, a, _k), l.arrivalTime, _k);
+            if (l.drift != 0) trimAt = l.arrivalTime + el.Period;
+            return el;
+        }
+
+        /// <summary>The circular orbit an object would be on after a burn that makes its orbit round, right where it is.</summary>
+        private OrbitalElements Circularised(in OrbitalElements el, double t)
+        {
+            el.StateAt(t, _k, out Vec3d p, out Vec3d v);
+            Vec3d along = Vec3d.Cross(Vec3d.Cross(p, v), p).Normalized;
+            return OrbitalElements.FromState(p, along * OrbitMath.CircularSpeed(p.Length, _k), t, _k);
         }
 
         /// <summary>Launch site position at time t (it rotates with the Earth).</summary>
@@ -231,7 +344,7 @@ namespace Orbital.Simulation
             }
             _deadCount = 0;
 
-            StepAsteroids(now, dt);
+            StepAsteroids(now);
             AdvanceLaunches(now, dt);
             DragAndLifetimes(now, dt);
             UpdateFlux();
@@ -313,7 +426,7 @@ namespace Orbital.Simulation
                 }
                 if (l.IsRecovery)
                 {
-                    if (l.phase >= 1 && StepRecovery(l, ri, now, dt)) launches.RemoveAt(k--);
+                    if (l.phase >= 1 && StepRecovery(l, ri, now)) launches.RemoveAt(k--);
                     continue;
                 }
                 if (l.phase >= 1 && now >= l.arrivalTime)
@@ -324,18 +437,12 @@ namespace Orbital.Simulation
             }
         }
 
-        /// <summary>Circularisation at apogee: the payload becomes a satellite, the upper stage is left behind.</summary>
+        /// <summary>The burn at apogee: the payload becomes a satellite, the upper stage is left behind.</summary>
         private void Arrive(LaunchRecord l, int ri, double now)
         {
             var r = State.objects[ri];
-            r.orbit.StateAt(now, _k, out Vec3d p, out _);
-            Vec3d normal = r.orbit.Normal(now);
-            double radius = Config.shells[l.shell].ringRadius + (_rand() - 0.5) * 0.04;
-            Vec3d pos = p.Normalized * radius;
-            Vec3d vCirc = Vec3d.Cross(normal, pos.Normalized) * OrbitMath.CircularSpeed(radius, _k);
-
             r.kind = ObjectKind.Satellite;
-            r.orbit = OrbitalElements.FromState(pos, vCirc, now, _k);
+            r.orbit = InsertionOrbit(l, out r.stationAt);
             r.mass = Config.satelliteMass;
             r.radius = Config.satelliteRadius;
             r.ballistic = 1;
@@ -343,6 +450,7 @@ namespace Orbital.Simulation
             r.lifespan = GetSatelliteLifespan(l.shell, l.mods);
             r.expiry = now + r.lifespan;
             r.born = now;
+            r.orbit.StateAt(now, _k, out Vec3d pos, out Vec3d vel);
             _pos[ri] = _prev[ri] = pos;
 
             // Rideshare: the dispenser releases the other smallsats a little ahead and behind on the same ring.
@@ -350,10 +458,10 @@ namespace Orbital.Simulation
             for (int k = 1; k <= extra; k++)
             {
                 double angle = 0.012 * ((k + 1) / 2) * (k % 2 == 1 ? 1 : -1);
-                Vec3d along = Vec3d.Cross(normal, pos);
-                Vec3d p2 = pos * Math.Cos(angle) + along * Math.Sin(angle);
-                Vec3d v2 = Vec3d.Cross(normal, p2.Normalized) * OrbitMath.CircularSpeed(radius, _k);
-                var sat = NewObject(ObjectKind.Satellite, OrbitalElements.FromState(p2, v2, now, _k), l.shell, l.family);
+                var orbit = r.orbit;
+                orbit.m0 += angle;
+                var sat = NewObject(ObjectKind.Satellite, orbit, l.shell, l.family);
+                if (r.stationAt > 0) sat.stationAt = r.stationAt - angle / orbit.meanMotion;
                 sat.mods = l.mods;
                 sat.mass = Config.satelliteMass;
                 sat.radius = Config.satelliteRadius;
@@ -367,8 +475,9 @@ namespace Orbital.Simulation
             int upperId = 0;
             if (!LaunchMods.Has(l.mods, LaunchMod.StageDisposal))
             {
+                // It backs away with a small braking burn before it is shut down.
                 var upper = NewObject(ObjectKind.UpperStage,
-                    OrbitalElements.FromState(pos, vCirc * 0.985 - pos.Normalized * 0.02, now, _k), l.shell, l.family);
+                    OrbitalElements.FromState(pos, vel - vel.Normalized * StagePush, now, _k), l.shell, l.family);
                 AddObject(upper, now);
                 upperId = upper.id;
             }
@@ -389,13 +498,18 @@ namespace Orbital.Simulation
                 {
                     double drain = GetDrain(o);
                     if (drain != 1) o.expiry += (1 - drain) * dt; // a shield burns life faster, solar and ion slower
+                    if (o.stationAt > 0 && now >= o.stationAt)
+                    {
+                        o.orbit = Circularised(o.orbit, o.stationAt); // on station: the last trim
+                        o.stationAt = 0;
+                    }
                     if (now >= o.expiry) Expire(i, o);
                     continue; // operational satellites station-keep against drag
                 }
                 if (o.kind == ObjectKind.Rocket) continue;
-                if (o.orbit.Periapsis < OrbitMath.AtmosphereTop(_k))
+                if (o.orbit.Periapsis < OrbitMath.AtmosphereTop)
                 {
-                    // A periapsis inside the reentry radius means it burns up on its way down to that periapsis,
+                    // Once the periapsis is inside the reentry radius the object flies down to it and burns up there,
                     // not instantly, so the descent stays visible.
                     if (!OrbitMath.ApplyDrag(ref o.orbit, now, dt, o.ballistic, _k) &&
                         (o.orbit.Apoapsis < Config.reentryRadius || o.orbit.PositionAt(now + dt, _k).Length < Config.reentryRadius))
@@ -420,8 +534,9 @@ namespace Orbital.Simulation
                 return;
             }
             o.kind = ObjectKind.DeadSatellite;
-            // A dead bus keeps the stable orbit it was holding; only deorbit thrusters let drag take it down.
-            o.ballistic = Mods.deorbitThrusters ? 1 : 0;
+            o.stationAt = 0;
+            // Nothing holds it up any more: drag takes it down, much faster with a drag sail.
+            o.ballistic = Mods.dragSails ? Config.dragSailBallistic : 1;
             AddUntracked(o.shell, o.family, Config.expiredSatelliteDebris);
             Push(SimEventType.SatelliteExpired, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
         }
@@ -539,11 +654,12 @@ namespace Orbital.Simulation
             for (int s = 0; s < State.shells.Length; s++)
             {
                 var u = State.shells[s].untracked;
-                double k = _shellSpeed[s] / Config.shells[s].Volume;
+                double k = _shellSpeed[s] / Config.shells[s].DebrisVolume;
+                var rel = _relSpeed[s];
                 for (int f = 0; f < _familyCount; f++)
                 {
                     double sum = 0;
-                    for (int g = 0; g < _familyCount; g++) sum += u[g] * _relSpeed[f, g];
+                    for (int g = 0; g < _familyCount; g++) sum += u[g] * rel[f, g];
                     _fluxPerArea[s, f] = sum * k;
                 }
             }
@@ -560,7 +676,9 @@ namespace Orbital.Simulation
                 if (_dead[i]) continue;
                 var o = list[i];
                 if (o.born >= now) continue;
-                int s = BandOf(_pos[i].Length);
+                double r = _pos[i].Length;
+                int s = BandOf(r);
+                if (r < Config.shells[s].DebrisInner || r > Config.shells[s].DebrisOuter) continue; // clear of the band's debris
                 double sigma = CrossSection(o.radius);
                 if (o.kind == ObjectKind.Satellite) sigma /= Mods.capacityMultiplier;
                 double lambda = _fluxPerArea[s, o.family] * sigma;
@@ -581,7 +699,7 @@ namespace Orbital.Simulation
                 int g = PickImpactorFamily(s, o.family);
                 var u = State.shells[s].untracked;
                 u[g] = Math.Max(0, u[g] - 1);
-                double vrel = _shellSpeed[s] * _relSpeed[o.family, g];
+                double vrel = _shellSpeed[s] * _relSpeed[s][o.family, g];
 
                 if (o.kind == ObjectKind.Satellite || o.kind == ObjectKind.Rocket)
                 {
@@ -616,12 +734,13 @@ namespace Orbital.Simulation
         private int PickImpactorFamily(int shell, int f)
         {
             var u = State.shells[shell].untracked;
+            var rel = _relSpeed[shell];
             double total = 0;
-            for (int g = 0; g < _familyCount; g++) total += u[g] * _relSpeed[f, g];
+            for (int g = 0; g < _familyCount; g++) total += u[g] * rel[f, g];
             double pick = _rand() * total;
             for (int g = 0; g < _familyCount; g++)
             {
-                pick -= u[g] * _relSpeed[f, g];
+                pick -= u[g] * rel[f, g];
                 if (pick <= 0) return g;
             }
             return _familyCount - 1;
@@ -648,9 +767,17 @@ namespace Orbital.Simulation
             {
                 case ObjectKind.Satellite:
                     State.shells[o.shell].satellitesLost++;
-                    Push(SimEventType.SatelliteDestroyed, o.shell, fragments, 0, o.mods, o.id, otherId, where);
+                    Push(SimEventType.SatelliteDestroyed, o.shell, fragments, o.family, o.mods, o.id, otherId, where);
                     break;
                 case ObjectKind.Rocket:
+                    var flight = State.launches.Find(l => l.rocketId == o.id);
+                    if (flight != null && flight.IsRecovery)
+                    {
+                        // Its ore goes down with it, so the asteroid can be tried again.
+                        if (TryGetAsteroid(flight.targetAsteroid, out var rock)) rock.mined = false;
+                        Push(SimEventType.RecoveryMissed, BandOf(where.Length), fragments, 0, o.mods, flight.targetAsteroid, o.launchId, where);
+                        break;
+                    }
                     State.shells[o.shell].launchFailures++;
                     Push(SimEventType.LaunchLost, o.shell, fragments, 0, o.mods, o.launchId, o.id, where);
                     break;
@@ -681,8 +808,8 @@ namespace Orbital.Simulation
                 budget -= mass;
                 Vec3d vel = parentVel + BreakupModel.RandomDirection(_rand) * BreakupModel.SampleDeltaV(L, _k, _bp, _rand);
                 var el = OrbitalElements.FromState(where, vel, now, _k);
-                if (el.e >= 0.95 || el.a <= 0 || el.Periapsis < Config.reentryRadius) { overflow++; continue; }
-                var frag = NewObject(ObjectKind.Fragment, el, BandOf(el.a), FamilyOf(el.i));
+                if (el.a <= 0 || el.e > OrbitalElements.MaxEccentricity) continue; // thrown clear of the Earth
+                var frag = NewObject(ObjectKind.Fragment, el, BandOf(el.a), FamilyOf(BandOf(el.a), el.i));
                 frag.mass = mass;
                 frag.size = L;
                 frag.radius = Config.fragmentRadius * Math.Min(2, Math.Max(0.7, L / Config.trackedFragmentSize));
@@ -717,15 +844,15 @@ namespace Orbital.Simulation
         {
             var u = State.shells[s].untracked;
             double sigma = Math.PI * 4 * Config.smallDebrisRadius * Config.smallDebrisRadius;
-            double k = sigma * _shellSpeed[s] / Config.shells[s].Volume;
+            double k = sigma * _shellSpeed[s] / Config.shells[s].DebrisVolume;
+            var rel = _relSpeed[s];
             double sum = 0;
             for (int f = 0; f < _familyCount; f++)
-            for (int g = 0; g < _familyCount; g++) sum += u[f] * u[g] * _relSpeed[f, g];
+            for (int g = 0; g < _familyCount; g++) sum += u[f] * u[g] * rel[f, g];
             return 0.5 * sum * k;
         }
 
-        private double DragRemovalRate(int s) =>
-            OrbitMath.BandDragRemovalRate(Config.shells[s].ringRadius, Config.shells[s].Thickness, 1, _k);
+        private double DragRemovalRate(int s) => Config.shells[s].debrisDecayTime > 0 ? 1 / Config.shells[s].debrisDecayTime : 0;
 
         private void UntrackedDynamics(int s, double now, double dt)
         {
@@ -757,7 +884,7 @@ namespace Orbital.Simulation
             if (count > Config.maxCollisionsPerTick) count = Config.maxCollisionsPerTick;
             for (int c = 0; c < count; c++)
             {
-                PickPair(u, out int f, out int g);
+                PickPair(s, u, out int f, out int g);
                 if (u[f] < 1 || u[g] < 1) break;
                 u[f] -= 1;
                 u[g] -= 1;
@@ -768,20 +895,21 @@ namespace Orbital.Simulation
                 // Representative position: a random point on the shell's orbit sphere in family f's plane.
                 double raan = _rand() * Math.PI * 2, arg = _rand() * Math.PI * 2;
                 Push(SimEventType.DebrisCollision, s, made, 0, f, 0, 0,
-                    OrbitMath.PlanePoint(raan, Config.FamilyInclination(f), arg, Config.shells[s].ringRadius));
+                    OrbitMath.PlanePoint(raan, Config.FamilyInclination(s, f), arg, Config.shells[s].ringRadius));
             }
         }
 
-        private void PickPair(double[] u, out int f, out int g)
+        private void PickPair(int shell, double[] u, out int f, out int g)
         {
+            var rel = _relSpeed[shell];
             double total = 0;
             for (int a = 0; a < _familyCount; a++)
-            for (int b = 0; b < _familyCount; b++) total += u[a] * u[b] * _relSpeed[a, b];
+            for (int b = 0; b < _familyCount; b++) total += u[a] * u[b] * rel[a, b];
             double pick = _rand() * total;
             for (int a = 0; a < _familyCount; a++)
             for (int b = 0; b < _familyCount; b++)
             {
-                pick -= u[a] * u[b] * _relSpeed[a, b];
+                pick -= u[a] * u[b] * rel[a, b];
                 if (pick <= 0) { f = a; g = b; return; }
             }
             f = g = _familyCount - 1;
@@ -967,9 +1095,14 @@ namespace Orbital.Simulation
             Array.Clear(_satellites, 0, _satellites.Length);
             Array.Clear(_inFlight, 0, _inFlight.Length);
             Array.Clear(_trackedDebris, 0, _trackedDebris.Length);
+            Array.Clear(_incomeWeight, 0, _incomeWeight.Length);
             foreach (var o in State.objects)
             {
-                if (o.kind == ObjectKind.Satellite) _satellites[o.shell]++;
+                if (o.kind == ObjectKind.Satellite)
+                {
+                    _satellites[o.shell]++;
+                    _incomeWeight[o.shell] += GetIncomeFactor(o.shell, o.family, o.mods);
+                }
                 else if (o.kind != ObjectKind.Rocket) _trackedDebris[o.shell]++;
             }
             foreach (var l in State.launches)

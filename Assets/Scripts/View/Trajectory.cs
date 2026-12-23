@@ -21,19 +21,17 @@ namespace Orbital.View
         public static Vector3 Ascent(SimulationService sim, LaunchRecord l, double t, out Vector3 direction)
         {
             double poweredEnd = l.ascentEnd - l.coast;
-            double period = sim.ParkingPeriod;
-            double coastStartU = l.perigeeU - l.coast * 2 * System.Math.PI / period;
-            double parking = sim.Config.parkingRadius;
+            var parking = sim.ParkingOrbit(l);
             if (l.coast > 0 && t > poweredEnd)
             {
-                double u = coastStartU + 2 * System.Math.PI * (System.Math.Min(t, l.ascentEnd) - poweredEnd) / period;
-                direction = WorldSpace.ToUnity(OrbitMath.PlaneDirection(l.raan, l.inclination, u)).normalized;
-                return WorldSpace.ToUnity(OrbitMath.PlanePoint(l.raan, l.inclination, u, parking));
+                parking.StateAt(System.Math.Min(t, l.ascentEnd), sim.Physics, out Vec3d at, out Vec3d vel);
+                direction = WorldSpace.ToUnity(vel).normalized;
+                return WorldSpace.ToUnity(at);
             }
             double span = System.Math.Max(1e-3, poweredEnd - l.t0);
             float s = Mathf.Clamp01((float)((t - l.t0) / span));
             Vector3 site = WorldSpace.ToUnity(sim.SitePosition(System.Math.Min(t, poweredEnd)));
-            Vector3 end = WorldSpace.ToUnity(OrbitMath.PlanePoint(l.raan, l.inclination, coastStartU, parking));
+            Vector3 end = WorldSpace.ToUnity(parking.PositionAt(poweredEnd, sim.Physics));
             Vector3 p = Point(site, end, s);
             Vector3 q = Point(site, end, Mathf.Min(1f, s + 0.02f));
             direction = s >= 0.999f ? (end - Point(site, end, 0.98f)).normalized : (q - p).normalized;

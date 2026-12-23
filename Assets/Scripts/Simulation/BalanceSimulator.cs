@@ -196,7 +196,8 @@ namespace Orbital.Simulation
             for (int u = 0; u < cfg.upgrades.Length; u++)
             {
                 // Auto cleanup would flatten the heat it farms; it sweeps by hand instead.
-                if (!sim.IsUpgradeRevealed(u) || !sim.CanAffordUpgrade(u) || cfg.upgrades[u].effect == UpgradeEffect.CleanupRate) continue;
+                if (!sim.IsUpgradeRevealed(u) || !sim.CanAffordUpgrade(u) || cfg.upgrades[u].effect == UpgradeEffect.CleanupRate ||
+                    cfg.upgrades[u].effect == UpgradeEffect.AsteroidIncome) continue;
                 double cost = sim.GetUpgradeCost(u);
                 if (cost < cheapest) { cheapest = cost; pick = u; }
             }
@@ -208,6 +209,7 @@ namespace Orbital.Simulation
 
         private static bool Allowed(UpgradeDefinition def, bool clean, double maxRisk)
         {
+            if (def.effect == UpgradeEffect.AsteroidIncome) return false; // these players do not mine asteroids
             // The clean strategy buys debris-mitigation upgrades early, and tracking/cleanup once risk is noticeable.
             if (clean) return maxRisk > 0.04 || (def.category != UpgradeCategory.Tracking && def.category != UpgradeCategory.Cleanup);
             // The dirty strategy ignores anything that only helps orbital health.
@@ -219,7 +221,7 @@ namespace Orbital.Simulation
                 case UpgradeEffect.TrackedFraction:
                 case UpgradeEffect.DodgeChance:
                 case UpgradeEffect.DeorbitChance:
-                case UpgradeEffect.DeorbitThrusters:
+                case UpgradeEffect.DragSails:
                 case UpgradeEffect.LaunchDebrisReduction:
                 case UpgradeEffect.ShellCapacity:
                     return false;

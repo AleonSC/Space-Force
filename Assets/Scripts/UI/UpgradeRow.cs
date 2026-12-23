@@ -82,6 +82,9 @@ namespace Orbital.UI
                 case "launch_cooldown": return Icon.Rocket;
                 case "reusable_boosters": return Icon.Booster;
                 case "auto_launcher": return Icon.Auto;
+                case "heavy_lift": return Icon.Rocket;
+                case "global_network": return Icon.Orbit;
+                case "ore_refinery": return Icon.Asteroid;
                 case "sat_lifespan": return Icon.Clock;
                 case "sat_income": return Icon.Satellite;
                 case "sat_deorbit": return Icon.Disposal;

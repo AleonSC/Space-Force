@@ -72,6 +72,8 @@ namespace Orbital.UI
         private BufferedText _moduleNote;
         private Image[] _familyBgs, _modBgs, _modIcons, _familyBorders, _modBorders;
         private BufferedText[] _familyDv;
+        private TextMeshProUGUI[] _familyName;
+        private int _familyNamesFor = -1;
         private Image _autoTrack, _autoKnobImage;
         private RectTransform _autoKnob;
 
@@ -187,7 +189,7 @@ namespace Orbital.UI
             _orbits = new ToggleChip(bar, "Orbits", "O", Icon.Orbit, UIFactory.Cyan, () => _controller.ShowOrbits = !_controller.ShowOrbits);
             PlaceRight(_orbits.Root, right, 106, h);
             right += 106 + gap;
-            _recoveryToggle = new ToggleChip(bar, "Recovery", "M", Icon.Asteroid, UIFactory.Gold, () => _controller.RecoveryMode = !_controller.RecoveryMode);
+            _recoveryToggle = new ToggleChip(bar, "Mining", "M", Icon.Asteroid, UIFactory.Gold, () => _controller.RecoveryMode = !_controller.RecoveryMode);
             PlaceRight(_recoveryToggle.Root, right, 126, h);
             right += 126 + gap;
             _trackerToggle = new ToggleChip(bar, "Tracker", "S", Icon.Satellite, UIFactory.Cyan, () => _controller.TrackerOpen = !_controller.TrackerOpen);
@@ -437,6 +439,7 @@ namespace Orbital.UI
             _familyBgs = new Image[families];
             _familyBorders = new Image[families];
             _familyDv = new BufferedText[families];
+            _familyName = new TextMeshProUGUI[families];
             float famH = (bodyH - 5 * (families - 1)) / families;
             for (int i = 0; i < families; i++)
             {
@@ -445,7 +448,8 @@ namespace Orbital.UI
                 UIFactory.Place(bg.rectTransform, pad, top + i * (famH + 5), planeW, famH);
                 _familyBorders[i] = UIFactory.Border(bg, UIFactory.LineColor);
                 PlaneIcon(bg.transform, (float)_controller.Config.inclinationFamilies[i]);
-                var name = UIFactory.Text("Name", bg.transform, 13.5f, UIFactory.TextColor, TextAlignmentOptions.MidlineLeft, "<b>" + _controller.Config.FamilyName(i) + "</b>");
+                var name = UIFactory.Text("Name", bg.transform, 13.5f, UIFactory.TextColor, TextAlignmentOptions.MidlineLeft);
+                _familyName[i] = name;
                 UIFactory.Stretch(name.rectTransform, 36, 0, 8, 0);
                 var dv = UIFactory.Text("Dv", bg.transform, 12, UIFactory.DimTextColor, TextAlignmentOptions.MidlineRight);
                 UIFactory.Stretch(dv.rectTransform, 36, 0, 9, 0);
@@ -743,6 +747,14 @@ namespace Orbital.UI
                         _moneyPunch = 1f;
                         _moneyGain = 1f;
                         break;
+                    case SimEventType.AsteroidSpotted:
+                    {
+                        bool close = e.flags != 0;
+                        string size = e.value < 1000 ? (int)e.value + " m" : (e.value / 1000).ToString("0.0") + " km";
+                        _banner.Show(close ? "CLOSE APPROACH  [M]" : "ASTEROID  [M]", size + (close ? " asteroid heading past the Earth" : " asteroid on its way in"),
+                            close ? UIFactory.Red : UIFactory.Gold, Icon.Asteroid, close ? Sfx.Alarm : Sfx.Ping);
+                        break;
+                    }
                     case SimEventType.Launch:
                     case SimEventType.RecoveryLaunch:
                     case SimEventType.UpgradeBought:
@@ -950,7 +962,7 @@ namespace Orbital.UI
             }
 
             _target.Begin().Append("Target <b><color=#4FD8FF>").Append(cfg.shells[shell].name).Append("</color></b>  ·  ")
-                .Append(cfg.FamilyName(state.selectedFamily)).Append("  ·  ")
+                .Append(cfg.FamilyName(shell, state.selectedFamily)).Append("  ·  ")
                 .AppendFixed1(sim.GetLaunchDeltaV(shell, state.selectedFamily) * sim.Physics.kmPerSecondPerUnit).Append(" km/s");
             _target.Commit();
 
@@ -976,16 +988,22 @@ namespace Orbital.UI
             var a = _autoStatus.Begin();
             if (!sim.Mods.autoLauncherUnlocked) a.Append("locked");
             else if (state.autoLaunchPaused) a.Append("paused");
+            else if (sim.AutoLaunchHolding) a.Append("<color=#FFB36B>").Append(cfg.shells[shell].name).Append(" is full:\nlow profit</color>");
             else a.Append("every ").AppendFixed1(sim.Mods.autoLaunchInterval).Append("s\nnext ")
                   .AppendFixed1(System.Math.Max(0, state.autoLaunchTimer)).Append('s');
             _autoStatus.Commit();
 
             for (int i = 0; i < _familyDv.Length; i++)
             {
-                _familyDv[i].Begin().AppendFixed1(sim.GetLaunchDeltaV(shell, i) * sim.Physics.kmPerSecondPerUnit).Append(" km/s  <b>x")
-                    .AppendFixed1(sim.GetFamilyCostFactor(shell, i)).Append("</b>");
+                // What the plane adds to the price, and to what the satellite earns.
+                double cost = sim.GetFamilyCostFactor(shell, i) - 1, pay = cfg.shells[shell].PlaneIncome(i) - 1;
+                var f = _familyDv[i].Begin();
+                if (cost >= 0.005) f.Append("<color=#FFB36B>+").AppendPercent(cost).Append("</color> cost");
+                if (pay >= 0.005) f.Append(cost >= 0.005 ? "\n" : "").Append("<color=#5CF0AE>+").AppendPercent(pay).Append("</color> pay");
                 _familyDv[i].Commit();
+                if (_familyNamesFor != shell) _familyName[i].text = "<b>" + cfg.FamilyName(shell, i) + "</b>"; // rare: strings are fine
             }
+            _familyNamesFor = shell;
 
             _followDebug.Refresh(_controller);
             _recovery.Refresh();
