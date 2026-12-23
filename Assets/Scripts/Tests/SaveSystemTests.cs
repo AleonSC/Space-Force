@@ -40,6 +40,7 @@ namespace Orbital.Tests
             sim.SelectFamily(2);
             sim.ToggleLaunchMod(LaunchMod.Shield);
             sim.ToggleLaunchMod(LaunchMod.DeorbitKit);
+            sim.ToggleLaunchMod(LaunchMod.ReusableBooster); // still on its way home when saved
             sim.Launch(0);
             sim.BuyUpgrade(_config.FindUpgradeIndex("launch_cooldown"));
             sim.SelectShell(1);
@@ -151,6 +152,13 @@ namespace Orbital.Tests
                 Assert.AreEqual(a.launches[k].apogeeRadius, b.launches[k].apogeeRadius);
                 Assert.AreEqual(a.launches[k].landTime, b.launches[k].landTime);
                 Assert.AreEqual(a.launches[k].payout, b.launches[k].payout);
+            }
+            Assert.AreEqual(1, a.homebound.Count);
+            Assert.AreEqual(a.homebound.Count, b.homebound.Count);
+            for (int k = 0; k < a.homebound.Count; k++)
+            {
+                Assert.AreEqual(a.homebound[k].landTime, b.homebound[k].landTime);
+                Assert.AreEqual(a.homebound[k].flight.ascentEnd, b.homebound[k].flight.ascentEnd);
             }
             Assert.AreEqual(a.asteroids.Count, b.asteroids.Count);
             for (int k = 0; k < a.asteroids.Count; k++)

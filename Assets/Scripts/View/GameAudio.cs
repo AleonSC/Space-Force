@@ -143,6 +143,7 @@ namespace Orbital.View
                     case SimEventType.AutoLaunch: Limited(Sfx.Launch, 0.35f * vol); break;
                     case SimEventType.RecoveryLaunch: Limited(Sfx.Launch, 0.8f); break;
                     case SimEventType.StageSeparation: Limited(Sfx.Thump, 0.35f * vol); break;
+                    case SimEventType.BoosterLanded: Limited(Sfx.Thump, 0.3f * vol, 0.8f); break;
                     case SimEventType.OrbitInsertion: Limited(Sfx.Chime, 0.55f * vol); break;
                     case SimEventType.SatelliteDestroyed:
                     case SimEventType.LaunchLost: Limited(Sfx.Boom, 0.9f * vol); break;
