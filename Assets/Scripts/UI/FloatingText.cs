@@ -147,10 +147,11 @@ namespace Orbital.UI
                 switch (e.type)
                 {
                     case SimEventType.OrbitInsertion:
-                        SpawnWorld(e, "+$" + NumberFormatter.Format(PerSatellite(sim, e.shell)) + "/s", UIFactory.Green);
+                        if (sim.TryGetObject(e.id, out var sat))
+                            SpawnWorld(e, "+$" + NumberFormatter.Format(PerSatellite(sim, e.shell, sat.family, sat.mods)) + "/s", UIFactory.Green);
                         break;
                     case SimEventType.SatelliteDestroyed:
-                        SpawnWorld(e, "-$" + NumberFormatter.Format(PerSatellite(sim, e.shell)) + "/s", UIFactory.Red, 1.1f);
+                        SpawnWorld(e, "-$" + NumberFormatter.Format(PerSatellite(sim, e.shell, (int)e.value2, e.flags)) + "/s", UIFactory.Red, 1.1f);
                         break;
                     case SimEventType.LaunchLost:
                         SpawnWorld(e, "LAUNCH LOST", UIFactory.Red, 1.1f);
@@ -162,13 +163,10 @@ namespace Orbital.UI
                         SpawnWorld(e, "<b>+$" + NumberFormatter.Format(e.value) + "</b>", UIFactory.Gold, 1.6f);
                         break;
                     case SimEventType.RecoveryMissed:
-                        SpawnWorld(e, "MISSED", UIFactory.Red);
+                        SpawnWorld(e, "SHIP LOST", UIFactory.Red, 1.1f);
                         break;
                     case SimEventType.ManualClean:
-                        // Sweeps carry no position; an asteroid's clean-up pass does.
-                        if (e.x == 0 && e.y == 0 && e.z == 0) _sweptPending += e.value;
-                        else if (e.value >= 1)
-                            SpawnWorld(e, "-" + NumberFormatter.Format(System.Math.Floor(e.value)) + " debris", UIFactory.Green, 0.9f, -22f);
+                        _sweptPending += e.value;
                         break;
                     case SimEventType.Launch:
                     case SimEventType.AutoLaunch:
@@ -201,9 +199,9 @@ namespace Orbital.UI
         }
 
         /// <summary>What one satellite in the band earns per second right now (after the dirty-sky multiplier).</summary>
-        private static double PerSatellite(SimulationService sim, int shell) =>
+        private static double PerSatellite(SimulationService sim, int shell, int family, int mods) =>
             shell >= 0 && shell < sim.ShellCount
-                ? sim.Config.shells[shell].incomePerSatellite * sim.Mods.incomeMultiplier * sim.SustainabilityMultiplier
+                ? sim.Config.shells[shell].incomePerSatellite * sim.Mods.incomeMultiplier * sim.SustainabilityMultiplier * sim.GetIncomeFactor(shell, family, mods)
                 : 0;
     }
 }

@@ -153,8 +153,9 @@ namespace Orbital.View
                     case SimEventType.ManualClean: Limited(Sfx.Zap, 0.3f * vol); break;
                     case SimEventType.Reentry: Limited(Sfx.Whoosh, 0.18f * vol); break;
                     case SimEventType.AsteroidCaptured: Limited(Sfx.Ping, 0.35f, 0.6f); break;
+                    case SimEventType.MiningStarted: Limited(Sfx.Chime, 0.5f, 0.75f); break;
                     case SimEventType.AsteroidRecovered: Limited(Sfx.Fanfare, 1f); break;
-                    case SimEventType.RecoveryMissed: Limited(Sfx.Denied, 0.6f); break;
+                    case SimEventType.RecoveryMissed: Limited(Sfx.Boom, 0.9f); break;
                     case SimEventType.RunawayStarted: Limited(Sfx.Alarm, 0.9f); break;
                     case SimEventType.RunawayEnded: Limited(Sfx.Chime, 0.7f, 0.75f); break;
                     case SimEventType.UpgradeBought:

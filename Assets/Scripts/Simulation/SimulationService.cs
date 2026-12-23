@@ -64,7 +64,7 @@ namespace Orbital.Simulation
             for (int f = 0; f < _familyCount; f++) rate += FluxPerArea(shell, f) * sigma;
             rate /= _familyCount;
             double trackedSigma = CrossSection(Config.satelliteRadius + Config.fragmentRadius) / Mods.capacityMultiplier;
-            rate += _trackedDebris[shell] * trackedSigma * ShellSpeed(shell) * _meanRelSpeed / Config.shells[shell].Volume;
+            rate += _trackedDebris[shell] * trackedSigma * ShellSpeed(shell) * _meanRelSpeed[shell] / Config.shells[shell].DebrisVolume;
             return rate * (1 - Mods.dodgeChance * Mods.trackedFraction);
         }
 
@@ -147,8 +147,8 @@ namespace Orbital.Simulation
 
         /// <summary>Delta-v (velocity units) to reach a shell in an inclination family from the launch site.</summary>
         public double GetLaunchDeltaV(int shell, int family) =>
-            OrbitMath.LaunchDeltaV(Config.parkingRadius, Config.shells[shell].ringRadius, Config.FamilyInclination(family),
-                Config.LaunchLatitude, Config.ascentLosses, _k);
+            OrbitMath.LaunchDeltaV(Config.parkingRadius, Config.shells[shell].ringRadius, Config.LaunchInclination(family),
+                Config.LaunchLatitude, Config.ascentLosses, _k, Config.IsEquatorial(shell, family) ? Config.LaunchInclination(family) : 0);
 
         /// <summary>Rocket-equation cost factor of a plane relative to the cheapest one.</summary>
         public double GetFamilyCostFactor(int shell, int family)
@@ -178,7 +178,12 @@ namespace Orbital.Simulation
         {
             double extra = 0;
             for (int i = 0; i < LaunchMods.Count; i++)
-                if (LaunchMods.Has(mods, LaunchMods.At(i))) extra += Config.LaunchModCost(LaunchMods.At(i));
+            {
+                var mod = LaunchMods.At(i);
+                if (!LaunchMods.Has(mods, mod)) continue;
+                // Every satellite on board needs its own module.
+                extra += Config.LaunchModCost(mod) * (LaunchMods.IsModule(mod) ? SatellitesPerLaunch(mods) * ModuleSize(mods) : 1);
+            }
             return extra;
         }
 
@@ -214,11 +219,14 @@ namespace Orbital.Simulation
         public double GetLaunchFailureChance(int shell)
         {
             int f = State.selectedFamily;
-            OrbitMath.Hohmann(Config.parkingRadius, Config.shells[shell].ringRadius, _k, out _, out _, out double transfer);
-            double sigma = CrossSection(Config.stageRadius);
-            int low = BandOf(Config.parkingRadius);
-            double exposure = (FluxPerArea(low, f) * (Config.ascentTime + transfer * 0.5) + FluxPerArea(shell, f) * transfer * 0.5) * sigma;
-            double p = 1 - Math.Exp(-exposure);
+            double rp = Config.parkingRadius, ra = Config.shells[shell].ringRadius;
+            var transfer = new OrbitalElements { a = 0.5 * (rp + ra), e = (ra - rp) / (ra + rp) };
+            transfer.UpdateRates(_k);
+            double exposure = 0;
+            for (int s = 0; s <= shell; s++) // time spent among each band's debris on the way up
+                exposure += FluxPerArea(s, f) * (OrbitMath.TimeFromApoapsis(transfer, Config.shells[s].DebrisInner) -
+                                                 OrbitMath.TimeFromApoapsis(transfer, Config.shells[s].DebrisOuter));
+            double p = 1 - Math.Exp(-exposure * CrossSection(Config.stageRadius));
             if (HasLaunchMod(LaunchMod.Shield)) p *= 1 - Config.shieldSatelliteSaveChance;
             return p;
         }
@@ -226,8 +234,39 @@ namespace Orbital.Simulation
         public double GetLaunchCooldownDuration() => Config.baseLaunchCooldown * Mods.launchCooldownMultiplier;
 
         /// <summary>Income of a shell's satellites before the sustainability multiplier, hot-band premium included.</summary>
-        public double GetShellIncome(int shell) =>
-            _satellites[shell] * Config.shells[shell].incomePerSatellite * Mods.incomeMultiplier * (1 + GetHotPremium(shell));
+        public double GetShellIncome(int shell) => _incomeWeight[shell] * BaseSatelliteIncome(shell);
+
+        private double BaseSatelliteIncome(int shell) =>
+            Config.shells[shell].incomePerSatellite * Mods.incomeMultiplier * (1 + GetHotPremium(shell));
+
+        /// <summary>What a satellite earns relative to a plain one in the band's basic plane: its plane and its modules.</summary>
+        public double GetIncomeFactor(int shell, int family, int mods)
+        {
+            double f = Config.shells[shell].PlaneIncome(family);
+            if (LaunchMods.Has(mods, LaunchMod.SolarPanels)) f *= 1 + Config.solarPanelsIncome;
+            if (LaunchMods.Has(mods, LaunchMod.IonDrive)) f *= 1 + Config.ionDriveIncome;
+            return f;
+        }
+
+        /// <summary>Income per second of one satellite, before the sustainability multiplier.</summary>
+        public double GetSatelliteIncome(SpaceObject sat) => BaseSatelliteIncome(sat.shell) * GetIncomeFactor(sat.shell, sat.family, sat.mods);
+
+        /// <summary>What a launch with the current plane and loadout can expect to earn over its life, given the debris in
+        /// the band now.</summary>
+        public double GetExpectedEarnings(int shell)
+        {
+            int mods = State.launchMods;
+            double hits = GetSatelliteHitRate(shell);
+            if (LaunchMods.Has(mods, LaunchMod.Shield)) hits *= 1 - Config.shieldSatelliteSaveChance;
+            double life = GetSatelliteLifespan(shell, mods) / GetDrain(mods);
+            double seconds = hits * life > 1e-6 ? (1 - Math.Exp(-hits * life)) / hits : life;
+            return SatellitesPerLaunch(mods) * BaseSatelliteIncome(shell) * GetIncomeFactor(shell, State.selectedFamily, mods) *
+                   SustainabilityMultiplier * seconds * (1 - GetLaunchFailureChance(shell));
+        }
+
+        /// <summary>False when a launch would hardly earn its price back (too many satellites up there already): the
+        /// auto-launcher saves the money.</summary>
+        public bool IsLaunchWorthIt(int shell) => GetExpectedEarnings(shell) > GetLaunchCost(shell) * Config.autoLaunchMinReturn;
 
         public double GetUpgradeCost(int index) => Config.upgrades[index].CostForLevel(State.upgrades[index].level);
 
@@ -324,6 +363,9 @@ namespace Orbital.Simulation
 
         public bool AutoLaunchActive => Mods.autoLauncherUnlocked && !State.autoLaunchPaused;
 
+        /// <summary>The auto-launcher is ready but holds back, because a launch into the selected band would hardly pay.</summary>
+        public bool AutoLaunchHolding => AutoLaunchActive && State.autoLaunchTimer <= 0 && !IsLaunchWorthIt(State.selectedShell);
+
         public void SelectFamily(int family)
         {
             if (family >= 0 && family < _familyCount) State.selectedFamily = family;
@@ -345,13 +387,13 @@ namespace Orbital.Simulation
         /// <summary>
         /// Offline catch-up: simulates elapsed time (capped by config) in coarse one-second steps with per-event
         /// output suppressed. Tracked-tracked conjunctions are skipped (too fine-grained for coarse steps); the
-        /// debris flux still applies. Emits one OfflineProgress event (value = seconds, value2 = money gained).
+        /// debris flux still applies. Emits one OfflineProgress event (value = seconds, value2 = money earned).
         /// </summary>
         public double SimulateOffline(double elapsedSeconds)
         {
             double seconds = Math.Max(0, Math.Min(elapsedSeconds, Config.offlineCapSeconds));
             if (seconds < TickInterval) return 0;
-            double before = State.money;
+            double before = State.totalEarned;
             bool wasEnabled = Events.Enabled;
             Events.Enabled = false;
             try
@@ -362,7 +404,7 @@ namespace Orbital.Simulation
                 while (left >= TickInterval - 1e-9) { Step(TickInterval, false); left -= TickInterval; }
             }
             finally { Events.Enabled = wasEnabled; }
-            Push(SimEventType.OfflineProgress, -1, seconds, State.money - before);
+            Push(SimEventType.OfflineProgress, -1, seconds, State.totalEarned - before);
             return seconds;
         }
 
@@ -443,8 +485,9 @@ namespace Orbital.Simulation
             State.autoLaunchTimer -= dt;
             if (State.autoLaunchTimer > 0) return;
             int shell = State.selectedShell;
-            // The auto-launcher has its own pad (ignores the manual cooldown). If unaffordable it retries next tick.
-            if (ValidShell(shell) && State.money >= GetLaunchCost(shell))
+            // The auto-launcher has its own pad (ignores the manual cooldown). If a launch is unaffordable, or would
+            // hardly pay, it tries again next tick.
+            if (ValidShell(shell) && State.money >= GetLaunchCost(shell) && IsLaunchWorthIt(shell))
             {
                 DoLaunch(shell, SimEventType.AutoLaunch);
                 State.autoLaunchTimer = Mods.autoLaunchInterval;

@@ -218,6 +218,8 @@ namespace Orbital.UI
             var nt = _newText.Begin().Append("life in ").Append(sim.Config.shells[shell].name).Append(' ');
             AppendTime(nt, sim.GetSatelliteLifespan(shell, mods) / sim.GetDrain(mods));
             nt.Append("  ·  risk ").AppendPercent(sim.GetNewSatelliteRisk(shell, mods));
+            double pay = sim.GetIncomeFactor(shell, state.selectedFamily, mods) / sim.GetIncomeFactor(shell, state.selectedFamily, 0) - 1;
+            if (pay > 0.005) nt.Append("  ·  <color=#5CF0AE>+").AppendPercent(pay).Append(" pay</color>");
             _newText.Commit();
 
             PlaceRows(true);

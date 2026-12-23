@@ -131,15 +131,15 @@ namespace Orbital.View
         {
             var rng = _rngs[bin];
             var sc = _controller.Config.shells[shell];
-            double lo = System.Math.Max(sc.innerRadius, _controller.Config.reentryRadius + 0.03);
-            double hi = System.Math.Min(sc.outerRadius, sc.ringRadius + (sc.ringRadius - sc.innerRadius));
+            double lo = System.Math.Max(sc.DebrisInner, _controller.Config.reentryRadius + 0.03);
+            double hi = System.Math.Min(sc.DebrisOuter, sc.ringRadius + (sc.ringRadius - sc.DebrisInner));
             // Bias toward the ring (where the traffic that made the debris lives).
             double u = rng.NextDouble() - rng.NextDouble();
             double a = sc.ringRadius + u * (u > 0 ? hi - sc.ringRadius : sc.ringRadius - lo);
-            double inc = _controller.Config.FamilyInclination(family) + (rng.NextDouble() - 0.5) * 0.08;
+            double inc = _controller.Config.FamilyInclination(shell, family) + (rng.NextDouble() - 0.5) * 0.08;
             var el = new OrbitalElements
             {
-                a = a, e = rng.NextDouble() * 0.03, i = inc,
+                a = a, e = rng.NextDouble() * System.Math.Min(0.03, (hi - lo) * 0.5 / a), i = inc,
                 raan = rng.NextDouble() * System.Math.PI * 2, argp = rng.NextDouble() * System.Math.PI * 2,
                 m0 = rng.NextDouble() * System.Math.PI * 2, epoch = 0
             };

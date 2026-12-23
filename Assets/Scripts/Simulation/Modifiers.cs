@@ -17,7 +17,7 @@ namespace Orbital.Simulation
         public double lifespanMultiplier = 1;
         public double incomeMultiplier = 1;
         public double deorbitChance;
-        public bool deorbitThrusters;
+        public bool dragSails;
         public double capacityMultiplier = 1;
         public double trackedFraction;
         public double dodgeChance;
@@ -27,16 +27,18 @@ namespace Orbital.Simulation
         public double salvageRefund;
         /// <summary>Salvage Contracts level (bounty per tracked object pulled down scales with it).</summary>
         public int salvageLevel;
+        /// <summary>Multiplier on the ore asteroid missions bring home.</summary>
+        public double asteroidMultiplier = 1;
         /// <summary>Debris removed per second per shell by cleanup tech (already includes efficiency).</summary>
         public double[] cleanupRate = Array.Empty<double>();
 
         public void Recompute(GameConfig config, GameState state)
         {
             launchCostMultiplier = launchCooldownMultiplier = launchDebrisMultiplier = 1;
-            lifespanMultiplier = incomeMultiplier = capacityMultiplier = manualCleanMultiplier = cleanupEfficiency = 1;
+            lifespanMultiplier = incomeMultiplier = capacityMultiplier = manualCleanMultiplier = cleanupEfficiency = asteroidMultiplier = 1;
             deorbitChance = dodgeChance = salvageRefund = 0;
             salvageLevel = 0;
-            deorbitThrusters = false;
+            dragSails = false;
             trackedFraction = config.baseTrackedFraction;
             autoLauncherUnlocked = false;
             autoLaunchInterval = config.autoLaunchBaseInterval;
@@ -62,13 +64,14 @@ namespace Orbital.Simulation
                     case UpgradeEffect.SatelliteLifespan: lifespanMultiplier *= 1 + v * level; break;
                     case UpgradeEffect.SatelliteIncome: incomeMultiplier *= 1 + v * level; break;
                     case UpgradeEffect.DeorbitChance: deorbitChance += v * level; break;
-                    case UpgradeEffect.DeorbitThrusters: deorbitThrusters = true; break;
+                    case UpgradeEffect.DragSails: dragSails = true; break;
                     case UpgradeEffect.ShellCapacity: capacityMultiplier *= 1 + v * level; break;
                     case UpgradeEffect.TrackedFraction: trackedFraction += v * level; break;
                     case UpgradeEffect.DodgeChance: dodgeChance += v * level; break;
                     case UpgradeEffect.ManualCleanPower: manualCleanMultiplier *= 1 + v * level; break;
                     case UpgradeEffect.CleanupEfficiency: cleanupEfficiency *= 1 + v * level; break;
                     case UpgradeEffect.Salvage: salvageRefund += v * level; salvageLevel += level; break;
+                    case UpgradeEffect.AsteroidIncome: asteroidMultiplier *= 1 + v * level; break;
                     case UpgradeEffect.CleanupRate: break; // pass 2
                 }
             }

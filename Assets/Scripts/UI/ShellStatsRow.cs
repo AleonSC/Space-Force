@@ -156,7 +156,7 @@ namespace Orbital.UI
 
             var l = _launch.Begin();
             l.Append("Launch <b><color=#FFD27A>$").AppendNumber(sim.GetLaunchCost(_shell)).Append("</color></b>  ·  each earns <b><color=#5CF0AE>$")
-             .AppendNumber(cfg.incomePerSatellite * sim.Mods.incomeMultiplier * (1 + premium)).Append("/s</color></b>");
+             .AppendNumber(cfg.incomePerSatellite * sim.Mods.incomeMultiplier * (1 + premium) * sim.GetIncomeFactor(_shell, sim.State.selectedFamily, sim.State.launchMods)).Append("/s</color></b>");
             _launch.Commit();
 
             double calls = sim.GetCloseCallsPerMinute(_shell);

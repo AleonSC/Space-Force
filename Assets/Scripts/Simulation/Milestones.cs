@@ -61,10 +61,11 @@ namespace Orbital.Simulation
             new Entry(2, "$100K earned", "Earn $100K in total", 1e5, s => s.State.totalEarned),
             new Entry(2, "Millionaire: $1M earned", "Earn $1M in total", 1e6, s => s.State.totalEarned),
             new Entry(2, "$100M earned", "Earn $100M in total", 1e8, s => s.State.totalEarned),
-            new Entry(3, "Asteroid wrangler", "Recover an asteroid [M]", 1, s => s.State.asteroidsRecovered),
-            new Entry(3, "Asteroid miner: 5 recovered", "Recover 5 asteroids", 5, s => s.State.asteroidsRecovered),
+            new Entry(3, "Asteroid wrangler", "Mine an asteroid [M]", 1, s => s.State.asteroidsRecovered),
+            new Entry(3, "Asteroid miner: 5 mined", "Mine 5 asteroids", 5, s => s.State.asteroidsRecovered),
             new Entry(4, "Clean operator: 15 sats under 5% risk", "15 satellites in one band under 5% risk", 15, CleanFleet),
             new Entry(4, "Sustainable: 40 sats under 5% risk", "40 satellites in one band under 5% risk", 40, CleanFleet),
+            new Entry(2, "Billionaire: $1B earned", "Earn $1B in total", 1e9, s => s.State.totalEarned),
         };
 
         public static bool IsReached(SimulationService sim, int i) => All[i].progress(sim) >= All[i].target;

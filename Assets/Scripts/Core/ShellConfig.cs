@@ -24,18 +24,36 @@ namespace Orbital.Core
         /// <summary>Base satellite lifespan in seconds.</summary>
         public double satelliteLifespan = 180;
 
+        /// <summary>Income multiplier of each orbital plane (index = inclination family).</summary>
+        public double[] planeIncome = { 1, 1, 1 };
+
         // ---- Geometry ----
         /// <summary>Operational orbit radius: satellites are placed here.</summary>
         public double ringRadius = 1.9;
+        /// <summary>Satellites get altitudes this far apart around the ring (0 = all exactly on it).</summary>
+        public double slotSpread = 0.04;
+        /// <summary>Launches in the lowest plane turn onto the equator on arrival (geostationary).</summary>
+        public bool equatorial;
         public double innerRadius = 1.15;
         public double outerRadius = 2.2;
 
         // ---- Debris ----
         /// <summary>Small untracked debris shed per launch (bolts, separation hardware), besides the tracked stages.</summary>
         public double launchDebris = 1;
+        /// <summary>Average time (s) small debris stays up before drag brings it down; 0 = it stays forever.</summary>
+        public double debrisDecayTime;
+        /// <summary>Thickness of the layer around the ring that holds the band's debris; 0 = it fills the whole band.</summary>
+        public double trafficThickness;
 
         public double Thickness => outerRadius - innerRadius;
-        public double Volume => 4.0 / 3.0 * Math.PI * (outerRadius * outerRadius * outerRadius - innerRadius * innerRadius * innerRadius);
+
+        /// <summary>Lowest and highest radius where the band's debris flies.</summary>
+        public double DebrisInner => trafficThickness > 0 ? ringRadius - trafficThickness * 0.5 : innerRadius;
+        public double DebrisOuter => trafficThickness > 0 ? ringRadius + trafficThickness * 0.5 : outerRadius;
+        /// <summary>Volume the band's debris is spread over (sets how dense it is).</summary>
+        public double DebrisVolume => 4.0 / 3.0 * Math.PI * (Math.Pow(DebrisOuter, 3) - Math.Pow(DebrisInner, 3));
+
+        public double PlaneIncome(int family) => planeIncome != null && family < planeIncome.Length ? planeIncome[family] : 1;
 
         public ShellConfig Clone() => (ShellConfig)MemberwiseClone();
     }

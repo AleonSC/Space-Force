@@ -49,7 +49,7 @@ namespace Orbital.Core
             var fx = EffectsView.Create(world.transform, controller, camera);
             ObjectsView.Create(world.transform, controller, camera, fx);
             fx.Debris = DebrisCloudView.Create(world.transform, controller, camera);
-            var asteroids = AsteroidView.Create(world.transform, controller, camera, fx);
+            var asteroids = AsteroidView.Create(world.transform, controller, camera);
             RecoveryPreview.Create(world.transform, controller, camera, asteroids);
             LaunchPreview.Create(world.transform, controller, camera);
             LaunchCam.Create(world.transform, controller, camera);

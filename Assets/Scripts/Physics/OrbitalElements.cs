@@ -25,6 +25,9 @@ namespace Orbital.Physics
         // Secular rates (rad/s), cached from J2 whenever the shape changes.
         public double raanDot, argpDot, meanMotion;
 
+        /// <summary>Anything more stretched than this has all but escaped the Earth.</summary>
+        public const double MaxEccentricity = 0.98;
+
         public double Periapsis => a * (1 - e);
         public double Apoapsis => a * (1 + e);
 
@@ -140,7 +143,7 @@ namespace Orbital.Physics
             m0 = M;
             epoch = t;
             a = newA;
-            e = Math.Max(0, Math.Min(0.95, newE));
+            e = Math.Max(0, Math.Min(MaxEccentricity, newE));
             UpdateRates(k);
         }
 
@@ -149,12 +152,12 @@ namespace Orbital.Physics
 
     public static class Kepler
     {
-        /// <summary>Solves M = E - e sin E for E (Newton iteration, a few steps suffice for e &lt; 0.95).</summary>
+        /// <summary>Solves M = E - e sin E for E (Newton iteration: a few steps, more only for very stretched orbits).</summary>
         public static double SolveEccentric(double M, double e)
         {
             M = Wrap(M);
             double E = e < 0.8 ? M : Math.PI * Math.Sign(M == 0 ? 1 : M);
-            for (int it = 0; it < 12; it++)
+            for (int it = 0; it < 60; it++)
             {
                 double f = E - e * Math.Sin(E) - M;
                 double d = f / (1 - e * Math.Cos(E));

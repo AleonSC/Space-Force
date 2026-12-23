@@ -106,11 +106,10 @@ namespace Orbital.View
             rig._post = PostFx.Attach(cam);
             rig._intro = 0f;
             rig._rotation = DefaultRotation;
-            float outer = 0;
-            foreach (var s in config.shells) outer = Mathf.Max(outer, (float)s.outerRadius);
-            // Allow zooming out to well past the outermost band; start framed on LEO (EarthView reframes on band change).
+            // Allow zooming out to well past the widest asteroid orbit; start framed on LEO (EarthView reframes on band change).
+            double widest = config.asteroidOrbitMax * (1 + config.asteroidMaxEccentricity) / (1 - config.asteroidMaxEccentricity);
             float usableHalfHeight = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * UsableHeightFraction;
-            rig._maxDistance = outer * FrameMargin / usableHalfHeight * 1.6f;
+            rig._maxDistance = (float)widest * FrameMargin / usableHalfHeight * 1.3f;
             rig.FrameRadius((float)config.shells[0].outerRadius);
             rig._distance = rig._targetDistance;
             rig.Apply(true);

@@ -30,8 +30,8 @@ namespace Orbital.Core
         SatelliteIncome,
         /// <summary>Chance (v * level) that an expiring satellite deorbits instead of becoming debris.</summary>
         DeorbitChance,
-        /// <summary>Level 1: satellites that die afterwards feel drag (decay). Without it, dead satellites hold their orbit.</summary>
-        DeorbitThrusters,
+        /// <summary>Level 1: satellites that die afterwards unfold a sail, so drag brings them down much faster.</summary>
+        DragSails,
         /// <summary>Shell capacity x (1 + v * level) (formation flying / better traffic management).</summary>
         ShellCapacity,
         /// <summary>Tracked debris share = base + v * level (max 1).</summary>
@@ -45,6 +45,8 @@ namespace Orbital.Core
         /// <summary>Removes v * level debris/sec from every shell in the upgrade's shell mask.</summary>
         CleanupRate,
         /// <summary>Cleanup spending refunded at v * level; each tracked object cleanup pulls down pays a bounty per level.</summary>
-        Salvage
+        Salvage,
+        /// <summary>Ore a mining ship brings home from an asteroid x (1 + v * level).</summary>
+        AsteroidIncome
     }
 }

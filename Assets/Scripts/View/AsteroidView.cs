@@ -7,31 +7,30 @@ using UnityEngine.Rendering;
 namespace Orbital.View
 {
     /// <summary>
-    /// Draws the simulation's asteroids (<see cref="GameState.asteroids"/>). Before its capture time an asteroid
-    /// falls in on a hyperbolic path that ends exactly at the start of its orbit (integrated backwards from that
-    /// point, so it always arrives where the simulation says), then a short capture phase blends it onto its orbit,
-    /// shedding dust. It shrinks away before it leaves. Runs on render time (follows pause and game speed).
+    /// Draws the simulation's asteroids (<see cref="GameState.asteroids"/>). An asteroid falls in on a hyperbola whose
+    /// lowest point is the start of its orbit (integrated backwards from there, so it always arrives where the
+    /// simulation says), slows down there, and at the end of its stay speeds up again and flies off on another one.
+    /// Bigger asteroids are drawn bigger. Runs on render time (follows pause and game speed).
     /// </summary>
     public sealed class AsteroidView : MonoBehaviour
     {
         private const int MaxDrawn = 64;
         private const int Variants = 4;
-        private const float CaptureDuration = 1.6f;
-        private const float GrowTime = 1f, FadeTime = 3f;
+        private const float GrowTime = 6f, FadeTime = 10f;
         private const int MaxSubsteps = 4096;
 
-        /// <summary>The fall-in path of one asteroid: a leapfrog integration, stepped to the render time.</summary>
+        /// <summary>The path of one asteroid to or from deep space: a leapfrog integration, stepped to the render time.</summary>
         private sealed class Rock
         {
             public Vector3 pos, vel, spinAxis;
             public double time;
             public float spinRate, sizePx;
             public int variant;
+            public bool leaving;
         }
 
         private GameController _controller;
         private OrbitCamera _camera;
-        private EffectsView _fx;
         private readonly Dictionary<int, Rock> _rocks = new Dictionary<int, Rock>();
         private readonly List<int> _stale = new List<int>();
         private readonly Dictionary<int, Vector3> _drawn = new Dictionary<int, Vector3>();
@@ -58,20 +57,20 @@ namespace Orbital.View
             var a = list[index];
             if (!_drawn.TryGetValue(a.id, out pos) || !_rocks.TryGetValue(a.id, out var r)) return false;
             double t = _controller.RenderTime;
-            if (t >= a.arrival)
+            if (a.InOrbitAt(t))
             {
                 a.orbit.StateAt(t, _controller.Sim.Physics, out _, out Vec3d v);
                 vel = WorldSpace.ToUnity(v);
             }
             else vel = r.vel;
-            diameterMeters = r.sizePx * 14f;
-            string phase = t < a.arrival ? "Inbound, falling towards Earth"
-                : t < a.arrival + CaptureDuration ? "Being captured into orbit"
-                : a.departure - t < FadeTime ? "Drifting away"
-                : "Captured in orbit";
+            diameterMeters = (float)a.diameter;
             var sim = _controller.Sim;
-            status = phase + "\nRecovery pays $" + NumberFormatter.Format(sim.GetRecoveryPayout(a)) + ", sweeps " +
-                     NumberFormatter.Format(sim.GetRecoverySweep(a)) + " debris  [M] to plan";
+            status = t < a.arrival ? "Falling in, in orbit in " + NumberFormatter.Clock(a.arrival - t)
+                : t >= a.departure ? "Leaving for deep space"
+                : "In orbit, leaves in " + NumberFormatter.Clock(a.departure - t);
+            if (a.mined) status += "\nMined out";
+            else if (sim.GetMission(a.id) != null) status += "\nA mining ship is on its way";
+            else if (t < a.departure) status += "\nOre worth $" + NumberFormatter.Format(sim.GetOreValue(a)) + "  [M] to mine it";
             return true;
         }
 
@@ -80,19 +79,16 @@ namespace Orbital.View
             if (Current == this) Current = null;
         }
 
-        private static readonly Color DustColor = new Color(0.62f, 0.56f, 0.5f, 0.55f);
-
         /// <summary>Unity-space position of asteroid <paramref name="id"/> as drawn this frame (for markers).</summary>
         public bool TryGetDrawnPosition(int id, out Vector3 pos) => _drawn.TryGetValue(id, out pos);
 
-        public static AsteroidView Create(Transform parent, GameController controller, OrbitCamera camera, EffectsView fx)
+        public static AsteroidView Create(Transform parent, GameController controller, OrbitCamera camera)
         {
             var go = new GameObject("Asteroids");
             go.transform.SetParent(parent, false);
             var v = go.AddComponent<AsteroidView>();
             v._controller = controller;
             v._camera = camera;
-            v._fx = fx;
             v._mu = (float)controller.Sim.Physics.mu;
             Current = v;
             v._meshes = new Mesh[Variants];
@@ -151,7 +147,21 @@ namespace Orbital.View
             return (x & 0xffffff) / (float)0x1000000;
         }
 
-        /// <summary>A new rock starts at its capture point with its inbound (hyperbolic) velocity, at the capture time.</summary>
+        /// <summary>Drawn size: 7 pixels at 300 m, about 24 at 10 km (at true scale none would be visible).</summary>
+        private static float PixelSize(double diameter) => 7f + 11f * Mathf.Log10(Mathf.Max(1f, (float)diameter / 300f));
+
+        /// <summary>Puts a rock on the hyperbola it leaves on: the orbit's own direction at that moment, at escape speed and a bit.</summary>
+        private void Leave(Rock r, Asteroid a)
+        {
+            var k = _controller.Sim.Physics;
+            a.orbit.StateAt(a.departure, k, out Vec3d p, out Vec3d v);
+            r.pos = WorldSpace.ToUnity(p);
+            r.vel = WorldSpace.ToUnity(v.Normalized * (System.Math.Sqrt(2 * k.mu / p.Length) * 1.06));
+            r.time = a.departure;
+            r.leaving = true;
+        }
+
+        /// <summary>A new rock starts where its orbit begins, with its inbound (hyperbolic) velocity, at the arrival time.</summary>
         private Rock NewRock(Asteroid a)
         {
             var k = _controller.Sim.Physics;
@@ -164,7 +174,7 @@ namespace Orbital.View
                 time = a.arrival,
                 spinAxis = spin.sqrMagnitude > 1e-4f ? spin.normalized : Vector3.up,
                 spinRate = (Hash(a.id, 4) * 2 - 1) * 120f,
-                sizePx = 6f + Hash(a.id, 5) * 9f,
+                sizePx = PixelSize(a.diameter),
                 variant = (int)(Hash(a.id, 6) * Variants) % Variants
             };
         }
@@ -190,23 +200,17 @@ namespace Orbital.View
                 if (t < fallStart) continue;
 
                 Vector3 pos;
-                if (t >= a.arrival + CaptureDuration) pos = WorldSpace.ToUnity(a.orbit.PositionAt(t, k));
+                if (a.InOrbitAt(t)) pos = WorldSpace.ToUnity(a.orbit.PositionAt(t, k));
                 else
                 {
+                    if (t >= a.departure && !r.leaving) Leave(r, a);
                     Integrate(r, t);
                     pos = r.pos;
-                    if (t >= a.arrival)
-                    {
-                        // Capture: blend the free path onto the orbit, shedding dust.
-                        float w = Mathf.SmoothStep(0f, 1f, (float)((t - a.arrival) / CaptureDuration));
-                        pos = Vector3.Lerp(r.pos, WorldSpace.ToUnity(a.orbit.PositionAt(t, k)), w);
-                        if (!_controller.Paused && Random.value < 0.4f)
-                            _fx.Burst(pos, r.vel * 0.3f, 1, 0.01f, DustColor, 0.25f, 0.9f);
-                    }
                 }
                 _drawn[a.id] = pos;
 
-                float scale = Mathf.Clamp01((float)((t - fallStart) / GrowTime)) * Mathf.Clamp01((float)((a.departure - t) / FadeTime));
+                double gone = a.departure + sim.Config.asteroidFallTime;
+                float scale = Mathf.Clamp01((float)((t - fallStart) / GrowTime)) * Mathf.Clamp01((float)((gone - t) / FadeTime));
                 if (scale <= 0) continue;
                 int vi = r.variant;
                 if (_counts[vi] >= MaxDrawn) continue;
@@ -224,7 +228,7 @@ namespace Orbital.View
 
         /// <summary>
         /// Leapfrog (time-reversible) two-body steps from the rock's time to <paramref name="t"/>, forwards or
-        /// backwards. The first call runs backwards from the capture point to the start of the fall.
+        /// backwards. The first call runs backwards from the start of the orbit to the start of the fall.
         /// </summary>
         private void Integrate(Rock r, double t)
         {

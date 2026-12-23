@@ -67,15 +67,14 @@ namespace Orbital.View
             for (int i = 0; i < TransferPoints; i++)
                 _transfer.SetPosition(i, WorldSpace.ToUnity(transfer.PositionAt(l.ascentEnd + (l.arrivalTime - l.ascentEnd) * i / (TransferPoints - 1), k)));
 
-            // Final orbit: circular at the band's ring radius in the transfer plane at arrival.
+            // The orbit the burn at apogee puts the satellite on.
             Vec3d apogee = transfer.PositionAt(l.arrivalTime, k);
-            double r = sim.Config.shells[l.shell].ringRadius;
-            double raan = transfer.RaanAt(l.arrivalTime);
+            var final = sim.InsertionOrbit(l, out _);
             for (int i = 0; i < OrbitPoints; i++)
-                _buffer[i] = WorldSpace.ToUnity(OrbitMath.PlanePoint(raan, l.inclination, i * System.Math.PI * 2 / OrbitPoints, r));
+                _buffer[i] = WorldSpace.ToUnity(final.PositionAt(l.arrivalTime + final.Period * i / OrbitPoints, k));
             _orbit.positionCount = OrbitPoints;
             _orbit.SetPositions(_buffer);
-            _marker.localPosition = WorldSpace.ToUnity(apogee.Normalized * r);
+            _marker.localPosition = WorldSpace.ToUnity(apogee);
             _marker.localScale = Vector3.one * (unit * 9f * (1f + 0.25f * Mathf.Sin(Time.unscaledTime * 6f)));
 
             if (LaunchMods.Has(l.mods, LaunchMod.ReusableBooster)) _booster.positionCount = 0;
