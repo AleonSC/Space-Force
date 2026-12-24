@@ -29,7 +29,7 @@ namespace Orbital.Simulation
         private int[] _capturable = Array.Empty<int>();
         private double[] _shellSpeed = Array.Empty<double>();
         /// <summary>Expected near misses per second across each shell's satellites, from the last tick.</summary>
-        private double[] _closeCallRate = Array.Empty<double>();
+        private double[] _closeCallRate = Array.Empty<double>(), _smallLossRate = Array.Empty<double>();
         private double[,] _fluxPerArea;  // [shell, family]: hits per second per unit cross-section, from the untracked field
 
         // Per-object scratch, aligned with State.objects indices.
@@ -68,6 +68,7 @@ namespace Orbital.Simulation
             _incomeWeight = new double[n];
             _satellites = new int[n];
             _closeCallRate = new double[n];
+            _smallLossRate = new double[n];
             _inFlight = new int[n];
             _trackedDebris = new int[n];
             _capturable = new int[n];
@@ -361,6 +362,8 @@ namespace Orbital.Simulation
             Compact();
             RefreshCounts();
             for (int s = 0; s < State.shells.Length; s++) CheckRunaway(s);
+            if (conjunctions) UpdateWarnings(now);
+            else if (_pathsValid) ClearWarnings();
         }
 
         // ------------------------------------------------------------------ launches
@@ -476,6 +479,7 @@ namespace Orbital.Simulation
             r.lifespan = GetSatelliteLifespan(l.shell, l.mods);
             r.expiry = now + r.lifespan;
             r.born = now;
+            r.clearUntil = now + Config.warningTime;
             r.orbit.StateAt(now, _k, out Vec3d pos, out Vec3d vel);
             _pos[ri] = _prev[ri] = pos;
 
@@ -533,23 +537,28 @@ namespace Orbital.Simulation
                     continue; // operational satellites station-keep against drag
                 }
                 if (o.kind == ObjectKind.Rocket) continue;
-                if (o.orbit.Periapsis < OrbitMath.AtmosphereTop)
+                if (!Sink(ref o.orbit, now, dt, o.ballistic))
                 {
-                    // Once the periapsis is inside the reentry radius the object flies down to it and burns up there,
-                    // not instantly, so the descent stays visible.
-                    if (!OrbitMath.ApplyDrag(ref o.orbit, now, dt, o.ballistic, _k) &&
-                        (o.orbit.Apoapsis < Config.reentryRadius || o.orbit.PositionAt(now + dt, _k).Length < Config.reentryRadius))
-                    {
-                        Kill(i, SimEventType.Reentry);
-                        continue;
-                    }
+                    Kill(i, SimEventType.Reentry);
+                    continue;
                 }
                 o.shell = BandOf(o.orbit.a);
             }
         }
 
+        /// <summary>
+        /// Drag on debris for one tick. Once the periapsis is inside the reentry radius the object flies down to it and burns
+        /// up there (false), not instantly, so the descent stays visible.
+        /// </summary>
+        private bool Sink(ref OrbitalElements orbit, double now, double dt, double ballistic)
+        {
+            if (orbit.Periapsis >= OrbitMath.AtmosphereTop || OrbitMath.ApplyDrag(ref orbit, now, dt, ballistic, _k)) return true;
+            return orbit.Apoapsis >= Config.reentryRadius && orbit.PositionAt(now + dt, _k).Length >= Config.reentryRadius;
+        }
+
         private void Expire(int i, SpaceObject o)
         {
+            o.clearUntil = State.simTime + Config.warningTime;
             if (LaunchMods.Has(o.mods, LaunchMod.DeorbitKit) || Mods.deorbitChance > 0 && _rand() < Mods.deorbitChance)
             {
                 Push(SimEventType.SatelliteDeorbited, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
@@ -577,7 +586,7 @@ namespace Orbital.Simulation
             for (int i = 0; i < n; i++)
             {
                 _cellNext[i] = -1;
-                if (_dead[i] || now - list[i].born < Config.collisionGrace) continue;
+                if (_dead[i] || !CanCollide(list[i], now)) continue;
                 int key = CellKey(Mid(i));
                 if (key < 0) continue;
                 if (_cellHead.TryGetValue(key, out int head)) _cellNext[i] = head;
@@ -587,7 +596,7 @@ namespace Orbital.Simulation
             int hits = 0;
             for (int i = 0; i < n && hits < Config.maxCollisionsPerTick; i++)
             {
-                if (_dead[i] || now - list[i].born < Config.collisionGrace) continue;
+                if (_dead[i] || !CanCollide(list[i], now)) continue;
                 Vec3d m = Mid(i);
                 int cx = Cell(m.x), cy = Cell(m.y), cz = Cell(m.z);
                 for (int dz = -1; dz <= 1 && !_dead[i]; dz++)
@@ -602,7 +611,7 @@ namespace Orbital.Simulation
                         var a = list[i]; var b = list[j];
                         // Operational satellites are coordinated (and station-keep): they never meet each other.
                         if (a.kind == ObjectKind.Satellite && b.kind == ObjectKind.Satellite) continue;
-                        double reach = a.radius + b.radius;
+                        double reach = Reach(a, b);
                         double d = OrbitMath.ClosestApproach(_prev[i], _pos[i], _prev[j], _pos[j], dt, out double tMin);
                         if (d > reach) continue;
                         double s = dt > 0 ? tMin / dt : 1;
@@ -614,6 +623,13 @@ namespace Orbital.Simulation
             }
         }
 
+        /// <summary>Rockets lift off when their way past everything large is clear: only small debris can hit them.</summary>
+        private static bool CanCollide(SpaceObject o, double now) => o.kind != ObjectKind.Rocket && now >= o.clearUntil;
+
+        /// <summary>How close two objects have to come to collide.</summary>
+        private double Reach(SpaceObject a, SpaceObject b) =>
+            (a.radius + b.radius) * (a.kind == ObjectKind.Satellite || b.kind == ObjectKind.Satellite ? Config.satelliteReach : 1);
+
         private Vec3d Mid(int i) => (_prev[i] + _pos[i]) * 0.5;
         private static int Cell(double v) => (int)Math.Floor(v / GridCell);
         private static int Key(int x, int y, int z)
@@ -624,7 +640,7 @@ namespace Orbital.Simulation
         }
         private static int CellKey(Vec3d p) => Key(Cell(p.x), Cell(p.y), Cell(p.z));
 
-        /// <summary>Two tracked objects met. Satellites may dodge (predicted conjunction) or be saved by a shield.</summary>
+        /// <summary>Two tracked objects met: nobody acted on the warning. A shield may still save a satellite.</summary>
         private void Collide(int i, int j, double now, Vec3d where)
         {
             var list = State.objects;
@@ -633,24 +649,13 @@ namespace Orbital.Simulation
             b.orbit.StateAt(now, _k, out _, out Vec3d vb);
             double vrel = (va - vb).Length;
 
-            // Protected party: an operational satellite or a rocket.
-            int prot = a.kind == ObjectKind.Satellite || a.kind == ObjectKind.Rocket ? i
-                     : b.kind == ObjectKind.Satellite || b.kind == ObjectKind.Rocket ? j : -1;
-            if (prot >= 0)
+            int sat = a.kind == ObjectKind.Satellite ? i : b.kind == ObjectKind.Satellite ? j : -1;
+            if (sat >= 0 && list[sat].ShieldOn && _rand() < Config.shieldSatelliteSaveChance)
             {
-                var p = list[prot];
-                int other = prot == i ? j : i;
-                if (p.kind == ObjectKind.Satellite && Mods.AvoidChance > 0 && _rand() < Mods.AvoidChance)
-                {
-                    Push(SimEventType.Dodge, p.shell, 0, 0, 0, p.id, list[other].id, where);
-                    return;
-                }
-                if (p.ShieldOn && _rand() < Config.shieldSatelliteSaveChance)
-                {
-                    Push(SimEventType.ShieldHit, p.shell, 0, 0, 0, p.id, list[other].id, where);
-                    BreakUp(other, Config.smallDebrisMass * 10, vrel, where, now, p.id);
-                    return;
-                }
+                int other = sat == i ? j : i;
+                Push(SimEventType.ShieldHit, list[sat].shell, 0, 0, 0, list[sat].id, list[other].id, where);
+                BreakUp(other, Config.smallDebrisMass * 10, vrel, where, now, list[sat].id);
+                return;
             }
 
             // Both break up: one breakup event with both masses, debris carries their combined momentum.
@@ -696,6 +701,7 @@ namespace Orbital.Simulation
             var list = State.objects;
             int n = list.Count;
             Array.Clear(_closeCallRate, 0, _closeCallRate.Length);
+            Array.Clear(_smallLossRate, 0, _smallLossRate.Length);
             int closeCallEvents = 0; // capped so a dense band cannot flood the event buffer
             for (int i = 0; i < n; i++)
             {
@@ -713,6 +719,7 @@ namespace Orbital.Simulation
                     // Near misses: frequent, harmless, and on their own RNG stream so they never move the real rolls.
                     double near = lambda * Config.closeCallFactor;
                     _closeCallRate[s] += near;
+                    _smallLossRate[s] += lambda * (1 - Mods.AvoidChance) * (o.ShieldOn ? 1 - Config.shieldSatelliteSaveChance : 1);
                     if (Events.Enabled && closeCallEvents < MaxCloseCallEventsPerTick && NextAlert() < near * dt)
                     {
                         closeCallEvents++;
@@ -799,6 +806,7 @@ namespace Orbital.Simulation
                     {
                         o.kind = ObjectKind.DeadSatellite;
                         o.stationAt = 0;
+                        o.clearUntil = State.simTime + Config.warningTime;
                         o.ballistic = 1; // knocked out before it could unfold a drag sail
                         return;
                     }
@@ -1018,12 +1026,20 @@ namespace Orbital.Simulation
         /// <summary>False for debris already on its way into the atmosphere: cleanup leaves it alone.</summary>
         private bool Capturable(SpaceObject o) => o.orbit.Periapsis > Config.reentryRadius;
 
-        /// <summary>Pushes one tracked debris object of the shell into a reentry orbit (cleanup). False if none.</summary>
+        /// <summary>Pushes one tracked debris object of the shell into a reentry orbit (cleanup): one that is about to hit a
+        /// satellite, or else any. False if none.</summary>
         private bool DeorbitTrackedDebris(int shell)
         {
             var list = State.objects;
             int n = list.Count;
             if (n == 0) return false;
+            foreach (var hit in _hits)
+            {
+                int i = hit.threat.shell == shell && CanPullDown(hit.threat) ? IndexOf(hit.threat.id) : -1;
+                if (i < 0 || i < _dead.Length && _dead[i]) continue;
+                Deorbit(i);
+                return true;
+            }
             int start = (int)(_rand() * n);
             for (int k = 0; k < n; k++)
             {
@@ -1031,21 +1047,28 @@ namespace Orbital.Simulation
                 var o = list[i];
                 if (i < _dead.Length && _dead[i]) continue;
                 if (!o.IsDebris || o.shell != shell || !Capturable(o)) continue;
-                Vec3d where = i < _pos.Length ? _pos[i] : o.orbit.PositionAt(State.simTime, _k);
-                o.orbit = OrbitMath.RetroBurn(o.orbit, State.simTime, DeorbitPeriapsis, _k);
-                o.ballistic = Math.Max(o.ballistic, 2);
-                Push(SimEventType.CleanupDeorbit, shell, 0, 0, 0, o.id, 0, where);
-                if (Mods.salvageLevel > 0)
-                {
-                    double bounty = GetSalvageBounty(shell);
-                    State.money += bounty;
-                    State.totalEarned += bounty;
-                    State.shells[shell].salvageEarned += bounty;
-                    Push(SimEventType.Salvage, shell, bounty, 0, 0, o.id, 0, where);
-                }
+                Deorbit(i);
                 return true;
             }
             return false;
+        }
+
+        /// <summary>Sends object i down into the atmosphere, and collects its bounty.</summary>
+        private void Deorbit(int i)
+        {
+            var o = State.objects[i];
+            int shell = o.shell;
+            Vec3d where = i < _pos.Length ? _pos[i] : o.orbit.PositionAt(State.simTime, _k);
+            o.orbit = OrbitMath.RetroBurn(o.orbit, State.simTime, DeorbitPeriapsis, _k);
+            o.ballistic = Math.Max(o.ballistic, 2);
+            o.clearUntil = State.simTime + Config.warningTime;
+            Push(SimEventType.CleanupDeorbit, shell, 0, 0, 0, o.id, 0, where);
+            if (Mods.salvageLevel <= 0) return;
+            double bounty = GetSalvageBounty(shell);
+            State.money += bounty;
+            State.totalEarned += bounty;
+            State.shells[shell].salvageEarned += bounty;
+            Push(SimEventType.Salvage, shell, bounty, 0, 0, o.id, 0, where);
         }
 
         // ------------------------------------------------------------------ object bookkeeping
@@ -1060,7 +1083,8 @@ namespace Orbital.Simulation
             orbit.UpdateRates(_k);
             var o = new SpaceObject
             {
-                id = State.nextId++, kind = kind, shell = shell, family = family, orbit = orbit, born = State.simTime
+                id = State.nextId++, kind = kind, shell = shell, family = family, orbit = orbit, born = State.simTime,
+                clearUntil = State.simTime + (kind == ObjectKind.Fragment ? Config.collisionGrace : Config.warningTime)
             };
             switch (kind)
             {
@@ -1119,7 +1143,7 @@ namespace Orbital.Simulation
             int w = 0;
             for (int r = 0; r < list.Count; r++)
             {
-                if (_dead[r]) continue;
+                if (_dead[r]) { DropPath(list[r]); continue; }
                 list[w] = list[r];
                 _pos[w] = _pos[r];
                 _prev[w] = _prev[r];

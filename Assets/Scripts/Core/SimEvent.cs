@@ -19,7 +19,8 @@ namespace Orbital.Core
         Breakup,
         /// <summary>Two untracked pieces collided somewhere in the shell (position is representative).</summary>
         DebrisCollision,
-        /// <summary>A satellite manoeuvred around a predicted conjunction (id = satellite).</summary>
+        /// <summary>A satellite dodged (id = satellite, value = 1 if it moved out of the way of a large object, 0 for
+        /// small debris).</summary>
         Dodge,
         /// <summary>A shielded satellite or rocket survived a hit (id).</summary>
         ShieldHit,
@@ -74,7 +75,10 @@ namespace Orbital.Core
         /// <summary>A cargo ship landed on the Moon (id = launch, value = building, value2 = its new level).</summary>
         MoonLanding,
         /// <summary>Debris destroyed a cargo ship on its way to the Moon (id = launch, value2 = building).</summary>
-        MoonCargoLost
+        MoonCargoLost,
+        /// <summary>A large object will hit a satellite (id = satellite, id2 = the object, flags = its ObjectKind,
+        /// value = seconds left).</summary>
+        CollisionWarning
     }
 
     /// <summary>

@@ -32,9 +32,11 @@ namespace Orbital.Simulation
         /// <summary>Share of the satellite's lifespan that is left (0..1).</summary>
         public double GetLifeFraction(SpaceObject o)
         {
-            double full = o.lifespan > 0 ? o.lifespan : GetSatelliteLifespan(o.shell, o.mods); // older saves
+            double full = FullLifespan(o);
             return full > 0 ? Math.Max(0, Math.Min(1, (o.expiry - State.simTime) / full)) : 0;
         }
+
+        private double FullLifespan(SpaceObject o) => o.lifespan > 0 ? o.lifespan : GetSatelliteLifespan(o.shell, o.mods); // older saves
 
         /// <summary>
         /// Price of fitting a module to a satellite in orbit: what the same module adds to a launch now (one launch

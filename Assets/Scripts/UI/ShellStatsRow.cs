@@ -64,7 +64,7 @@ namespace Orbital.UI
             var riskLabel = UIFactory.Text("RiskLabel", t, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.TopLeft, "Satellite risk");
             UIFactory.Place(riskLabel.rectTransform, left, 137, 100, 16);
             _riskText = new BufferedText(UIFactory.Text("Risk", t, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.TopRight));
-            UIFactory.Place(_riskText.Target.rectTransform, width - 14 - 180, 137, 180, 16);
+            UIFactory.Place(_riskText.Target.rectTransform, width - 14 - 206, 137, 206, 16);
             _risk = new Meter("RiskBar", t, UIFactory.Green);
             UIFactory.Place(_risk.Track, left, 157, inner, 7);
             // Hot zone: from the gold line the band pays a premium, rising to the full premium at the red line.
@@ -153,7 +153,9 @@ namespace Orbital.UI
                 r.Append("<color=#FFB36B>-$").AppendNumber(spend).Append("/s</color>  ");
             }
             else if (sim.IsCleanupUnpaid(_shell)) r.Append("<color=#FFB36B>cleanup unpaid</color>  ");
-            r.Append("<b><color=#EAF2FC>").AppendPercent(risk).Append("</color></b>");
+            r.Append("<b><color=#EAF2FC>");
+            AppendLosses(r, sim, risk);
+            r.Append("</color></b>");
             _riskText.Commit();
 
             var l = _launch.Begin();
@@ -184,6 +186,16 @@ namespace Orbital.UI
             Set(_background, bg);
             Set(_border, border);
             Set(_glow, glow);
+        }
+
+        /// <summary>What small debris costs the band: "1 loss / 4 min". An empty band shows the odds a satellite there would face.</summary>
+        private void AppendLosses(CharBuffer b, SimulationService sim, double risk)
+        {
+            double perMinute = sim.GetSmallDebrisLossesPerMinute(_shell);
+            if (sim.GetSatelliteCount(_shell) == 0) b.AppendPercent(risk);
+            else if (perMinute < 1 / 30.0) b.Append("losses rare");
+            else if (perMinute < 1 / 1.5) b.Append("1 loss / ").AppendInt((long)System.Math.Round(1 / perMinute)).Append(" min");
+            else b.AppendFixed1(perMinute).Append(" losses/min");
         }
 
         private static void Set(Graphic g, Color c)

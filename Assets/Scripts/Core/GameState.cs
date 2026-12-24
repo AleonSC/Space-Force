@@ -60,6 +60,8 @@ namespace Orbital.Core
         public bool autoLaunchPaused;
         /// <summary>Target shell of the auto-launcher (-1 = none yet: older saves take the selected shell).</summary>
         public int autoLaunchShell = -1;
+        /// <summary>When Collision Avoidance can move the next satellite.</summary>
+        public double autoDodgeReadyAt;
         /// <summary>Debris has become a problem once: the Cleanup upgrades are shown.</summary>
         public bool cleanupRevealed;
         /// <summary>The player is holding Clean (sweeping the selected shell). Not saved.</summary>

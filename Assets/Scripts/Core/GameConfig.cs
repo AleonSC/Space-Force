@@ -67,7 +67,7 @@ namespace Orbital.Core
         public double smallDebrisMass = 1;
         [Tooltip("Hard cap on tracked objects; beyond it new fragments are counted as untracked debris.")]
         public int maxTrackedObjects = 2500;
-        [Tooltip("New objects ignore conjunctions this long (pieces of one breakup start out together).")]
+        [Tooltip("The pieces of a breakup hit nothing this long (they start out together).")]
         public double collisionGrace = 1.0;
 
         [Header("Breakup (NASA Standard Breakup Model)")]
@@ -136,7 +136,17 @@ namespace Orbital.Core
         [Tooltip("Small untracked debris shed when a satellite dies without deorbit tech (the dead bus itself stays tracked).")]
         public double expiredSatelliteDebris = 1;
 
-        [Header("Collision avoidance")]
+        [Header("Collision warnings and avoidance")]
+        [Tooltip("How long before a large object hits a satellite the warning comes, in seconds. Launches, stages and retired satellites are timed to miss everything for this long.")]
+        public double warningTime = 20;
+        [Tooltip("Large objects hit a satellite within this many times the sum of their collision radii (more = more warnings).")]
+        public double satelliteReach = 2;
+        [Tooltip("Share of its full lifespan a satellite uses up to dodge (fuel).")]
+        public double dodgeLifeCost = 0.1;
+        [Tooltip("Price of pulling down a large object at once, as a fraction of a launch into its band.")]
+        public double pullDownCost = 0.25;
+        [Tooltip("Dodges Collision Avoidance makes by itself, per minute and level.")]
+        public double autoDodgesPerMinute = 2;
         public double maxDodgeChance = 0.9;
 
         [Header("Manual clean")]
@@ -335,7 +345,7 @@ namespace Orbital.Core
                     UpgradeEffect.LaunchCostMultiplier, 1e6, 3, 5, 0.10),
                 new MoonBuildingDefinition("solar_field", "Solar Field", "Satellites earn 10% more", "Sea of Tranquility", 0.7, 23.5,
                     UpgradeEffect.SatelliteIncome, 1.5e6, 3, 5, 0.10),
-                new MoonBuildingDefinition("far_side_radar", "Far-side Radar", "Debris hits satellites 15% less", "Daedalus crater, far side", -5.9, 179.4,
+                new MoonBuildingDefinition("far_side_radar", "Far-side Radar", "Small debris hits satellites 15% less", "Daedalus crater, far side", -5.9, 179.4,
                     UpgradeEffect.HitReduction, 1.2e6, 3, 5, 0.15),
             };
         }
@@ -371,7 +381,7 @@ namespace Orbital.Core
                     UpgradeCategory.Satellites, UpgradeEffect.DeorbitChance, 110, 2, 4, 0.25),
                 new UpgradeDefinition("formation_flying", "Compact Buses", "Smaller satellites: 10% fewer debris hits per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.SatelliteSize, 220, 2.3, 4, 0.10),
-                new UpgradeDefinition("avoidance", "Collision Avoidance", "Radar and thrusters: satellites dodge 20% of debris hits per level.",
+                new UpgradeDefinition("avoidance", "Collision Avoidance", "Satellites dodge by themselves: 2 large objects a minute and 20% of small debris hits per level.",
                     UpgradeCategory.Satellites, UpgradeEffect.DodgeChance, 180, 2, 4, 0.20),
 
                 // Cleanup

@@ -142,6 +142,10 @@ namespace Orbital.Simulation
         /// <summary>Near misses per minute expected across the band's satellites right now (display only).</summary>
         public double GetCloseCallsPerMinute(int shell) => _closeCallRate[shell] * 60;
 
+        /// <summary>Satellites per minute the band should lose to small debris as things are, after shields and dodges.
+        /// These hits cannot be seen coming; large objects are left out (see <see cref="Warnings"/>).</summary>
+        public double GetSmallDebrisLossesPerMinute(int shell) => _smallLossRate[shell] * 60;
+
         /// <summary>Satellites one launch with loadout <paramref name="mods"/> puts in orbit.</summary>
         public int SatellitesPerLaunch(int mods) =>
             LaunchMods.Has(mods, LaunchMod.Rideshare) ? Math.Max(1, Config.rideshareSatellites) : 1;

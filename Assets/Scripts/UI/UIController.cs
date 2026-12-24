@@ -15,7 +15,7 @@ namespace Orbital.UI
     /// Everything is docked to an edge and the middle stays clear: top bar = money, health, totals, date and view controls;
     /// left = shell cards (also the target picker) over the next goal and mission log; right = tabbed upgrades or, instead of
     /// them, the satellite tracker or the Moon base, over the mining planner and the launch cam's telemetry; bottom = the action dock (plane,
-    /// mission add-ons, Sweep, Launch, Auto). Each is a <see cref="Drawer"/> that can be slid off its edge ([H] for all).
+    /// mission add-ons, Sweep, Launch, Auto) with collision warnings above it. Each is a <see cref="Drawer"/> that can be slid off its edge ([H] for all).
     /// </summary>
     public sealed class UIController : MonoBehaviour
     {
@@ -96,6 +96,7 @@ namespace Orbital.UI
         private Banner _banner;
         private MilestoneTracker _milestones;
         private DangerOverlay _danger;
+        private CollisionAlerts _alerts;
         private RectTransform _moneyRt, _launchRt, _upgradePanel;
         private Vector2 _launchHome;
         private double _moneyShown;
@@ -842,7 +843,9 @@ namespace Orbital.UI
             // The dock keeps clear of the bottom corners too, and the telemetry sits on top of the mining planner.
             left = Mathf.Max(left, _logDrawer.Open);
             right = Mathf.Max(right, Mathf.Max(_recoveryDrawer.Open, _telemetryDrawer.Open));
-            _dockDrawer.MoveAlong((left * LeftWidth - right * RightWidth) * 0.5f);
+            float dock = (left * LeftWidth - right * RightWidth) * 0.5f;
+            _dockDrawer.MoveAlong(dock);
+            _alerts.MoveTo(dock, Mathf.Lerp(44f, Edge + DockHeight + 24f, _dockDrawer.Open)); // clear of its tab
             _telemetryDrawer.MoveAlong(Edge + _recoveryDrawer.Present * (RecoveryPanel.Height + Edge));
         }
 
@@ -884,6 +887,7 @@ namespace Orbital.UI
 
         private void BuildFeedback(RectTransform root, RectTransform goal)
         {
+            _alerts = new CollisionAlerts(root, _controller);
             _popups = new FloatingText(root, _controller);
             _popups.MoneyAnchor = () => _topDrawer.Open < 0.5f
                 ? _topDrawer.TabCentre + new Vector2(0f, -34f) * root.lossyScale.x // canvas units -> pixels
@@ -915,6 +919,7 @@ namespace Orbital.UI
         private void UpdateFeedback(float dt)
         {
             _popups.Update(dt);
+            _alerts.Update(dt);
             _banner.Update(dt);
             _milestones.Update(dt);
             _danger.Update(dt);
@@ -1029,6 +1034,7 @@ namespace Orbital.UI
                 _spaceHeld = false;
                 if (!_spaceCancelled) TryLaunch();
             }
+            if (GameInput.Down(KeyCode.D)) _alerts.DodgeSoonest();
             if (GameInput.Down(KeyCode.H)) ToggleAllDrawers();
             if (GameInput.Down(KeyCode.P)) { _controller.CycleFamily(); GameAudio.Play(Sfx.Click, 0.5f); }
             if (GameInput.Down(KeyCode.A))

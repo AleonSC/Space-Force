@@ -228,7 +228,7 @@ namespace Orbital.UI
         }
 
         /// <summary>Does the line of sight from the camera to p pass through a ball in the origin (radius squared)?</summary>
-        private static bool Behind(Vector3 c, Vector3 p, float radius2)
+        internal static bool Behind(Vector3 c, Vector3 p, float radius2)
         {
             Vector3 d = p - c;
             float t = Mathf.Clamp01(-Vector3.Dot(c, d) / Mathf.Max(d.sqrMagnitude, 1e-9f));
@@ -267,6 +267,12 @@ namespace Orbital.UI
                             }
                     }
                     if (o.IsDebris) _sb.Append("\n<color=#FF8A7A>Debris: a collision hazard</color>");
+                    foreach (var w in sim.Warnings)
+                    {
+                        if (w.satellite != o && w.threat != o) continue;
+                        _sb.Append("\n<color=#FF5F5F><b>Will hit ").Append(w.threat == o ? "SAT " + w.satellite.id : KindName(w.threat.kind).ToLowerInvariant() + " #" + w.threat.id)
+                            .Append(" in ").Append(Mathf.CeilToInt((float)(w.time - _controller.RenderTime))).Append("s</b></color>");
+                    }
                     break;
                 }
                 case TargetType.Ascent:
@@ -396,7 +402,7 @@ namespace Orbital.UI
             return s >= 60 ? (s / 60) + "m " + (s % 60) + "s" : s + "s";
         }
 
-        private static string KindName(ObjectKind kind)
+        internal static string KindName(ObjectKind kind)
         {
             switch (kind)
             {
