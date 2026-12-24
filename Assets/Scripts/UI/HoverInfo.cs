@@ -367,8 +367,8 @@ namespace Orbital.UI
                     if (o.IsHunter)
                     {
                         double wait = o.readyAt - _controller.RenderTime;
-                        _sb.Append("\nGun reaches ").Append(((float)sim.GetHunterRange(o.shell) * (float)PhysicsConstants.EarthRadiusKm).ToString("#,0")).Append(" km, ")
-                            .Append((sim.GunAccuracy * 100).ToString("0")).Append("% hit, ").Append(wait > 0 ? "ready in " + Mathf.CeilToInt((float)wait) + "s" : "ready");
+                        _sb.Append(sim.HasLasers ? "\nLaser reaches " : "\nGun reaches ").Append(((float)sim.GetHunterRange(o.shell) * (float)PhysicsConstants.EarthRadiusKm).ToString("#,0")).Append(" km, ")
+                            .Append((sim.HitChance * 100).ToString("0")).Append("% hit, ").Append(wait > 0 ? "ready in " + Mathf.CeilToInt((float)wait) + "s" : "ready");
                     }
                     else if (o.IsShip) _sb.Append("\nCollects ").Append(sim.GetSweeperRate().ToString("0.0")).Append(" small debris/s");
                     if (o.kind == ObjectKind.Satellite)

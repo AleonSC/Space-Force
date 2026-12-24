@@ -10,7 +10,7 @@ namespace Orbital.Editor
     public static class BalanceSimMenu
     {
         /// <summary>
-        /// Runs both scripted strategies headlessly and logs money, debris and runaway timing at
+        /// Runs the scripted strategies headlessly and logs money, debris and runaway timing at
         /// 2, 5, 15 (and 30) minutes, followed by a pass/fail check of the balance targets.
         /// </summary>
         [MenuItem("Tools/Orbital/Run Balance Sim")]
@@ -18,13 +18,11 @@ namespace Orbital.Editor
         {
             var config = GameConfig.LoadOrCreateDefault();
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var dirty = BalanceSimulator.Run(config, BalanceStrategy.IgnoreCleanup, BalanceSimulator.DefaultCheckpoints);
-            var clean = BalanceSimulator.Run(config, BalanceStrategy.CleanupEarly, BalanceSimulator.DefaultCheckpoints);
-            var edge = BalanceSimulator.Run(config, BalanceStrategy.RideTheEdge, BalanceSimulator.DefaultCheckpoints);
+            var (dirty, clean, edge) = BalanceTargets.Run(config);
             sw.Stop();
 
-            string report = BalanceSimulator.FormatReport(config, new[] { dirty, clean, edge });
-            report += "\n" + BalanceTargets.Evaluate(dirty, clean, edge) + $"\n(simulated 3 x 30 min in {sw.ElapsedMilliseconds} ms)";
+            string report = BalanceSimulator.FormatReport(config, new[] { dirty, clean[0], edge[0] });
+            report += "\n" + BalanceTargets.Evaluate(dirty, clean, edge) + $"\n(simulated {1 + clean.Length + edge.Length} x 30 min in {sw.ElapsedMilliseconds} ms)";
             Debug.Log(report);
         }
 

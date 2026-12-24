@@ -56,6 +56,9 @@ namespace Orbital.Core
         /// <summary>Level 1 unlocks Sweeper Ships; each extra level makes them faster by v.</summary>
         SweeperShips,
         /// <summary>Chance that a gun hits + v * level (at most GameConfig.maxGunAccuracy).</summary>
-        GunAccuracy
+        GunAccuracy,
+        /// <summary>The player's own guns and those of Hunter Ships become lasers: they fire x (1 + v * level) as fast, hit
+        /// with GameConfig.laserAccuracy, and sweeping costs nothing.</summary>
+        LaserWeapons
     }
 }

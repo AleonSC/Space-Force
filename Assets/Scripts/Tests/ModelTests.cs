@@ -11,7 +11,7 @@ namespace Orbital.Tests
         private static readonly string[] InTwoSizes =
         {
             "Satellite0", "Satellite1", "Satellite2", "Satellite3", "DeadSatellite0", "DeadSatellite1", "DeadSatellite2", "DeadSatellite3",
-            "HunterShip", "DeadHunterShip", "SweeperShip", "DeadSweeperShip",
+            "HunterShip", "DeadHunterShip", "GunHunterShip", "DeadGunHunterShip", "SweeperShip", "DeadSweeperShip",
             "Rocket", "RocketWithBoosters", "SideBooster", "Booster", "BoosterWings", "UpperStage", "Fairing", "CargoLander"
         };
         private static readonly string[] InOneSize = { "Fragment", "GroundLaser1", "GroundLaser2", "GroundLaser3", "GroundLaser4", "GroundLaserBarrel" };
@@ -67,10 +67,13 @@ namespace Orbital.Tests
         [Test]
         public void ModelsFaceTheRightWayAtTheRightSize()
         {
-            var hunter = ShipModels.Load("HunterShip").bounds; // its laser points forwards, its wings to the sides
-            Assert.AreEqual(0.98f, hunter.max.z, 0.05f);
-            Assert.AreEqual(-0.76f, hunter.min.z, 0.05f);
-            Assert.AreEqual(0.75f, hunter.max.x, 0.05f);
+            foreach (var name in new[] { "HunterShip", "GunHunterShip" })
+            {
+                var hunter = ShipModels.Load(name).bounds; // its laser or gun points forwards, its wings to the sides
+                Assert.AreEqual(0.98f, hunter.max.z, 0.05f, name);
+                Assert.AreEqual(-0.76f, hunter.min.z, 0.05f, name);
+                Assert.AreEqual(0.75f, hunter.max.x, 0.05f, name);
+            }
 
             var satellite = ShipModels.Load("Satellite0").bounds; // beacon away from the Earth, dish towards it
             Assert.AreEqual(0.50f, satellite.max.y, 0.05f);
@@ -84,7 +87,7 @@ namespace Orbital.Tests
         [Test]
         public void LampsGlowOnlyWhileAShipLives()
         {
-            foreach (var name in new[] { "HunterShip", "SweeperShip", "Satellite0" })
+            foreach (var name in new[] { "HunterShip", "GunHunterShip", "SweeperShip", "Satellite0" })
                 foreach (bool map in new[] { false, true })
                 {
                     Assert.Greater(Brightest(ShipModels.Load(name, map)), 0.9f, name);

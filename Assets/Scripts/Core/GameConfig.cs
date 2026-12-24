@@ -154,6 +154,8 @@ namespace Orbital.Core
         public double gunAccuracy = 0.5;
         [Tooltip("No upgrade makes guns hit more often than this.")]
         public double maxGunAccuracy = 0.85;
+        [Tooltip("Chance that a laser hits, once Laser Weapons have replaced the guns.")]
+        public double laserAccuracy = 0.98;
 
         [Header("Manual clean")]
         [Tooltip("Rounds fired at small debris per manualCleanCooldown (how many hit depends on gunAccuracy).")]
@@ -422,7 +424,7 @@ namespace Orbital.Core
                     UpgradeCategory.Satellites, UpgradeEffect.DodgeChance, 180, 2, 4, 0.20),
 
                 // Cleanup
-                new UpgradeDefinition("catalog", "Debris Catalog", "The guns you sweep with fire +100% faster per level.",
+                new UpgradeDefinition("catalog", "Debris Catalog", "You fire +100% faster per level while sweeping.",
                     UpgradeCategory.Cleanup, UpgradeEffect.ManualCleanPower, 80, 4, 4, 1.0),
                 new UpgradeDefinition("gunnery", "Fire Control", "Guns hit more often: +7% per level, from 50% to 85% at best. For your own guns and Hunter Ships.",
                     UpgradeCategory.Cleanup, UpgradeEffect.GunAccuracy, 120, 2.5, 5, 0.07),
@@ -432,8 +434,10 @@ namespace Orbital.Core
                     UpgradeCategory.Cleanup, UpgradeEffect.HunterShips, 200, 1.8, 6, 0.30),
                 new UpgradeDefinition("sweepers", "Sweeper Ships", "Unlocks Sweeper Ships to launch: they collect their band's small debris. More levels: 30% faster.",
                     UpgradeCategory.Cleanup, UpgradeEffect.SweeperShips, 1000, 2, 6, 0.30),
+                new UpgradeDefinition("lasers", "Laser Weapons", "Lasers replace your guns and those of Hunter Ships: 98% hit, 50% faster, and sweeping is free.",
+                    UpgradeCategory.Cleanup, UpgradeEffect.LaserWeapons, 50000, 1, 1, 0.5).After("gunnery", 5),
                 new UpgradeDefinition("laser", "Ground Laser", "A station on the ground. Removes up to 3 small debris/s per level from LEO as they pass over it.",
-                    UpgradeCategory.Cleanup, UpgradeEffect.GroundLaser, 1000, 3.6, 4, 3.0),
+                    UpgradeCategory.Cleanup, UpgradeEffect.GroundLaser, 1000, 3.6, 4, 3.0).After("lasers", 1),
                 new UpgradeDefinition("targeting", "Targeting Data", "Hunters, sweepers and the ground laser work 25% faster per level.",
                     UpgradeCategory.Cleanup, UpgradeEffect.CleanupEfficiency, 300, 2.3, 4, 0.25),
                 new UpgradeDefinition("salvage", "Salvage Contracts", "Cleanup refunds 25% of its cost per level, and every large object it clears pays a bounty (more in hot bands).",

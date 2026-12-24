@@ -14,6 +14,7 @@ namespace Orbital.View
     /// and the piece breaks up; then the camera cuts to the next one. Smaller junk drifts past, and is shot at for all the
     /// other rounds the sweep fires, so the picture keeps pace with the count. Each shot starts where its target is, and then
     /// runs in slow motion. Large tracked objects get one round each, and what happens is what the simulation says.
+    /// With Laser Weapons it is a beam instead: it stays on the piece and burns through it.
     /// Nothing here changes the simulation. It draws only while the window is open.
     /// </summary>
     [DefaultExecutionOrder(110)] // after everything has moved
@@ -37,20 +38,24 @@ namespace Orbital.View
         /// <summary>Seconds that a round is in the picture before it gets to its target, and between two rounds.</summary>
         private const float Flight = 0.36f, RoundGap = 0.60f;
         private const int MostRounds = 5;
+        /// <summary>Seconds that a beam takes to burn through its target, and between two beams.</summary>
+        private const float BurnTime = 0.85f, BeamGap = 1f;
         /// <summary>Speed (a second) and length of a round's streak, and how far past its target it is seen, in model units.</summary>
         private const float RoundSpeed = 62f, Streak = 4.2f, PastTarget = 14f;
 
         private const int Drifters = 9, Shots = 4, RingSegments = 64, LinePoints = 14;
-        private const float ShotFlight = 0.20f, ShotTime = 0.42f;
+        private const float ShotFlight = 0.20f, ShotBurn = 0.12f, ShotTime = 0.42f;
 
         private static readonly Color Tracer = new Color(1f, 0.56f, 0.16f), TracerCore = new Color(1f, 0.92f, 0.70f);
+        private static readonly Color Beam = new Color(1f, 0.20f, 0.30f), BeamCore = new Color(1f, 0.80f, 0.86f), Plasma = new Color(0.62f, 0.72f, 1f);
+        private static readonly Color Glare = new Color(1f, 0.70f, 0.72f, 0.55f), RedGlare = new Color(1f, 0.14f, 0.20f, 0.07f);
         private static readonly Color Fire = new Color(1f, 0.52f, 0.18f), Hot = new Color(1f, 0.86f, 0.62f);
         private static readonly Color BlastGlare = new Color(1f, 0.80f, 0.55f, 0.42f), FireGlare = new Color(1f, 0.40f, 0.12f, 0.24f);
         private static readonly Color Vapour = new Color(0.55f, 0.50f, 0.50f, 0.20f);
 
         private static readonly int HitId = Shader.PropertyToID("_Hit"), BurntId = Shader.PropertyToID("_Burnt"), HeatId = Shader.PropertyToID("_Heat");
         private static readonly int CrackId = Shader.PropertyToID("_Crack"), CrumbleId = Shader.PropertyToID("_Crumble"), PieceId = Shader.PropertyToID("_Piece");
-        private static readonly int NoiseId = Shader.PropertyToID("_Noise"), SeedsId = Shader.PropertyToID("_Seeds");
+        private static readonly int DashesId = Shader.PropertyToID("_Dashes"), NoiseId = Shader.PropertyToID("_Noise"), SeedsId = Shader.PropertyToID("_Seeds");
         private static readonly int FlashId = Shader.PropertyToID("_Flash"), FlashColorId = Shader.PropertyToID("_FlashColor");
 
         /// <summary>A small piece passing by. <see cref="shot"/>: seconds since a round was fired at it, negative if none was;
@@ -62,7 +67,7 @@ namespace Orbital.View
             public Quaternion turn;
             public float scale, spin, shot, wait;
             public int line; // of the round, while it can be seen
-            public bool miss;
+            public bool miss, beam; // it is a laser's
             public Vector3 past;
         }
 
@@ -78,10 +83,10 @@ namespace Orbital.View
         private RenderTexture _picture;
         private Transform _stage;
         private SweepModels _models;
-        private Material _burn, _haloMaterial, _coreMaterial;
+        private Material _burn, _haloMaterial, _coreMaterial, _pulseMaterial;
         private MaterialPropertyBlock _props;
         private ParticleSystem _light, _smoke, _sparks;
-        private LineRenderer _halo, _core, _ring;
+        private LineRenderer _halo, _core, _pulses, _ring;
         private readonly LineRenderer[] _shots = new LineRenderer[Shots];
 
         // The target.
@@ -91,6 +96,7 @@ namespace Orbital.View
         private int _objectId; // of a tracked object; 0 = a small piece
         private bool _waiting; // aims at a large object until the sweep takes its next shot
         private float _fireAt; // when the first round is fired
+        private bool _laser; // it is shot at with lasers, not guns
         private int _rounds, _round; // how many are fired, the last of which hits if...
         private bool _willHit;
         private Vector3 _past; // where a round that misses goes past, from the middle of the target
@@ -107,6 +113,7 @@ namespace Orbital.View
         private int _nextObject;
         private bool _nextHit;
         private float _shotsDue, _missesDue, _shotTimer, _shotGap;
+        private float _plumeDue, _sparksDue, _smokeDue; // of what a beam burns off
         private readonly Drifter[] _drifters = new Drifter[Drifters];
         private float _shake;
 
@@ -175,8 +182,11 @@ namespace Orbital.View
 
             _haloMaterial = WorldSpace.Glow(2.2f);
             _coreMaterial = WorldSpace.Glow(6f);
+            _pulseMaterial = WorldSpace.Glow(5f, 1f, 7f);
+            _pulseMaterial.SetFloat("_DashFloor", 0f);
             _halo = Line("Round", Tracer, _haloMaterial);
             _core = Line("Core", TracerCore, _coreMaterial);
+            _pulses = Line("Pulses", BeamCore, _pulseMaterial);
             for (int i = 0; i < Shots; i++) _shots[i] = Line("Shot", Tracer, _coreMaterial);
             _ring = WorldSpace.Line("Shockwave", _stage, Hot, true, _haloMaterial);
             _ring.positionCount = RingSegments;
@@ -298,7 +308,7 @@ namespace Orbital.View
                 _last = pick;
                 Cut(_models.Junk[pick]);
                 int rounds = 1; // as many misses first as the guns really have
-                while (rounds < MostRounds && _rng.NextDouble() >= sim.GunAccuracy) rounds++;
+                while (rounds < MostRounds && _rng.NextDouble() >= sim.HitChance) rounds++;
                 StartFiring(AimTime, rounds, true);
                 return;
             }
@@ -319,6 +329,9 @@ namespace Orbital.View
         {
             _waiting = false;
             _fireAt = at;
+            _laser = _controller.Sim.HasLasers;
+            _halo.startColor = _laser ? Beam : Tracer; // SetLine gives the whole line the colour of its start
+            _core.startColor = _laser ? BeamCore : TracerCore;
             _rounds = rounds;
             _willHit = hit;
         }
@@ -365,7 +378,7 @@ namespace Orbital.View
             _light.Clear();
             _smoke.Clear();
             _sparks.Clear();
-            _halo.enabled = _core.enabled = _ring.enabled = false;
+            _halo.enabled = _core.enabled = _pulses.enabled = _ring.enabled = false;
             foreach (var line in _shots) line.enabled = false;
             _shake = 0f;
             Progress = 0f;
@@ -415,13 +428,17 @@ namespace Orbital.View
             Aim(target, view, dt);
         }
 
-        private float LastArrival => _fireAt + (_rounds - 1) * RoundGap + Flight;
+        private float LastArrival => _fireAt + (_rounds - 1) * Gap + Arrival;
+
+        /// <summary>Seconds between two shots, and from a shot to its end: the round is there, or the beam has burnt through.</summary>
+        private float Gap => _laser ? BeamGap : RoundGap;
+        private float Arrival => _laser ? BurnTime : Flight;
 
         private bool Finished() => _waiting
             ? _nextObject != 0 || _time > AimTime && _nextFound && _controller.State.sweeping || !_controller.Sim.TryGetObject(_objectId, out _)
             : _time > LastArrival + (_willHit ? BreakTime : MissTime);
 
-        /// <summary>Rounds fly past the target until one hits, and breaks it up.</summary>
+        /// <summary>Shots go past the target until one hits, and breaks it up.</summary>
         private void ShootTarget(Vector3 target, Quaternion view, float dt)
         {
             float size = _scale * Unit;
@@ -431,9 +448,10 @@ namespace Orbital.View
             if (t < 0f || !_willHit)
             {
                 State = _waiting || _time < _fireAt ? Stage.Aiming : t < 0f ? Stage.Firing : Stage.Missed;
+                if (State != Stage.Aiming && _laser) { Burn(target, turn, view, size, dt); return; }
                 Draw(_model, Placed(target, turn, _model.centre, size), Vector3.zero, 0f, 0f, 0f, 0f, -1);
                 Flash(target, 0f);
-                if (State == Stage.Aiming) { _halo.enabled = _core.enabled = false; Progress = 0f; }
+                if (State == Stage.Aiming) { _halo.enabled = _core.enabled = _pulses.enabled = false; Progress = 0f; }
                 else FlyRounds(target, turn, view, toSource);
                 return;
             }
@@ -441,7 +459,8 @@ namespace Orbital.View
             if (State != Stage.Destroyed) BreakUp(toSource);
             State = Stage.Destroyed;
             Progress = 1f;
-            FlyRounds(target, turn, view, toSource);
+            if (_laser) ShowBeam(_site, target + Local(turn, _hit) * Unit, Mathf.Clamp01(1f - t / 0.18f) * Flicker);
+            else FlyRounds(target, turn, view, toSource);
             float gone = Mathf.Clamp01(t / BreakTime);
             Flash(target, 5.5f * Mathf.Exp(-t * 5f));
             for (int i = 0; i < SweepModels.Pieces; i++)
@@ -472,13 +491,12 @@ namespace Orbital.View
             }
         }
 
-        /// <summary>The round that is on its way: one at a time.</summary>
-        private void FlyRounds(Vector3 target, Quaternion turn, Quaternion view, Vector3 toSource)
+        /// <summary>The shot that is on its way (one at a time): seconds since it was fired, and whether it hits.</summary>
+        private float Shot(Vector3 target, Quaternion turn, Quaternion view, out bool hits)
         {
             float t = _time - _fireAt;
-            int round = Mathf.Clamp((int)(t / RoundGap), 0, _rounds - 1);
-            bool hits = _willHit && round == _rounds - 1;
-            t -= round * RoundGap;
+            int round = Mathf.Clamp((int)(t / Gap), 0, _rounds - 1);
+            hits = _willHit && round == _rounds - 1;
             if (round != _round)
             {
                 // Fired: a flash at the gun, a place to hit, and a side to go past on.
@@ -486,8 +504,68 @@ namespace Orbital.View
                 _hit = HitPoint(turn, target, view);
                 float a = Range(0f, Mathf.PI * 2f);
                 _past = new Vector3(Mathf.Cos(a), Mathf.Sin(a) * 0.8f, 0f) * Range(1.35f, 2.1f);
-                Emit(_light, (_site - target) / Unit, Vector3.zero, (_site - transform.position).magnitude * PixelAngle * 16f / Unit, 0.12f, Hot);
+                Emit(_light, (_site - target) / Unit, Vector3.zero, (_site - transform.position).magnitude * PixelAngle * 16f / Unit, 0.12f, _laser ? Glare : Hot);
+                if (_laser && hits) Emit(_light, Local(turn, _hit), Vector3.zero, 1.8f, 0.14f, Glare);
             }
+            return t - round * Gap;
+        }
+
+        /// <summary>The beam that is on: it heats up its target and burns into it, or shines past.</summary>
+        private void Burn(Vector3 target, Quaternion turn, Quaternion view, float size, float dt)
+        {
+            float t = Shot(target, turn, view, out bool hits), done = Mathf.Clamp01(t / BurnTime), flicker = Flicker;
+            var matrix = Placed(target, turn, _model.centre, size);
+            Progress = done;
+            if (!hits)
+            {
+                Draw(_model, matrix, Vector3.zero, 0f, 0f, 0f, 0f, -1);
+                Flash(target, 0f);
+                Vector3 past = target + view * _past * Unit;
+                ShowBeam(_site, past + (past - _site).normalized * (PastTarget * Unit), Mathf.Clamp01((0.45f - t) / 0.2f) * flicker);
+                return;
+            }
+            Vector3 hit = target + Local(turn, _hit) * Unit, toSource = (_site - hit).normalized;
+            float heat = Mathf.Clamp01(t / 0.2f) * (0.75f + 0.45f * done);
+            Draw(_model, matrix, _hit, (0.10f + 0.52f * done * done) * _model.radius, heat, done * done * 1.1f, 0f, -1);
+            ShowBeam(_site, hit, flicker);
+            Flash(hit + toSource * (0.25f * Unit), flicker * (0.9f + 1.1f * done));
+            Ablate(Local(turn, _hit), toSource, flicker, 0.6f + 0.8f * done, dt);
+            _shake = 0.10f * done;
+        }
+
+        private float Flicker => 0.82f + 0.36f * Mathf.PerlinNoise(_time * 23f, _noise);
+
+        /// <summary>Metal boiling off where the beam hits: a jet of glowing vapour back along the beam, and sparks.</summary>
+        private void Ablate(Vector3 at, Vector3 toSource, float flicker, float strength, float dt)
+        {
+            Emit(_light, at, Vector3.zero, (0.55f + 0.25f * strength) * flicker, 0.05f, Glare);
+            Emit(_light, at, Vector3.zero, (1.5f + 0.8f * strength) * flicker, 0.05f, RedGlare);
+            for (_plumeDue += dt * 85f * strength; _plumeDue >= 1f; _plumeDue--)
+            {
+                Vector3 v = (toSource + RandomDir() * 0.42f) * Range(1.4f, 4.6f) * strength;
+                Emit(_light, at + v * 0.02f, v, Range(0.16f, 0.42f), Range(0.14f, 0.42f), Color.Lerp(Fire, Plasma, (float)_rng.NextDouble() * 0.55f));
+            }
+            for (_sparksDue += dt * 120f * strength; _sparksDue >= 1f; _sparksDue--)
+                Emit(_sparks, at, (toSource * 0.7f + RandomDir()) * Range(1.5f, 6.5f), Range(0.022f, 0.050f), Range(0.25f, 0.8f), Hot);
+            for (_smokeDue += dt * 22f; _smokeDue >= 1f; _smokeDue--)
+                Emit(_smoke, at, (toSource + RandomDir() * 0.6f) * Range(0.5f, 1.3f), Range(0.5f, 1.0f), Range(0.6f, 1.2f), Vapour);
+        }
+
+        private void ShowBeam(Vector3 from, Vector3 to, float strength)
+        {
+            bool on = strength > 0.01f;
+            _halo.enabled = _core.enabled = _pulses.enabled = on;
+            if (!on) return;
+            SetLine(_halo, from, to, 0.62f * strength, 11f * strength, 0.75f * strength);
+            SetLine(_core, from, to, 0.17f * strength, 5f * strength, strength);
+            SetLine(_pulses, from, to, 0.30f, 0f, 0.8f * strength);
+            _pulseMaterial.SetFloat(DashesId, (to - from).magnitude / (3.2f * Unit)); // the pulses are as long in every band
+        }
+
+        /// <summary>The round that is on its way.</summary>
+        private void FlyRounds(Vector3 target, Quaternion turn, Quaternion view, Vector3 toSource)
+        {
+            float t = Shot(target, turn, view, out bool hits);
             Vector3 at = target + (hits ? Local(turn, _hit) : view * _past) * Unit;
             float left = (Flight - t) * RoundSpeed;
             bool seen = FlyRound(_halo, at, toSource, left, hits, 0.34f, 7f, 0.7f);
@@ -581,15 +659,23 @@ namespace Orbital.View
                 var matrix = Placed(at, turn, d.model.centre, d.scale * Unit);
                 if (d.shot < 0f) { Draw(d.model, matrix, Vector3.zero, 0f, 0f, 0f, 0f, -1); continue; }
 
-                bool before = d.shot < ShotFlight;
+                float arrival = d.beam ? ShotBurn : ShotFlight;
+                bool before = d.shot < arrival;
                 d.shot += dt;
                 float t = d.shot;
                 if (d.line >= 0)
                 {
                     Vector3 to = d.miss ? at + view * d.past * Unit : at;
-                    if (!FlyRound(_shots[d.line], to, (_site - at).normalized, (ShotFlight - t) * RoundSpeed, !d.miss, 0.10f, 2.6f, 1f)) d.line = -1;
+                    if (d.beam)
+                    {
+                        float fade = Mathf.Clamp01(1f - (t - ShotBurn) / 0.16f);
+                        SetLine(_shots[d.line], _site, to, 0.10f * fade + 0.02f, 4.5f, fade);
+                        if (!d.miss) Emit(_light, middle, view * d.velocity, 2.4f * d.scale * fade, 0.05f, RedGlare);
+                        if (fade <= 0f) { _shots[d.line].enabled = false; d.line = -1; }
+                    }
+                    else if (!FlyRound(_shots[d.line], to, (_site - at).normalized, (ShotFlight - t) * RoundSpeed, !d.miss, 0.10f, 2.6f, 1f)) d.line = -1;
                 }
-                if (d.miss || t < ShotFlight)
+                if (d.miss || t < arrival)
                 {
                     Draw(d.model, matrix, Vector3.zero, 0f, 0f, 0f, 0f, -1);
                     if (d.miss && d.line < 0) d.shot = -1f;
@@ -603,7 +689,7 @@ namespace Orbital.View
                     for (int n = 0; n < 16; n++) Emit(_sparks, middle, drift + RandomDir() * Range(0.6f, 3.6f), Range(0.018f, 0.040f), Range(0.25f, 0.7f), Hot);
                     for (int n = 0; n < 6; n++) Emit(_light, middle, drift + RandomDir() * Range(0.2f, 1f), Range(0.12f, 0.3f), Range(0.25f, 0.5f), Fire);
                 }
-                t -= ShotFlight;
+                t -= arrival;
                 Draw(d.model, matrix, d.model.centre, 0f, 0.5f, 1.4f, Mathf.Clamp01(t / ShotTime) * 1.2f, -1);
                 if (t < ShotTime) continue;
                 if (d.line >= 0) _shots[d.line].enabled = false;
@@ -628,6 +714,8 @@ namespace Orbital.View
             target.shot = 0f;
             target.line = line;
             target.miss = miss;
+            target.beam = _controller.Sim.HasLasers;
+            _shots[line].startColor = target.beam ? Beam : Tracer;
             float a = Range(0f, Mathf.PI * 2f);
             target.past = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f) * Range(0.5f, 1.0f);
             _shots[line].enabled = true;
@@ -756,7 +844,7 @@ namespace Orbital.View
         {
             ReleasePicture();
             _models.Release();
-            foreach (var m in new[] { _burn, _haloMaterial, _coreMaterial }) Object.Destroy(m);
+            foreach (var m in new[] { _burn, _haloMaterial, _coreMaterial, _pulseMaterial }) Object.Destroy(m);
         }
     }
 }

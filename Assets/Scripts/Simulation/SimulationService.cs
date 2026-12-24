@@ -352,15 +352,25 @@ namespace Orbital.Simulation
 
         public bool IsUpgradeMaxed(int index) => State.upgrades[index].level >= Config.upgrades[index].maxLevel;
 
-        public bool CanAffordUpgrade(int index) => !IsUpgradeMaxed(index) && State.money >= GetUpgradeCost(index);
+        /// <summary>False until the upgrade it builds on is far enough. What a save already owns stays unlocked.</summary>
+        public bool IsUpgradeUnlocked(int index)
+        {
+            var def = Config.upgrades[index];
+            if (string.IsNullOrEmpty(def.requires) || State.upgrades[index].level > 0) return true;
+            int needed = Config.FindUpgradeIndex(def.requires);
+            return needed < 0 || State.upgrades[needed].level >= def.requiredLevel;
+        }
+
+        public bool CanAffordUpgrade(int index) => !IsUpgradeMaxed(index) && IsUpgradeUnlocked(index) && State.money >= GetUpgradeCost(index);
 
         public bool CanLaunch(int shell) => State.launchCooldown <= 0 && State.money >= GetLaunchCost(shell);
 
         public bool CanClean(int shell) =>
             ValidShell(shell) && State.cleanCooldown <= 0 && GetDebris(shell) >= 1 && State.money >= GetCleanCost(shell);
 
-        /// <summary>Money spent per manual Clean of <paramref name="shell"/> (after the Salvage Contracts refund).</summary>
-        public double GetCleanCost(int shell) => Config.shells[shell].cleanCost * (1 - Mods.salvageRefund);
+        /// <summary>Money spent on ammunition per manual Clean of <paramref name="shell"/> (after the Salvage Contracts refund).
+        /// Lasers need none.</summary>
+        public double GetCleanCost(int shell) => HasLasers ? 0 : Config.shells[shell].cleanCost * (1 - Mods.salvageRefund);
 
         /// <summary>Small debris per second that Sweeper Ships and the Ground Laser remove in <paramref name="shell"/> now (no
         /// more than there is).</summary>
@@ -374,7 +384,7 @@ namespace Orbital.Simulation
         public bool IsCleanupUnpaid(int shell) => shell == LaserBand && GetLaserRate() <= 0 && PotentialLaserRate() > 0 && GetUntrackedDebris(shell) >= 1;
 
         /// <summary>Small debris one Clean destroys: the rounds that hit.</summary>
-        public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier * GunAccuracy;
+        public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier * HitChance;
 
         /// <summary>Small debris per second a held Clean sweeps (same throughput as one Clean per cooldown).</summary>
         public double GetSweepRate() => GetManualCleanAmount() / Config.manualCleanCooldown;
@@ -382,7 +392,7 @@ namespace Orbital.Simulation
         /// <summary>Money per second a held Clean costs in <paramref name="shell"/> while there is debris to sweep.</summary>
         public double GetSweepCostRate(int shell) => GetCleanCost(shell) / Config.manualCleanCooldown;
 
-        public bool CanSweep(int shell) => ValidShell(shell) && GetDebris(shell) >= 1 && State.money > 0;
+        public bool CanSweep(int shell) => ValidShell(shell) && GetDebris(shell) >= 1 && (HasLasers || State.money > 0);
 
         /// <summary>Cleanup upgrades stay hidden until debris has become a problem once.</summary>
         public bool IsUpgradeRevealed(int index) =>
@@ -426,7 +436,7 @@ namespace Orbital.Simulation
             double removed = RemoveUntracked(shell, GetManualCleanAmount());
             if (ShootLargeDebris(shell)) removed += 1;
             State.cleanCooldown = Config.manualCleanCooldown;
-            Push(SimEventType.ManualClean, shell, removed, Config.manualCleanCooldown * GetSweepRounds() * (1 - GunAccuracy));
+            Push(SimEventType.ManualClean, shell, removed, Config.manualCleanCooldown * GetSweepRounds() * (1 - HitChance));
             return true;
         }
 
@@ -566,7 +576,7 @@ namespace Orbital.Simulation
         private void TickSweep(double dt)
         {
             int s = State.selectedShell;
-            if (!State.sweeping || !ValidShell(s) || GetDebris(s) < 1 || State.money <= 0)
+            if (!State.sweeping || !CanSweep(s))
             {
                 FlushSweepEvent(s);
                 return;
@@ -582,7 +592,7 @@ namespace Orbital.Simulation
                 if (ShootLargeDebris(s)) removed += 1;
             }
             _sweptPending += removed;
-            _missedPending += GetSweepRounds() * (1 - GunAccuracy) * dt * frac;
+            _missedPending += GetSweepRounds() * (1 - HitChance) * dt * frac;
             _sweepEventTimer += dt;
             if (_sweepEventTimer >= 0.5) FlushSweepEvent(s);
         }

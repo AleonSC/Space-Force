@@ -1,4 +1,8 @@
+using System;
+using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
+using Orbital.Core;
 
 namespace Orbital.Simulation
 {
@@ -8,6 +12,24 @@ namespace Orbital.Simulation
     /// </summary>
     public static class BalanceTargets
     {
+        /// <summary>Earnings differ by a few percent from one seed to the next, so the two players that are compared closely run
+        /// with all of these; the rest of the checks look at the first.</summary>
+        private static readonly uint[] Seeds = { 12345, 777, 4242, 31 };
+
+        /// <summary>The runs that the checks need: ignoring debris once, the careful and the edge player once per seed. All at the
+        /// same time (the simulation is plain C# and shares nothing but the config, which it only reads).</summary>
+        public static (BalanceResult dirty, BalanceResult[] clean, BalanceResult[] edge) Run(GameConfig config)
+        {
+            int n = Seeds.Length;
+            var runs = new BalanceResult[1 + 2 * n];
+            Parallel.For(0, runs.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, i =>
+            {
+                var player = i == 0 ? BalanceStrategy.IgnoreCleanup : i <= n ? BalanceStrategy.CleanupEarly : BalanceStrategy.RideTheEdge;
+                runs[i] = BalanceSimulator.Run(config, player, BalanceSimulator.DefaultCheckpoints, Seeds[i == 0 ? 0 : (i - 1) % n]);
+            });
+            return (runs[0], runs.Skip(1).Take(n).ToArray(), runs.Skip(1 + n).ToArray());
+        }
+
         public static bool EarlyLaunchesRewarding(BalanceResult dirty) =>
             dirty.snapshots[0].satellites[0] >= 12 && dirty.snapshots[0].incomePerSecond >= 15;
 
@@ -29,22 +51,24 @@ namespace Orbital.Simulation
 
         /// <summary>
         /// Riding the hot zone is a real strategy: it stays out of runaway, beats ignoring debris, and ends within
-        /// 15% of the careful player's 30-minute earnings (the premium pays for the losses it takes).
+        /// 15% of the careful player's 30-minute earnings (the premium pays for the losses it takes), averaged over the seeds.
         /// </summary>
-        public static bool EdgeRidingViable(BalanceResult dirty, BalanceResult clean, BalanceResult edge) =>
-            edge.firstRunaway[0] < 0 &&
-            edge.snapshots[3].totalEarned > dirty.snapshots[3].totalEarned &&
-            edge.snapshots[3].totalEarned >= clean.snapshots[3].totalEarned * 0.85;
+        public static bool EdgeRidingViable(BalanceResult dirty, BalanceResult[] clean, BalanceResult[] edge) =>
+            edge.All(e => e.firstRunaway[0] < 0 && e.snapshots[3].totalEarned > dirty.snapshots[3].totalEarned) &&
+            Earned(edge) >= Earned(clean) * 0.85;
 
-        public static string Evaluate(BalanceResult dirty, BalanceResult clean, BalanceResult edge = null)
+        private static double Earned(BalanceResult[] runs) => runs.Average(r => r.snapshots[3].totalEarned);
+
+        public static string Evaluate(BalanceResult dirty, BalanceResult[] cleans, BalanceResult[] edges)
         {
+            var clean = cleans[0];
             var sb = new StringBuilder("Balance targets:\n");
             Line(sb, "2 min: manual LEO launches rewarding", EarlyLaunchesRewarding(dirty));
             Line(sb, "5 min: LEO crowding visible, risk climbing", CrowdingVisibleAt5Min(dirty, clean));
             Line(sb, "~15 min: ignoring cleanup -> LEO runaway (10-20 min)", DirtyRunawayNear15Min(dirty));
             Line(sb, "clean strategy never goes runaway", CleanAvoidsRunaway(clean));
             Line(sb, "clean out-earns dirty long-term", CleanOutEarnsLongTerm(dirty, clean));
-            if (edge != null) Line(sb, "riding the hot zone is viable (no runaway, near clean earnings)", EdgeRidingViable(dirty, clean, edge));
+            Line(sb, $"riding the hot zone is viable (no runaway, near clean earnings: {Earned(edges) / Earned(cleans):P0} of them)", EdgeRidingViable(dirty, cleans, edges));
             return sb.ToString();
         }
 

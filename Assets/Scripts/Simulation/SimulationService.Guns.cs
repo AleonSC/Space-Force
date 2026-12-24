@@ -10,6 +10,8 @@ namespace Orbital.Simulation
     /// <see cref="GameConfig.maxGunAccuracy"/> and never always. A miss costs as much as a hit: money when sweeping, a
     /// reload for a Hunter Ship. Small debris is only counted, so there the misses are a share of the rounds; each shot at
     /// a large object is rolled.
+    /// Laser Weapons replace all of them: lasers work the same way, but fire faster, almost always hit
+    /// (<see cref="GameConfig.laserAccuracy"/>) and need no ammunition, so sweeping is free.
     /// </summary>
     public sealed partial class SimulationService
     {
@@ -17,8 +19,11 @@ namespace Orbital.Simulation
         private readonly SpaceObject[] _wrecks = new SpaceObject[16];
         private int _wreckCount;
 
-        /// <summary>Chance that a round hits.</summary>
-        public double GunAccuracy => Mods.gunAccuracy;
+        /// <summary>Chance that a shot hits.</summary>
+        public double HitChance => Mods.hitChance;
+
+        /// <summary>Lasers have replaced the player's guns and those of the Hunter Ships.</summary>
+        public bool HasLasers => Mods.laserWeapons;
 
         /// <summary>Rounds per second a held Clean fires, hits and misses.</summary>
         public double GetSweepRounds() => Config.manualCleanAmount * Mods.manualCleanMultiplier / Config.manualCleanCooldown;
@@ -38,7 +43,7 @@ namespace Orbital.Simulation
         {
             var o = State.objects[i];
             Vec3d where = PlaceOf(i);
-            bool hit = _rand() < GunAccuracy;
+            bool hit = _rand() < HitChance;
             Push(hit ? SimEventType.GunHit : SimEventType.GunMiss, o.shell, 0, 0, (int)o.kind, o.id, shipId, where);
             if (!hit) return false;
             _wrecks[_wreckCount++ % _wrecks.Length] = o;

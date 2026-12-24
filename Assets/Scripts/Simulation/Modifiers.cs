@@ -31,8 +31,10 @@ namespace Orbital.Simulation
         /// <summary>Large objects satellites dodge by themselves, per minute (Collision Avoidance).</summary>
         public double autoDodgesPerMinute;
         public double manualCleanMultiplier = 1;
-        /// <summary>Chance that a round of the player's guns or a Hunter Ship's hits (Fire Control).</summary>
-        public double gunAccuracy = 1;
+        /// <summary>Chance that a shot by the player or a Hunter Ship hits (Fire Control, Laser Weapons).</summary>
+        public double hitChance = 1;
+        /// <summary>The player and the Hunter Ships fire lasers instead of guns.</summary>
+        public bool laserWeapons;
         public double cleanupEfficiency = 1;
         /// <summary>Share of cleanup spending refunded (Salvage Contracts).</summary>
         public double salvageRefund;
@@ -47,6 +49,8 @@ namespace Orbital.Simulation
         public double hunterRange = 1;
         /// <summary>Small debris the Ground Laser removes per second at most, Targeting Data included.</summary>
         public double laserRate;
+        /// <summary>How much faster Hunter Ships fire with lasers.</summary>
+        private double laserSpeed = 1;
         /// <summary>Hits that still get through to satellites (far-side radar on the Moon).</summary>
         public double hitMultiplier = 1;
 
@@ -63,9 +67,11 @@ namespace Orbital.Simulation
             autoLauncherUnlocked = false;
             autoLaunchInterval = config.autoLaunchBaseInterval;
             huntersUnlocked = sweepersUnlocked = false;
+            laserSpeed = 1;
             hunterSpeed = sweeperSpeed = hunterRange = 1;
             laserRate = 0;
-            gunAccuracy = config.gunAccuracy;
+            hitChance = config.gunAccuracy;
+            laserWeapons = false;
 
             var defs = config.upgrades;
             for (int i = 0; i < defs.Length; i++)
@@ -76,7 +82,7 @@ namespace Orbital.Simulation
             }
             for (int i = 0; i < config.moonBuildings.Length; i++)
                 if (state.moonBase[i].level > 0) Apply(config, config.moonBuildings[i].effect, config.moonBuildings[i].valuePerLevel, state.moonBase[i].level);
-            hunterSpeed *= cleanupEfficiency;
+            hunterSpeed *= cleanupEfficiency * laserSpeed;
             sweeperSpeed *= cleanupEfficiency;
             laserRate *= cleanupEfficiency;
 
@@ -84,7 +90,7 @@ namespace Orbital.Simulation
             deorbitChance = Math.Min(1, deorbitChance);
             salvageRefund = Math.Min(0.9, salvageRefund); // cleaning stays a cost, never a money printer
             dodgeChance = Math.Min(config.maxDodgeChance, dodgeChance);
-            gunAccuracy = Math.Min(config.maxGunAccuracy, gunAccuracy);
+            hitChance = laserWeapons ? config.laserAccuracy : Math.Min(config.maxGunAccuracy, hitChance);
         }
 
         private void Apply(GameConfig config, UpgradeEffect effect, double v, int level)
@@ -109,7 +115,12 @@ namespace Orbital.Simulation
                     autoDodgesPerMinute += config.autoDodgesPerMinute * level;
                     break;
                 case UpgradeEffect.ManualCleanPower: manualCleanMultiplier *= 1 + v * level; break;
-                case UpgradeEffect.GunAccuracy: gunAccuracy += v * level; break;
+                case UpgradeEffect.GunAccuracy: hitChance += v * level; break;
+                case UpgradeEffect.LaserWeapons:
+                    laserWeapons = true;
+                    manualCleanMultiplier *= 1 + v * level;
+                    laserSpeed = 1 + v * level;
+                    break;
                 case UpgradeEffect.CleanupEfficiency: cleanupEfficiency *= 1 + v * level; break;
                 case UpgradeEffect.Salvage: salvageRefund += v * level; salvageLevel += level; break;
                 case UpgradeEffect.AsteroidIncome: asteroidMultiplier *= 1 + v * level; break;

@@ -15,10 +15,10 @@ namespace Orbital.UI
         private readonly int _index;
         private readonly Button _button;
         private readonly Image _background, _border, _tile, _icon, _costBg, _costBorder, _costGlow;
-        private readonly TextMeshProUGUI _cost, _level;
+        private readonly TextMeshProUGUI _cost, _level, _needs;
         private readonly Image[] _pips;
         private int _shownLevel = -1;
-        private int _shownState = -1; // 0 = unaffordable, 1 = affordable, 2 = maxed
+        private int _shownState = -1; // 0 = unaffordable, 1 = affordable, 2 = maxed, 3 = needs another upgrade first
         private float _flash;
 
         public GameObject Root { get; }
@@ -62,6 +62,14 @@ namespace Orbital.UI
                 _pips[i] = UIFactory.Panel("Pip " + i, t, UIFactory.TrackColor, UITheme.Pill);
                 UIFactory.Pin(_pips[i].rectTransform, Vector2.zero, TextLeft + i * step, 11, step - 4, 4);
             }
+            if (!string.IsNullOrEmpty(def.requires))
+            {
+                // In place of the pips, until it can be bought.
+                var first = controller.Config.upgrades[controller.Config.FindUpgradeIndex(def.requires)];
+                _needs = UIFactory.Text("Needs", t, 12.5f, UIFactory.Gold, TextAlignmentOptions.BottomLeft,
+                    "Needs " + first.displayName + (first.maxLevel > 1 ? " Lv " + def.requiredLevel : ""));
+                UIFactory.Pin(_needs.rectTransform, Vector2.zero, TextLeft, 6, textW + 6, 17);
+            }
 
             _button = UIFactory.Button("Buy", t, UIFactory.Gold, () => { controller.BuyUpgrade(index); _flash = 1f; }, out _costBg);
             UIFactory.Pin(_costBg.rectTransform, new Vector2(1, 0.5f), -12, 0, ButtonWidth, 44);
@@ -94,6 +102,7 @@ namespace Orbital.UI
                 case "gunnery": return Icon.Gun;
                 case "targeting": return Icon.Target;
                 case "nets": return Icon.Hunter;
+                case "lasers": return Icon.Laser;
                 case "laser": return Icon.Laser;
                 case "salvage": return Icon.Recycle;
                 case "sweepers": return Icon.Sweeper;
@@ -110,7 +119,6 @@ namespace Orbital.UI
             {
                 // Rare (only on purchase), so string building here is fine.
                 _shownLevel = level;
-                _cost.text = maxed ? "MAX" : "$" + NumberFormatter.Format(sim.GetUpgradeCost(_index));
                 _level.text = "Lv " + level + "/" + def.maxLevel;
                 for (int i = 0; i < _pips.Length; i++) _pips[i].color = i < level ? maxed ? UIFactory.Green : UIFactory.Cyan : UIFactory.TrackColor;
                 _shownState = -1; // price changed: restyle
@@ -123,8 +131,15 @@ namespace Orbital.UI
                 _background.color = Color.Lerp(UIFactory.RowColor, UIFactory.Alpha(UIFactory.Cyan, 0.5f), _flash);
             }
 
-            int state = maxed ? 2 : sim.CanAffordUpgrade(_index) ? 1 : 0;
+            int state = maxed ? 2 : !sim.IsUpgradeUnlocked(_index) ? 3 : sim.CanAffordUpgrade(_index) ? 1 : 0;
             if (state == _shownState) return;
+            bool locked = state == 3;
+            if (_shownState < 0 || locked != (_shownState == 3))
+            {
+                _cost.text = maxed ? "MAX" : locked ? "LOCKED" : "$" + NumberFormatter.Format(sim.GetUpgradeCost(_index));
+                if (_needs != null) _needs.gameObject.SetActive(locked);
+                foreach (var pip in _pips) pip.gameObject.SetActive(!locked);
+            }
             _shownState = state;
             _button.interactable = state == 1;
             _costBg.color = state == 1 ? UIFactory.Gold : UIFactory.Clear;
@@ -133,7 +148,7 @@ namespace Orbital.UI
             _cost.color = state == 1 ? UIFactory.Ink : state == 2 ? UIFactory.Green : UIFactory.Hex(0x7F92B0);
             _border.color = state == 1 ? UIFactory.Alpha(UIFactory.Gold, 0.45f) : UIFactory.LineColor;
             _icon.color = state == 2 ? UIFactory.Green : state == 1 ? UIFactory.Cyan : UIFactory.Hex(0x6F8AB0);
-            _tile.color = state == 0 ? UIFactory.SegmentColor : UIFactory.Alpha(state == 2 ? UIFactory.Green : UIFactory.Cyan, 0.14f);
+            _tile.color = state == 0 || locked ? UIFactory.SegmentColor : UIFactory.Alpha(state == 2 ? UIFactory.Green : UIFactory.Cyan, 0.14f);
         }
     }
 }

@@ -82,7 +82,8 @@ namespace Orbital.UI
                         break;
                     case SimEventType.UpgradeBought:
                         AddLine(Stamp(e.time) + "<color=#4FD8FF>Bought " + _sim.Config.upgrades[(int)e.value].displayName + " Lv " + (int)e.value2 +
-                                (UnlocksShip((int)e.value) && (int)e.value2 == 1 ? ": pick one above Launch, or press [L]" : "") + "</color>");
+                                (UnlocksShip((int)e.value) && (int)e.value2 == 1 ? ": pick one above Launch, or press [L]" :
+                                 _sim.Config.upgrades[(int)e.value].effect == UpgradeEffect.LaserWeapons ? ": your guns and Hunter Ships now fire lasers" : "") + "</color>");
                         break;
                     case SimEventType.ModuleFitted:
                         if (e.id == 0) // single fits show on their own row in the tracker

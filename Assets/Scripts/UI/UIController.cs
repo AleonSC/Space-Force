@@ -835,9 +835,11 @@ namespace Orbital.UI
         {
             var sim = Sim;
             int shell = sim.State.selectedShell;
-            return _tip.Clear().Append("<b>Sweep ").Append(sim.Config.shells[shell].name).Append("</b>  <color=#8AA0C0>[C]</color>\nHold to fire your guns: they clear ")
-                .AppendFixed1(sim.GetSweepRate()).Append(" small debris/s for $").AppendNumber(sim.GetSweepCostRate(shell)).Append("/s, and shoot at large debris.\n")
-                .AppendPercent(sim.GunAccuracy).Append(" of rounds hit").ToString();
+            _tip.Clear().Append("<b>Sweep ").Append(sim.Config.shells[shell].name).Append("</b>  <color=#8AA0C0>[C]</color>\nHold to fire your ")
+                .Append(sim.HasLasers ? "lasers" : "guns").Append(": they clear ").AppendFixed1(sim.GetSweepRate()).Append(" small debris/s for ");
+            if (sim.HasLasers) _tip.Append("free");
+            else _tip.Append("$").AppendNumber(sim.GetSweepCostRate(shell)).Append("/s");
+            return _tip.Append(", and shoot at large debris.\n").AppendPercent(sim.HitChance).Append(sim.HasLasers ? " of shots hit" : " of rounds hit").ToString();
         }
 
         private string AutoTip()
@@ -1347,9 +1349,9 @@ namespace Orbital.UI
             else c.Append("+").AppendFixed1(sim.GetLaunchDebris(shell, Payloads.Mods(state.selectedPayload, state.launchMods))).Append(" debris");
             _launchNote.Commit();
 
-            _cleanLabel.Begin().Append("<b>SWEEP</b>").Append(ScreenLayout.Touch ? "" : " <size=12><color=#9FD8C4>[C]</color></size>").Append("\n<size=13>")
-             .Append(state.money > 0 ? "<color=#FFD27A>$" : "<color=#FF7A7A>$")
-             .AppendNumber(sim.GetSweepCostRate(shell)).Append("/s</color></size>");
+            var sweep = _cleanLabel.Begin().Append("<b>SWEEP</b>").Append(ScreenLayout.Touch ? "" : " <size=12><color=#9FD8C4>[C]</color></size>").Append("\n<size=13>");
+            if (sim.HasLasers) sweep.Append("<color=#5CF0AE>Free</color></size>");
+            else sweep.Append(state.money > 0 ? "<color=#FFD27A>$" : "<color=#FF7A7A>$").AppendNumber(sim.GetSweepCostRate(shell)).Append("/s</color></size>");
             _cleanLabel.Commit();
 
             var a = _autoStatus.Begin();

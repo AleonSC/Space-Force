@@ -31,12 +31,14 @@ namespace Orbital.UI
         private readonly RectTransform _rt, _bracket;
         private readonly CanvasGroup _group;
         private readonly RawImage _picture;
-        private readonly Image _border, _glow, _light, _bracketImage, _statusBg;
+        private readonly Image _border, _glow, _light, _bracketImage, _statusBg, _icon;
+        private readonly TextMeshProUGUI _title;
         private readonly BufferedText _band, _status, _target, _orbit, _cleared, _rate, _cost, _next;
         private readonly Meter _round, _nextBar;
         private long _cursor;
         private double _removed;
         private float _open, _linger, _refresh, _time;
+        private Color _accent = UIFactory.Amber;
 
         private SimulationService Sim => _controller.Sim;
 
@@ -52,10 +54,11 @@ namespace Orbital.UI
             _glow = UIFactory.Glow(glass, UIFactory.Alpha(UIFactory.Amber, 0.35f), UITheme.Cut.Large);
             _border = UIFactory.Border(glass, UIFactory.Alpha(UIFactory.Amber, 0.7f), UITheme.Cut.Large);
 
-            UIFactory.Place(UIFactory.Glyph("Icon", _rt, Icon.Gun, UIFactory.Amber).rectTransform, 16, 7, 18, 18);
-            var title = UIFactory.Label("Title", _rt, "SWEEP GUNS", 13);
-            title.color = UIFactory.TextColor;
-            UIFactory.Place(title.rectTransform, 40, 8, 170, 18);
+            _icon = UIFactory.Glyph("Icon", _rt, Icon.Gun, UIFactory.Amber);
+            UIFactory.Place(_icon.rectTransform, 16, 7, 18, 18);
+            _title = UIFactory.Label("Title", _rt, "SWEEP GUNS", 13);
+            _title.color = UIFactory.TextColor;
+            UIFactory.Place(_title.rectTransform, 40, 8, 170, 18);
             _light = UIFactory.Panel("Live", _rt, UIFactory.Amber, UITheme.Dot);
             UIFactory.Place(_light.rectTransform, 170, 7, 18, 18);
             _band = Text(UIFactory.Display("Band", _rt, 14, UIFactory.Cyan, TextAlignmentOptions.TopRight), Width - 16 - 120, 7, 120, 18, 32);
@@ -151,11 +154,24 @@ namespace Orbital.UI
         private void Open()
         {
             _rt.gameObject.SetActive(true);
+            Arm();
             _cursor = Sim.Events.Head;
             _removed = 0;
             _open = _refresh = 0f;
             Resize();
             _cam.Watch(true);
+        }
+
+        /// <summary>Amber for guns, red for lasers.</summary>
+        private void Arm()
+        {
+            bool lasers = Sim.HasLasers;
+            _accent = lasers ? UIFactory.Red : UIFactory.Amber;
+            _icon.sprite = UIIcons.Get(lasers ? Icon.Laser : Icon.Gun);
+            _icon.color = _accent;
+            _title.text = lasers ? "SWEEP LASERS" : "SWEEP GUNS";
+            _glow.color = UIFactory.Alpha(_accent, 0.35f);
+            _border.color = UIFactory.Alpha(_accent, 0.7f);
         }
 
         /// <summary>The picture has as many pixels as it covers on the screen.</summary>
@@ -173,7 +189,7 @@ namespace Orbital.UI
             float cut = Mathf.Clamp01(_cam.SinceCut / 0.16f);
             float bright = on ? Mathf.Lerp(0.25f, 1f, cut) : 0f;
             _picture.color = new Color(bright, bright, bright, 1f);
-            _light.color = UIFactory.Alpha(UIFactory.Amber, Sim.State.sweeping ? 0.55f + 0.45f * Mathf.Sin(_time * 7f) : 0.25f);
+            _light.color = UIFactory.Alpha(_accent, Sim.State.sweeping ? 0.55f + 0.45f * Mathf.Sin(_time * 7f) : 0.25f);
             var color = StageColor();
             _round.Set(_cam.State == SweepCam.Stage.Searching || _cam.State == SweepCam.Stage.Aiming ? 0f : _cam.Progress);
             _round.Color = color;
@@ -192,7 +208,7 @@ namespace Orbital.UI
         {
             switch (_cam.State)
             {
-                case SweepCam.Stage.Firing: return UIFactory.Amber;
+                case SweepCam.Stage.Firing: return _accent;
                 case SweepCam.Stage.Missed: return UIFactory.Red;
                 case SweepCam.Stage.Destroyed: return UIFactory.Green;
                 default: return UIFactory.Cyan;
@@ -209,7 +225,7 @@ namespace Orbital.UI
             string status;
             Color color = StageColor();
             if (sim.GetDebris(shell) < 1) { status = "BAND CLEAR"; color = UIFactory.Green; }
-            else if (sim.State.money <= 0) { status = "OUT OF MONEY"; color = UIFactory.Amber; }
+            else if (!working) { status = "OUT OF MONEY"; color = UIFactory.Amber; }
             else
                 switch (_cam.State)
                 {
@@ -231,9 +247,10 @@ namespace Orbital.UI
 
             _cleared.Begin().AppendInt((long)System.Math.Round(_removed)).Append(" <size=13><color=#8AA0C0>cleared</color></size>");
             _cleared.Commit();
-            _rate.Begin().AppendFixed1(working ? sim.GetSweepRate() : 0).Append("/s  <color=#8AA0C0>").AppendPercent(sim.GunAccuracy).Append(" hit</color>");
+            _rate.Begin().AppendFixed1(working ? sim.GetSweepRate() : 0).Append("/s  <color=#8AA0C0>").AppendPercent(sim.HitChance).Append(" hit</color>");
             _rate.Commit();
-            _cost.Begin().Append("-$").AppendNumber(working ? sim.GetSweepCostRate(shell) : 0).Append("/s");
+            if (sim.HasLasers) _cost.Begin().Append("Free");
+            else _cost.Begin().Append("-$").AppendNumber(working ? sim.GetSweepCostRate(shell) : 0).Append("/s");
             _cost.Commit();
             int large = sim.GetLargeDebris(shell);
             _next.Begin().Append(large > 0 ? "Next shot at large debris" : "No large debris left");

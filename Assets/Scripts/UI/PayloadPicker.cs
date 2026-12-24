@@ -119,8 +119,8 @@ namespace Orbital.UI
             switch (payload)
             {
                 case Payload.HunterShip:
-                    d.Append("Its gun destroys large debris within ").AppendNumber(System.Math.Round(sim.GetHunterRange(shell) * Orbital.Physics.PhysicsConstants.EarthRadiusKm / 100) * 100)
-                     .Append(" km. A shot every ").AppendFixed1(sim.GetHunterReload()).Append("s, ").AppendPercent(sim.GunAccuracy).Append(" hit. Threats to satellites first");
+                    d.Append(sim.HasLasers ? "Its laser" : "Its gun").Append(" destroys large debris within ").AppendNumber(System.Math.Round(sim.GetHunterRange(shell) * Orbital.Physics.PhysicsConstants.EarthRadiusKm / 100) * 100)
+                     .Append(" km. A shot every ").AppendFixed1(sim.GetHunterReload()).Append("s, ").AppendPercent(sim.HitChance).Append(" hit. Threats to satellites first");
                     break;
                 case Payload.SweeperShip:
                     d.Append("Collects ").AppendFixed1(sim.GetSweeperRate()).Append(" small debris/s in its band");

@@ -141,6 +141,7 @@ namespace Orbital.View
             var sim = _controller.Sim;
             var events = sim.Events;
             int selected = sim.State.selectedShell;
+            var shot = sim.HasLasers ? Sfx.Zap : Sfx.Gun;
             _cursor = events.ClampCursor(_cursor);
             for (; _cursor < events.Head; _cursor++)
             {
@@ -164,10 +165,10 @@ namespace Orbital.View
                     case SimEventType.DebrisCollision: Limited(Sfx.Crackle, 0.3f * vol); break;
                     case SimEventType.ShieldHit: Limited(Sfx.Ping, 0.45f * vol); break;
                     case SimEventType.CleanupDeorbit: Limited(Sfx.Zap, 0.3f * vol, 0.8f); break;
-                    case SimEventType.ManualClean: Limited(Sfx.Gun, 0.35f * vol); break;
-                    case SimEventType.GunMiss: Limited(Sfx.Gun, 0.4f * vol, e.id2 > 0 ? 1.2f : 0.75f); break;
+                    case SimEventType.ManualClean: Limited(shot, 0.35f * vol); break;
+                    case SimEventType.GunMiss: Limited(shot, 0.4f * vol, e.id2 > 0 ? 1.2f : 0.75f); break;
                     case SimEventType.GunHit:
-                        Limited(Sfx.Gun, 0.4f * vol, e.id2 > 0 ? 1.2f : 0.75f);
+                        Limited(shot, 0.4f * vol, e.id2 > 0 ? 1.2f : 0.75f);
                         Limited(Sfx.Crackle, 0.25f * vol, 0.8f);
                         break;
                     case SimEventType.AsteroidCaptured: Limited(Sfx.Ping, 0.35f, 0.75f); break;
