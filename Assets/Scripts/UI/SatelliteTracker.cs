@@ -146,7 +146,7 @@ namespace Orbital.UI
             Refresh();
         }
 
-        private static void ShieldSound(bool on) => GameAudio.Play(Sfx.Ping, 0.5f, on ? 1.2f : 0.7f);
+        private static void ShieldSound(bool on) => GameAudio.Play(Sfx.Ping, 0.5f, on ? 1.125f : 0.75f);
 
         // ------------------------------------------------------------------ per frame
 

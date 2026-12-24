@@ -369,7 +369,7 @@ namespace Orbital.UI
             {
                 bool fitted = _owner.Sim.TryGetObject(Satellite, out var o) && LaunchMods.Has(o.mods, LaunchMod.Shield);
                 bool done = _owner._controller.UseModule(Satellite, LaunchMod.Shield);
-                if (done && fitted) GameAudio.Play(Sfx.Ping, 0.5f, o.ShieldOn ? 1.2f : 0.7f); // a new fit already rings the till
+                if (done && fitted) GameAudio.Play(Sfx.Ping, 0.5f, o.ShieldOn ? 1.125f : 0.75f); // a new fit already rings the till
                 Act(done);
             }
 
