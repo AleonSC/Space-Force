@@ -31,7 +31,7 @@ namespace Orbital.View
             var material = WorldSpace.Lit(Color.white, 0.45f, new Color(2.2f, 0.5f, 0.6f), 0.12f);
             v._station = WorldSpace.MeshObject("Station", go.transform, null, material);
             v._mesh = v._station.GetComponent<MeshFilter>();
-            v._barrel = WorldSpace.MeshObject("Barrel", v._station, ShipModels.Barrel(), material);
+            v._barrel = WorldSpace.MeshObject("Barrel", v._station, ShipModels.Load("GroundLaserBarrel"), material);
             v._barrel.localPosition = new Vector3(0, ShipModels.BarrelHeight, 0);
             v._station.gameObject.SetActive(false);
             return v;
@@ -67,7 +67,7 @@ namespace Orbital.View
             {
                 _level = level;
                 _station.gameObject.SetActive(level > 0);
-                if (level > 0) _mesh.sharedMesh = ShipModels.Station(level);
+                if (level > 0) _mesh.sharedMesh = ShipModels.Load("GroundLaser" + level);
             }
             if (level == 0) return;
             float dt = Time.unscaledDeltaTime * _controller.EffectSpeed; // stands still while the game does
