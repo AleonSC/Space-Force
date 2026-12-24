@@ -9,11 +9,11 @@ namespace Orbital.View
     }
 
     /// <summary>
-    /// Sound for the whole game. Every clip is synthesised at startup (no imported assets). Listens to the
+    /// Sound effects for the whole game (music: <see cref="MusicPlayer"/>). Every clip is synthesised at startup (no imported assets). Listens to the
     /// simulation's event stream like <see cref="EffectsView"/>, and plays UI sounds through <see cref="Play"/>.
     /// Busy events are rate-limited per sound so a cascade or 8x speed stays a texture, not a wall of noise.
     /// Events outside the selected band play quieter. A heartbeat speeds up as the worst band nears runaway.
-    /// [V] mutes (remembered between sessions).
+    /// [V] mutes, music included (remembered between sessions).
     /// </summary>
     public sealed class GameAudio : MonoBehaviour
     {
@@ -126,9 +126,7 @@ namespace Orbital.View
 
         private void Update()
         {
-#if ENABLE_LEGACY_INPUT_MANAGER
-            if (Input.GetKeyDown(KeyCode.V)) Muted = !Muted;
-#endif
+            if (GameInput.Down(KeyCode.V)) Muted = !Muted;
             var sim = _controller.Sim;
             var events = sim.Events;
             int selected = sim.State.selectedShell;
