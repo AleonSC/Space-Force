@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using Orbital.Core;
 using Orbital.Physics;
@@ -1673,6 +1674,225 @@ namespace Orbital.Tests
             Assert.IsTrue(LaunchMods.Has(sat.mods, LaunchMod.SolarPanels));
             Assert.Greater(sim.GetLifeFraction(sat), 0.9);
             Assert.LessOrEqual(sim.GetLifeFraction(sat), 1);
+        }
+
+        // ------------------------------------------------------------------ collision warnings
+
+        /// <summary>A round MEO orbit (no drag, no small debris) that crosses the equator at time <paramref name="at"/>. Two of
+        /// them with different inclinations meet there.</summary>
+        private static OrbitalElements Crossing(double inclination, double at, double raan) =>
+            new OrbitalElements { a = 4.1644, i = inclination, raan = raan, epoch = at };
+
+        /// <summary>Satellite <paramref name="id"/> with a dead one (id + 100) that will hit it at time <paramref name="at"/>.</summary>
+        private static void OnCollisionCourse(GameState s, int id, double at, double raan = 0, int mods = 0, double life = 1000)
+        {
+            s.objects.Add(new SpaceObject { id = id, kind = ObjectKind.Satellite, orbit = Crossing(0.5, at, raan), shell = 1, mass = 500, radius = 0.003,
+                lifespan = 1000, expiry = life, born = -100, mods = mods });
+            s.objects.Add(new SpaceObject { id = id + 100, kind = ObjectKind.DeadSatellite, orbit = Crossing(1.6, at, raan), shell = 1, mass = 500, radius = 0.003, born = -100 });
+            s.nextId = 1000;
+        }
+
+        [Test]
+        public void CollisionWarning_ComesInTime_AndTellsWhatHappens()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => OnCollisionCourse(s, 1, 30));
+            while (sim.Warnings.Count == 0 && sim.State.simTime < 40) sim.Tick();
+            Assert.AreEqual(1, sim.Warnings.Count);
+            var w = sim.Warnings[0];
+            Assert.AreEqual(1, w.satellite.id);
+            Assert.AreEqual(101, w.threat.id);
+            Assert.AreEqual(30, w.time, 0.2);
+            Assert.AreEqual(_config.warningTime, w.time - sim.State.simTime, 0.2, "the full warning time ahead");
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.CollisionWarning));
+
+            // Nobody acts: it happens just as announced.
+            while (sim.GetSatelliteCount(1) > 0 && sim.State.simTime < 40) sim.Tick();
+            Assert.AreEqual(w.time, sim.State.simTime, 0.15);
+            Assert.AreEqual(0, sim.Warnings.Count);
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.CollisionWarning), "warned once");
+        }
+
+        [Test]
+        public void CollisionWarning_NotForSatellitesThatWillBeGone()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => OnCollisionCourse(s, 1, 30, 0, 0, 25));
+            sim.Advance(24);
+            Assert.AreEqual(0, CountEvents(sim, 0, SimEventType.CollisionWarning), "its life ends before the hit");
+        }
+
+        [Test]
+        public void Dodge_AvoidsTheHit_CostsLife_AndReturnsToItsOrbit()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => OnCollisionCourse(s, 1, 30));
+            sim.Advance(15);
+            var sat = sim.Warnings[0].satellite;
+            double expiry = sat.expiry, a = sat.orbit.a, money = sim.State.money;
+            Assert.IsTrue(sim.Dodge(1));
+            Assert.AreEqual(0, sim.Warnings.Count);
+            Assert.AreEqual(expiry - 1000 * _config.dodgeLifeCost, sat.expiry, 1e-9);
+            Assert.AreEqual(money, sim.State.money, "fuel, not money");
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.Dodge));
+            sim.Advance(sat.orbit.Period + 5);
+            Assert.AreEqual(1, sim.GetSatelliteCount(1));
+            Assert.IsTrue(sim.TryGetObject(101, out _), "both passed unharmed");
+            Assert.AreEqual(a, sat.orbit.a, 0.02 * a);
+            Assert.Less(sat.orbit.e, 1e-3, "round again");
+            Assert.AreEqual(0, sat.stationAt);
+        }
+
+        [Test]
+        public void Dodge_NeedsLifeLeft()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => OnCollisionCourse(s, 1, 30, 0, 0, 100));
+            sim.Advance(15); // 85 of 1000 left, a dodge takes 100
+            Assert.AreEqual(1, sim.Warnings.Count);
+            Assert.IsFalse(sim.CanDodge(sim.Warnings[0].satellite));
+            Assert.IsFalse(sim.Dodge(1));
+            Assert.AreEqual(1, sim.Warnings.Count);
+            Assert.IsFalse(sim.Dodge(101), "debris cannot");
+            Assert.IsFalse(sim.Dodge(77), "no such satellite");
+        }
+
+        [Test]
+        public void PullDown_PaysToRemoveTheThreat()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => OnCollisionCourse(s, 1, 30));
+            sim.Advance(15);
+            var threat = sim.Warnings[0].threat;
+            double cost = sim.GetPullDownCost(threat);
+            Assert.AreEqual(sim.GetLaunchCost(1, threat.family, 0) * _config.pullDownCost, cost, 1e-9);
+            sim.State.money = cost * 0.5;
+            Assert.IsFalse(sim.PullDown(101), "not enough money");
+            sim.State.money = cost * 1.5;
+            Assert.IsTrue(sim.PullDown(101));
+            Assert.AreEqual(cost * 0.5, sim.State.money, 1e-6);
+            Assert.AreEqual(0, sim.Warnings.Count);
+            Assert.IsFalse(sim.CanPullDown(threat), "already falling");
+            Assert.IsFalse(sim.PullDown(101));
+            Assert.IsFalse(sim.PullDown(1), "not a working satellite");
+            sim.Advance(60);
+            Assert.AreEqual(1, sim.GetSatelliteCount(1));
+            Assert.IsFalse(sim.TryGetObject(101, out _), "burned up");
+        }
+
+        [Test]
+        public void Shield_HoldsAgainstALargeObject()
+        {
+            var cfg = TestConfigs.Default();
+            cfg.shieldSatelliteSaveChance = 1;
+            var sim = NewSim(cfg, s => OnCollisionCourse(s, 1, 30));
+            sim.Advance(15);
+            Assert.IsTrue(sim.UseModule(1, LaunchMod.Shield), "fitted after the warning");
+            Assert.AreEqual(1, sim.Warnings.Count, "it will still be hit");
+            sim.Advance(16);
+            Assert.AreEqual(1, sim.GetSatelliteCount(1));
+            Assert.AreEqual(1, CountEvents(sim, 0, SimEventType.ShieldHit));
+        }
+
+        [Test]
+        public void CollisionAvoidance_DodgesByItself_SoManyAMinute()
+        {
+            // Three hits, 8 seconds apart.
+            foreach (var (level, dodged) in new[] { (0, 0), (1, 1), (4, 3) })
+            {
+                var sim = WithUpgrade("avoidance", level, s => { for (int i = 0; i < 3; i++) OnCollisionCourse(s, i + 1, 24 + 8 * i, i); });
+                sim.Advance(45);
+                Assert.AreEqual(dodged, CountEvents(sim, 0, SimEventType.Dodge));
+                Assert.AreEqual(dodged, sim.GetSatelliteCount(1));
+                TearDown();
+            }
+        }
+
+        [Test]
+        public void Cleanup_TakesWhatIsAboutToHitFirst()
+        {
+            var sim = NewSim(TestConfigs.Default(), s =>
+            {
+                for (int i = 0; i < 40; i++)
+                    s.objects.Add(new SpaceObject { id = 200 + i, kind = ObjectKind.Fragment, orbit = new OrbitalElements { a = 4.3 + i * 0.01, i = 1, m0 = i }, shell = 1, mass = 100, radius = 0.003, born = -100 });
+                OnCollisionCourse(s, 1, 30);
+            });
+            sim.Advance(15);
+            Assert.AreEqual(1, sim.Warnings.Count);
+            Assert.IsTrue(sim.Clean(1));
+            sim.Tick();
+            Assert.IsFalse(sim.CanPullDown(sim.State.objects.Find(o => o.id == 101)), "the one on its way to the satellite, out of 41");
+            Assert.AreEqual(0, sim.Warnings.Count);
+        }
+
+        [Test]
+        public void LaunchesStagesAndRetiredSatellites_NeverHitWithoutWarning()
+        {
+            var cfg = TestConfigs.Default();
+            foreach (var shell in cfg.shells) shell.satelliteLifespan = 40; // plenty of them die, too
+            cfg.maxCollisionsPerTick = 100;
+            var sim = NewSim(cfg);
+            var due = new Dictionary<int, double>();
+            int warnings = 0, hits = 0;
+            long cursor = sim.Events.Head;
+            for (int i = 0; i < 4000; i++)
+            {
+                sim.Launch(0);
+                foreach (var shell in sim.State.shells) Array.Clear(shell.untracked, 0, shell.untracked.Length); // large objects only
+                sim.Tick();
+                for (; cursor < sim.Events.Head; cursor++)
+                {
+                    var e = sim.Events.Get(cursor);
+                    if (e.type == SimEventType.CollisionWarning)
+                    {
+                        warnings++;
+                        if ((ObjectKind)e.flags != ObjectKind.Fragment) Assert.Greater(e.value, cfg.warningTime - 0.25, "a " + (ObjectKind)e.flags + " came without warning");
+                        due[e.id] = e.time + e.value;
+                    }
+                    else if (e.type == SimEventType.SatelliteDestroyed && e.id2 > 0)
+                    {
+                        hits++;
+                        Assert.IsTrue(due.TryGetValue(e.id, out double at), "every large hit was announced");
+                        Assert.AreEqual(at, e.time, 0.25);
+                    }
+                    Assert.AreNotEqual(SimEventType.LaunchLost, e.type, "nothing large is in a rocket's way");
+                }
+            }
+            Assert.Greater(warnings, 3);
+            Assert.Greater(hits, 3);
+        }
+
+        [Test]
+        public void Warnings_StopOffline_AndComeBack()
+        {
+            var sim = NewSim(TestConfigs.Default(), s => OnCollisionCourse(s, 1, 30));
+            sim.Advance(12);
+            Assert.AreEqual(1, sim.Warnings.Count);
+            sim.SimulateOffline(3);
+            Assert.AreEqual(0, sim.Warnings.Count, "nothing collides offline");
+            sim.Tick();
+            Assert.AreEqual(1, sim.Warnings.Count);
+            Assert.AreEqual(30, sim.Warnings[0].time, 0.2);
+        }
+
+        [Test]
+        public void SmallDebrisLosses_AreWhatTheBandCardSays()
+        {
+            var sim = NewSim(TestConfigs.Default(), s =>
+            {
+                s.shells[0].untracked[0] = s.shells[0].untracked[2] = 1500;
+                for (int i = 0; i < 400; i++)
+                    s.objects.Add(new SpaceObject { id = i + 1, kind = ObjectKind.Satellite, shell = 0, mass = 500, radius = 0.008, expiry = 1e9, born = -10,
+                        mods = i < 200 ? (int)LaunchMod.Shield : 0, orbit = new OrbitalElements { a = 1.12, i = 0.5, raan = i * 0.3, m0 = i } });
+                s.nextId = 1000;
+            });
+            double expected = 0;
+            int lost = 0;
+            long cursor = sim.Events.Head;
+            for (int i = 0; i < 200; i++)
+            {
+                sim.Tick();
+                expected += sim.GetSmallDebrisLossesPerMinute(0) / 60 * sim.TickInterval;
+                for (; cursor < sim.Events.Head; cursor++)
+                    if (sim.Events.Get(cursor).type == SimEventType.SatelliteDestroyed && sim.Events.Get(cursor).id2 == 0) lost++;
+            }
+            Assert.Greater(expected, 30);
+            Assert.AreEqual(expected, lost, 4 * Math.Sqrt(expected), "within what chance allows");
         }
     }
 }

@@ -279,6 +279,10 @@ namespace Orbital.Core
         /// <summary>Fits a module to a satellite in orbit, or switches its fitted shield on or off.</summary>
         public bool UseModule(int satelliteId, LaunchMod mod) => Sim.UseModule(satelliteId, mod);
         /// <summary>Fits a module to every satellite in a band (-1 = all bands) that lacks it.</summary>
+        /// <summary>Moves a satellite out of the way of what is about to hit it.</summary>
+        public bool Dodge(int satelliteId) => Sim.Dodge(satelliteId);
+        /// <summary>Pays to pull one large piece of debris down at once.</summary>
+        public bool PullDown(int objectId) => Sim.PullDown(objectId);
         public bool FitFleet(int shell, LaunchMod mod) => Sim.FitFleet(shell, mod);
         public void SetFleetShields(int shell, bool on) => Sim.SetFleetShields(shell, on);
         public void SelectShell(int shell) => Sim.SelectShell(shell);

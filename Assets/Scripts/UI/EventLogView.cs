@@ -160,7 +160,7 @@ namespace Orbital.UI
                     AddLine(line + "</color>");
                 }
                 if (_dodges[s] > 0)
-                    AddLine(Stamp(_sim.State.simTime) + "<color=#4FD8FF>" + ShellName(s) + ": dodged " + _dodges[s] + " conjunction(s)</color>");
+                    AddLine(Stamp(_sim.State.simTime) + "<color=#4FD8FF>" + ShellName(s) + ": dodged " + _dodges[s] + (_dodges[s] == 1 ? " collision" : " collisions") + "</color>");
                 if (_expired[s] + _deorbited[s] > 0)
                 {
                     string line = Stamp(_sim.State.simTime) + "<color=#9AABC4>" + ShellName(s) + ": " + (_expired[s] + _deorbited[s]) + " satellite(s) end of life";

@@ -52,8 +52,14 @@ namespace Orbital.Core
         /// <summary>The player switched this satellite's shield off (it stays fitted).</summary>
         public bool shieldOff;
         public double born;
+        /// <summary>No large object hits it before this time. Launches, releases, retirements and reentries are timed to
+        /// miss everything at first, so that a collision can always be seen coming (see CollisionWarning); only the
+        /// pieces of a crash fly off unplanned.</summary>
+        public double clearUntil;
         /// <summary>Launch this object came from (rockets), or 0.</summary>
         public int launchId;
+        /// <summary>Where it will be over the next seconds. Not saved.</summary>
+        [NonSerialized] public FlightPath path;
 
         public bool IsDebris => kind != ObjectKind.Satellite && kind != ObjectKind.Rocket;
 

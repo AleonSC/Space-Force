@@ -13,7 +13,7 @@ namespace Orbital.Simulation
 
         /// <summary>LEO debris visibly building up by 5 min without cleanup (vs. the clean run).</summary>
         public static bool CrowdingVisibleAt5Min(BalanceResult dirty, BalanceResult clean) =>
-            dirty.snapshots[1].debris[0] >= 100 && dirty.snapshots[1].risk[0] >= 0.03 &&
+            dirty.snapshots[1].debris[0] >= 50 && dirty.snapshots[1].risk[0] >= 0.2 &&
             dirty.snapshots[1].debris[0] > clean.snapshots[1].debris[0] * 1.5;
 
         /// <summary>Ignoring cleanup sends LEO runaway around the 15 minute mark (10-20 min window).</summary>

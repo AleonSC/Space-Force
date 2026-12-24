@@ -15,6 +15,7 @@ Controls:
 - **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. During the climb a telemetry panel (bottom right) shows time, altitude, speed and g-force; after it, the orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
 - **T** (or the speed button): game speed x1, x2, x4, x8.
 - **S** (or TRACKER): satellite tracker, in place of the upgrades panel. Lists every working satellite with the lifespan it has left, and fits or switches its modules (see *Satellite modules*). Click a satellite to watch it up close; click it again (or Esc) to go back.
+- **D**: dodge the collision that comes first (see *Collision warnings*). Click a warning to watch its satellite.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
 - **M** (or MINING): asteroid mining. Shows the asteroid (**Tab** for the next one) and two ready-made flights to it, the cheapest and the fastest (**N** swaps). **Enter** (or SEND SHIP) sends the ship. It waits for its launch window, flies there, loads ore and lands with the money; the panel follows it all the way.
 - **B** (or MOON): the Moon base. Pick a building (**Tab** for the next one) and a flight, the cheapest or the fastest (**N** swaps). **Enter** (or BUILD) sends the cargo ship; **W** follows it down to its landing. Zoom out to see the whole way there.
@@ -79,6 +80,13 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 - **Planes**: three inclination families: 28° (0° for GEO), 53° and polar 98°. Harder planes cost more, pay more (up to +15%) and cross more traffic. In GEO the equator pays best.
 - **Tracked objects**: satellites, dead satellites, boosters, upper stages, fairings, fragments and rockets in flight, up to 2500.
 - **Conjunctions**: a 3D grid hash finds tracked-tracked approaches. Contact happens at the closest approach within each tick.
+- **Collision warnings** (`SimulationService.Warnings`): every large object is flown 20 seconds ahead exactly as the simulation will move it, so a hit on a satellite is announced before it happens and is never wrong. Both objects are marked, and a card above the dock counts down with the choices:
+  - *Dodge*: a small burn, and one orbit later a second one to come back. The fuel costs 10% of the satellite's lifespan.
+  - *Shield*: fit it or switch it on, and it survives 80% of hits.
+  - *Pull down*: burns up the debris for good, for 25% of a launch into that band. Cleanup also takes such debris first.
+  - Or do nothing and lose the satellite.
+
+  Launches, dropped stages, retired satellites and debris pulled down are timed to miss everything large for those 20 seconds, so they never hit without a warning. Only fragments of a fresh crash can come sooner. Rockets on their way up can only be hit by small debris.
 - **Untracked debris**: small debris is a count per band and family, spread through LEO but concentrated round the ring in MEO and GEO, where the traffic is. It hits things through a kinetic-gas flux, `n · σ · v_rel`. Relative speed depends on the angle between planes, so polar debris hits a 28° satellite harder than debris in its own plane.
 - **Breakups**: NASA standard breakup model. A hit above 40 J/g is catastrophic; a weaker one, usual in MEO and GEO, knocks a satellite out and leaves it up there dead. The fragment count follows `0.1 M^0.75 L^-1.71`, fragments get log-normal Δv, and big fragments become tracked objects while small ones join the untracked cloud.
 - **Launches**: they lift off from a 28.5° latitude site on the rotating Earth. Δv depends on the target band and the plane, so polar launches cost more (rocket equation) and the cost is shown on the plane buttons. The flight is:
@@ -107,16 +115,16 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 - **Moon base**: the Moon opens once you have earned $10M and have a satellite in GEO. Each cargo ship that lands adds a level to its building, and its bonus starts at touchdown (`GameConfig.moonBuildings`; 5 levels each, every level costs 3x the last):
   - *Ice Mine* (south pole): launches cost 10% less per level.
   - *Solar Field* (Sea of Tranquility): satellites earn 10% more per level.
-  - *Far-side Radar*: debris hits satellites 15% less per level.
+  - *Far-side Radar*: small debris hits satellites 15% less per level.
 
   The Moon has its real size, distance and orbit. A ship climbs from the parking orbit to where the Moon will be, falls in once the Moon's pull takes over, brakes into an orbit 110 km up, drops to 15 km and lands at its site, like Apollo. The cheapest flight lands in 11 to 15 minutes, the fastest in about 6 for some 10 to 25% more. On its way up through the bands debris can destroy it.
 - **Auto-launcher**: has its own target band, so selecting another band does not redirect it. It skips launches that would not earn back at least twice their price, and says why it waits: "needs $25K", "band full" or "too much debris".
 - **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. Each of the 19 upgrades has its own job:
   - *Launch*: *Bulk Contracts* cut every launch price, *Traffic Control* cuts crowding fees by 5% per level. *Pad Turnaround* speeds up launches by hand and by the *Auto-Launcher*. *Clean Separation* catches fairings and small pieces; boosters and upper stages need the add-ons above.
-  - *Satellites*: *Better Transponders* raise all income, *Global Network* pays per band with satellites in it, so losing a band to a cascade costs that share too. *Compact Buses* get hit less, *Collision Avoidance* dodges hits.
+  - *Satellites*: *Better Transponders* raise all income, *Global Network* pays per band with satellites in it, so losing a band to a cascade costs that share too. *Compact Buses* get hit less, *Collision Avoidance* dodges by itself: 2 large objects a minute and 20% of small debris hits per level.
   - *Cleanup*: *Capture Nets* pull down large objects in every band, paid per object. *Ground Laser* (LEO), *Debris Tugs* (MEO and GEO) and *Sweeper Drones* (all bands) clear small debris, paid per piece. *Targeting Data* speeds up all four, *Debris Catalog* the sweep by hand. *Salvage Contracts* refund 25% of all cleanup spending per level and pay a bounty for every object cleanup pulls down (bigger in hot bands).
   - Upgrades that were merged (*Solar Arrays*, *Drag Sails*, *Radar Network*) are converted when an older save loads (`GameState.WithRetired`).
-- **Risk**: `1 - exp(-hit rate × lifespan)`, the chance that a satellite is lost before it expires.
+- **Risk**: `1 - exp(-hit rate × lifespan)`, the chance that a satellite is lost before it expires. It fills the bar on the band card. Small debris cannot be seen coming, so the card also says what it costs now, such as "1 loss / 4 min".
 - **The core tension: greed vs. sustainability.**
   - *Hot-band premium*: a crowded band pays more. Income per satellite rises with the band's risk, from the gold line (10%) to +75% at the red line (60%), and drops to zero the moment the band goes runaway. The same risk destroys satellites and lowers sustainability, so the best play is to run a band hot and sweep it back before it tips over.
   - *Cascade pressure*: how close a band is to runaway (100% = the Kessler criterion below). At 80% the log warns once; it re-arms below 60%.
@@ -126,7 +134,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 - **Saves**: version 4. Saves from before the Moon base start with an empty Moon. Older saves lose asteroids and the ships sent to them; everything else carries over. Version 2 saves (compressed space) have their orbits moved to the same relative place in the real-scale bands; flights in progress are dropped. Version 1 saves migrate too.
 
 ## Tools menu
-- **Tools > Orbital > Run Balance Sim**: runs the three scripted strategies (ignore cleanup, clean early, ride the hot zone) headlessly and logs money, debris, risk and runaway timing at 2/5/15/30 minutes, plus PASS/FAIL for each balance target.
+- **Tools > Orbital > Run Balance Sim**: runs the three scripted strategies (ignore cleanup, clean early, ride the hot zone; the last two also act on collision warnings) headlessly and logs money, debris, risk and runaway timing at 2/5/15/30 minutes, plus PASS/FAIL for each balance target.
 - **Create GameConfig Asset**: writes `Assets/Resources/GameConfig.asset` so you can tune values in the Inspector. Once it exists, the asset overrides the code defaults.
 - **Delete Save File** / **Open Save Folder**.
 
@@ -139,8 +147,9 @@ Window > General > Test Runner > EditMode > Run All.
 - Flights to the Moon: one unbroken path from the pad down to the site, cheapest and fastest, cargo lost to debris, bonuses starting at touchdown.
 - The crowding fee: what it counts, crashes in every band not lowering it, and cleaning up lowering it.
 - Launch lifecycle and mods, plane costs, n² collision scaling and inclination-dependent flux.
+- Collision warnings: on time, always right, never missing, and every way out of one.
 - Conjunctions, shields, expiry, v1 migration, save/load and determinism, offline cap.
-- Balance targets: early income, crowding at 5 minutes, dirty LEO runaway at 10–20 minutes, the clean strategy never running away, clean out-earning dirty, and riding the hot zone staying out of runaway within 15% of clean earnings.
+- Balance targets: early income, debris at 5 minutes, dirty LEO runaway at 10–20 minutes, the clean strategy never running away, clean out-earning dirty, and riding the hot zone staying out of runaway within 15% of clean earnings.
 - Cascade pressure matching the runaway criterion, the critical warning, the hot-band premium, near misses not changing outcomes, Salvage Contracts and Rideshare.
 - Upgrades: every level of every upgrade changes something, cards match the numbers, and retired ones convert once.
 - Satellite modules: lifespan drain and its offsets, fitting, switching shields, whole-fleet fitting, new launches.

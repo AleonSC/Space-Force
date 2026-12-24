@@ -44,6 +44,10 @@ namespace Orbital.Simulation
         public int launches;
         public int cleans;
         public int upgradesBought;
+        /// <summary>Collision warnings acted on.</summary>
+        public int warningsHandled;
+        /// <summary>The player is busy with a warning until then.</summary>
+        public double busyUntil;
     }
 
     /// <summary>
@@ -95,6 +99,7 @@ namespace Orbital.Simulation
             var state = sim.State;
             var cfg = sim.Config;
             bool clean = strategy == BalanceStrategy.CleanupEarly;
+            if (strategy != BalanceStrategy.IgnoreCleanup) React(sim, result);
             if (strategy == BalanceStrategy.RideTheEdge)
             {
                 ActEdge(sim, result);
@@ -163,6 +168,22 @@ namespace Orbital.Simulation
 
             // 4. Manual launch whenever possible.
             if (sim.Launch(target)) result.launches++;
+        }
+
+        /// <summary>Acts on a collision warning the way a person would: a few seconds after it comes, and one at a time. Pulls
+        /// the debris down if that is cheap by now, else moves the satellite.</summary>
+        private static void React(SimulationService sim, BalanceResult result)
+        {
+            if (sim.State.simTime < result.busyUntil) return;
+            foreach (var w in sim.Warnings)
+            {
+                if (w.time - sim.State.simTime > sim.Config.warningTime - 4) continue;
+                bool cheap = sim.GetPullDownCost(w.threat) * 5 <= sim.State.money;
+                if (!(cheap && sim.PullDown(w.threat.id)) && !sim.Dodge(w.satellite.id)) continue;
+                result.warningsHandled++;
+                result.busyUntil = sim.State.simTime + 3;
+                return;
+            }
         }
 
         /// <summary>Edge rider: start sweeping above this risk, stop below EdgeLow.</summary>

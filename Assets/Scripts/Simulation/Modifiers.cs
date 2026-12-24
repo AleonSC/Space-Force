@@ -26,7 +26,10 @@ namespace Orbital.Simulation
         public bool dragSails;
         /// <summary>Multiplier on the cross-section satellites show to debris (Compact Buses).</summary>
         public double sizeMultiplier = 1;
+        /// <summary>Share of small debris hits satellites dodge (Collision Avoidance).</summary>
         public double dodgeChance;
+        /// <summary>Large objects satellites dodge by themselves, per minute (Collision Avoidance).</summary>
+        public double autoDodgesPerMinute;
         public double manualCleanMultiplier = 1;
         public double cleanupEfficiency = 1;
         /// <summary>Share of cleanup spending refunded (Salvage Contracts).</summary>
@@ -49,7 +52,7 @@ namespace Orbital.Simulation
         {
             launchCostMultiplier = crowdingFeeMultiplier = launchCooldownMultiplier = launchDebrisMultiplier = 1;
             lifespanMultiplier = incomeMultiplier = sizeMultiplier = manualCleanMultiplier = cleanupEfficiency = asteroidMultiplier = hitMultiplier = 1;
-            deorbitChance = dodgeChance = salvageRefund = networkIncomePerBand = 0;
+            deorbitChance = dodgeChance = autoDodgesPerMinute = salvageRefund = networkIncomePerBand = 0;
             salvageLevel = 0;
             dragSails = false;
             autoLauncherUnlocked = false;
@@ -104,7 +107,10 @@ namespace Orbital.Simulation
                 case UpgradeEffect.NetworkIncome: networkIncomePerBand += v * level; break;
                 case UpgradeEffect.DeorbitChance: deorbitChance += v * level; dragSails = true; break;
                 case UpgradeEffect.SatelliteSize: sizeMultiplier *= Math.Max(0, 1 - v * level); break;
-                case UpgradeEffect.DodgeChance: dodgeChance += v * level; break;
+                case UpgradeEffect.DodgeChance:
+                    dodgeChance += v * level;
+                    autoDodgesPerMinute += config.autoDodgesPerMinute * level;
+                    break;
                 case UpgradeEffect.ManualCleanPower: manualCleanMultiplier *= 1 + v * level; break;
                 case UpgradeEffect.CleanupEfficiency: cleanupEfficiency *= 1 + v * level; break;
                 case UpgradeEffect.Salvage: salvageRefund += v * level; salvageLevel += level; break;
