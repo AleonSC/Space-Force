@@ -17,6 +17,8 @@ namespace Orbital.Core
             if (GameObject.Find("NoOrbitalBootstrap") != null) return;
             if (Object.FindAnyObjectByType<GameController>() != null) return;
             Application.targetFrameRate = 60;
+            ScreenLayout.Init();
+            RenderScaler.Create();
             Build(GameConfig.LoadOrCreateDefault());
         }
 

@@ -203,7 +203,7 @@ namespace Orbital.UI
                 System.Array.Copy(_lines, 1, _lines, 0, MaxLines - 1);
                 _lineCount--;
             }
-            _lines[_lineCount++] = line;
+            _lines[_lineCount++] = Wording.For(line);
             _dirty = true;
         }
 

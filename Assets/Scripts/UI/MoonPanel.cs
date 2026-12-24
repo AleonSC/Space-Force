@@ -222,7 +222,7 @@ namespace Orbital.UI
             }
             double cost = Sim.GetMoonCost(building, _controller.MoonPlan.TotalDv);
             var s = _sendLabel.Begin().Append(Sim.GetMoonLevel(building) == 0 ? "<b>BUILD</b>  <size=14>" : "<b>UPGRADE</b>  <size=14>");
-            if (state.money >= cost) s.Append("[Enter]</size>");
+            if (state.money >= cost) s.Append(ScreenLayout.Touch ? "</size>" : "[Enter]</size>");
             else s.Append("<color=#FFE3D6>needs $").AppendNumber(cost).Append("</color></size>");
             _sendLabel.Commit();
         }

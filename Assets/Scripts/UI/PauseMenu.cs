@@ -7,7 +7,8 @@ using UnityEngine.UI;
 namespace Orbital.UI
 {
     /// <summary>
-    /// Esc / menu overlay: Resume, New Game (asks for a second click, since it wipes the save), Quit and the music volume.
+    /// Esc (the back button on Android) / menu overlay: Resume, New Game (asks for a second click, since it wipes the save),
+    /// Quit and the music volume; on touch screens also the sound switch, which is a key elsewhere.
     /// The simulation is paused and the scene goes out of focus while it is open.
     /// </summary>
     public sealed class PauseMenu
@@ -37,7 +38,7 @@ namespace Orbital.UI
 
             var glass = UIFactory.Glass("Panel", dim.transform);
             UIFactory.Glow(glass, UIFactory.Alpha(UIFactory.Cyan, 0.35f), UITheme.Cut.Large);
-            _panel = UIFactory.Pin(glass.rectTransform, new Vector2(0.5f, 0.5f), 0, 0, Width, 448);
+            _panel = UIFactory.Pin(glass.rectTransform, new Vector2(0.5f, 0.5f), 0, 0, Width, ScreenLayout.Touch ? 500 : 448);
 
             var kicker = UIFactory.Label("Kicker", _panel, "ORBITAL", 13);
             kicker.alignment = TextAlignmentOptions.Top;
@@ -55,9 +56,10 @@ namespace Orbital.UI
             AddButton("Quit", 280, UIFactory.RowColor, UIFactory.StrongLineColor, Quit, out _);
 
             AddMusicSlider(350);
+            if (ScreenLayout.Touch) AddSoundSwitch(392);
 
             var hint = UIFactory.Text("Hint", _panel, 14, UIFactory.LabelColor, TextAlignmentOptions.Center, "[Esc] to resume  ·  [H] hides the panels  ·  saves by itself");
-            UIFactory.Place(hint.rectTransform, 0, 398, Width, 26);
+            UIFactory.Place(hint.rectTransform, 0, ScreenLayout.Touch ? 452 : 398, Width, 26);
 
             _root.SetActive(false);
         }
@@ -70,6 +72,32 @@ namespace Orbital.UI
             var t = UIFactory.Display("Label", bg.transform, 20, Color.white, TextAlignmentOptions.Center, label);
             UIFactory.Stretch(t.rectTransform, 4, 4, 4, 4);
             return t;
+        }
+
+        private void AddSoundSwitch(float y)
+        {
+            const float left = 130f;
+            var label = UIFactory.Label("Sound", _panel, "SOUND", 13);
+            label.alignment = TextAlignmentOptions.Left;
+            UIFactory.Place(label.rectTransform, 60, y, left - 60, 42);
+            TextMeshProUGUI state = null;
+            Image bg = null;
+            void Show()
+            {
+                bool on = GameAudio.Instance == null || !GameAudio.Instance.Muted;
+                state.text = on ? "<b>ON</b>" : "OFF";
+                bg.color = on ? UIFactory.SegmentOnColor : UIFactory.SegmentColor;
+            }
+            UIFactory.Button("Sound", _panel, UIFactory.SegmentColor, () =>
+            {
+                if (GameAudio.Instance != null) GameAudio.Instance.Muted = !GameAudio.Instance.Muted;
+                Show();
+            }, out bg);
+            UIFactory.Border(bg, UIFactory.StrongLineColor);
+            UIFactory.Place(bg.rectTransform, left, y, 90, 42);
+            state = UIFactory.Display("State", bg.transform, 15, UIFactory.TextColor, TextAlignmentOptions.Center);
+            UIFactory.Stretch(state.rectTransform);
+            Show();
         }
 
         private void AddMusicSlider(float y)
@@ -148,7 +176,7 @@ namespace Orbital.UI
             if (_confirmUntil < 0)
             {
                 _confirmUntil = Time.unscaledTime + ConfirmWindow;
-                _newGameLabel.text = "Sure? Click again\n<size=13>this deletes your save</size>";
+                _newGameLabel.text = Wording.For("Sure? Click again\n<size=13>this deletes your save</size>");
                 _newGameBg.color = UIFactory.Hex(0xB83434);
                 return;
             }

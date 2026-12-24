@@ -12,15 +12,12 @@ namespace Orbital.View
     /// round the Moon, while its base is open; it travels there and back by zooming out and in again. Close-up: the pivot
     /// is a moving target (see <see cref="LaunchCam"/>) and the camera chases it from close range. Drag with the middle
     /// mouse button to orbit freely in every view, from anywhere on the screen; the left and right buttons do the same
-    /// outside the UI, but keep the close-up's horizon level. Scroll to zoom, R to reset. The projection is shifted so
-    /// the pivot sits in the middle of the area between the UI panels.
+    /// outside the UI, but keep the close-up's horizon level. Scroll to zoom, R to reset. On a touch screen one finger
+    /// drags, two drag freely and pinch to zoom, and a double tap resets. The projection is shifted so the pivot sits in
+    /// the middle of the area between the UI panels.
     /// </summary>
     public sealed class OrbitCamera : MonoBehaviour
     {
-        // Insets are in canvas units. The canvas is 1920x1080 at 16:9 and grows sideways on wider screens, upwards on
-        // narrower ones.
-        private const float CanvasWidth = 1920f, CanvasHeight = 1080f, CanvasAspect = CanvasWidth / CanvasHeight;
-
         private const float DefaultPitch = 30f, DefaultYaw = -90f;
         private const float MaxPitch = 89.5f; // level drags in the close-up only; every other orbit is unlimited
         private const float MinDistance = 1.25f;
@@ -86,8 +83,8 @@ namespace Orbital.View
         /// <summary>Distance from the camera to the Earth's centre (line widths scale with it).</summary>
         public float Distance => _camera != null ? _camera.transform.position.magnitude : _distance;
 
-        /// <summary>World size of one screen pixel at distance 1 (multiply by the distance to an object).</summary>
-        public float PixelAngle => 2f * Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height);
+        /// <summary>World size of one screen pixel (a coarse one on phones) at distance 1 (multiply by the distance to an object).</summary>
+        public float PixelAngle => 2f * Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / ScreenLayout.PixelHeight;
 
         /// <summary>World size that is <paramref name="pixels"/> pixels tall at point <paramref name="p"/>.</summary>
         public float PixelsAt(Vector3 p, float pixels) => (transform.position - p).magnitude * PixelAngle * pixels;
@@ -152,7 +149,9 @@ namespace Orbital.View
             cam.allowMSAA = true;
             cam.renderingPath = RenderingPath.Forward;
             cam.cullingMask &= ~(1 << WorldSpace.StageLayer);
-            if (QualitySettings.antiAliasing < 4) QualitySettings.antiAliasing = 4;
+            // Phones have finer pixels and less to spare.
+            if (Application.isMobilePlatform) QualitySettings.antiAliasing = 2;
+            else if (QualitySettings.antiAliasing < 4) QualitySettings.antiAliasing = 4;
 
             var rig = cam.gameObject.GetComponent<OrbitCamera>();
             if (rig == null) rig = cam.gameObject.AddComponent<OrbitCamera>();
@@ -274,6 +273,24 @@ namespace Orbital.View
         private void HandleInput()
         {
             if (Locked) { _dragging = false; return; }
+            if (TouchInput.Active) HandleTouch();
+            else HandleMouse();
+            if (GameInput.Down(KeyCode.R)) ResetView();
+        }
+
+        private void HandleTouch()
+        {
+            _dragging = false;
+            if (TouchInput.Count > 0)
+            {
+                Turn(TouchInput.Drag / Mathf.Max(1, Screen.height), TouchInput.Count > 1);
+                Zoom(1f / TouchInput.Pinch);
+            }
+            if (TouchInput.DoubleTapped) ResetView();
+        }
+
+        private void HandleMouse()
+        {
             bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
             // The panels have no use for the middle button, so an orbit can start on top of them too.
             bool orbit = GameInput.OrbitStarted;
@@ -290,24 +307,35 @@ namespace Orbital.View
                 {
                     Vector2 d = (GameInput.MousePosition - _lastMouse) / Mathf.Max(1, Screen.height); // in screen heights
                     _lastMouse = GameInput.MousePosition;
-                    if (_following) _followRotation = _dragFree ? Orbit(_followRotation, d * HalfTurn) : OrbitLevel(_followRotation, d * HalfTurn);
-                    else if (MoonSelected)
-                    {
-                        if (d != Vector2.zero) _moonTurning = false;
-                        _moonRotation = Orbit(_moonRotation, d * TurnPerScreen(_moonDistance / _moonRadius));
-                    }
-                    else _rotation = Orbit(_rotation, d * TurnPerScreen(_distance));
+                    Turn(d, _dragFree);
                 }
             }
             float scroll = GameInput.Scroll;
-            if (!overUi && Mathf.Abs(scroll) > 0.01f)
+            if (!overUi && Mathf.Abs(scroll) > 0.01f) Zoom(Mathf.Pow(0.88f, scroll));
+        }
+
+        /// <summary>Turns the view by a drag, in screen heights.</summary>
+        private void Turn(Vector2 d, bool free)
+        {
+            if (_following) _followRotation = free ? Orbit(_followRotation, d * HalfTurn) : OrbitLevel(_followRotation, d * HalfTurn);
+            else if (MoonSelected)
             {
-                float f = Mathf.Pow(0.88f, scroll);
-                if (_following) _followTargetDistance = Mathf.Clamp(_followTargetDistance * f, FollowMin, FollowMax);
-                else if (MoonSelected) _moonTargetDistance = Mathf.Clamp(_moonTargetDistance * f, _moonRadius * 1.3f, MoonMaxDistance);
-                else _targetDistance = Mathf.Clamp(_targetDistance * f, MinDistance, _maxDistance);
+                if (d != Vector2.zero) _moonTurning = false;
+                _moonRotation = Orbit(_moonRotation, d * TurnPerScreen(_moonDistance / _moonRadius));
             }
-            if (!GameInput.Down(KeyCode.R)) return;
+            else _rotation = Orbit(_rotation, d * TurnPerScreen(_distance));
+        }
+
+        /// <summary>Multiplies the distance.</summary>
+        private void Zoom(float f)
+        {
+            if (_following) _followTargetDistance = Mathf.Clamp(_followTargetDistance * f, FollowMin, FollowMax);
+            else if (MoonSelected) _moonTargetDistance = Mathf.Clamp(_moonTargetDistance * f, _moonRadius * 1.3f, MoonMaxDistance);
+            else _targetDistance = Mathf.Clamp(_targetDistance * f, MinDistance, _maxDistance);
+        }
+
+        private void ResetView()
+        {
             if (_following)
             {
                 _followRotation = _followHome;
@@ -410,12 +438,17 @@ namespace Orbital.View
         /// <summary>Middle of the area between the panels, relative to the middle of the screen (viewport units).</summary>
         private Vector2 ViewOffset(float aspect)
         {
-            float width = CanvasWidth * Mathf.Max(1f, aspect / CanvasAspect), height = CanvasHeight * Mathf.Max(1f, CanvasAspect / aspect);
+            // The canvas grows sideways on screens wider than its reference, upwards on narrower ones.
+            Vector2 canvas = ScreenLayout.Reference;
+            float shape = canvas.x / canvas.y, width = canvas.x * Mathf.Max(1f, aspect / shape), height = canvas.y * Mathf.Max(1f, shape / aspect);
             return new Vector2((_left - _right) * 0.5f / width, (_bottom - _top) * 0.5f / height);
         }
 
-        /// <summary>Part of the screen's height left free by the bars. Narrow screens count as 16:9: there the width limits the view.</summary>
-        private float UsableHeight => 1f - (_top + _bottom) / CanvasHeight;
+        /// <summary>
+        /// Part of the screen's height left free by the bars. Screens narrower than the canvas reference count as that
+        /// shape: there the width limits the view.
+        /// </summary>
+        private float UsableHeight => 1f - (_top + _bottom) / ScreenLayout.Reference.y;
 
         private static float Smooth(float x) => x * x * (3f - 2f * x);
     }

@@ -206,7 +206,7 @@ namespace Orbital.View
         {
             var tex = new Texture2D(width, height, format, true, linear)
             {
-                name = name, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 8
+                name = name, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = Application.isMobilePlatform ? 3 : 8
             };
             tex.SetPixelData(pixels, 0);
             tex.Apply(true, true);

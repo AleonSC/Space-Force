@@ -19,6 +19,7 @@ namespace Orbital.UI
         private static readonly string[] Names = { "Satellite", "Hunter", "Sweeper" };
 
         private readonly GameController _controller;
+        private readonly RectTransform _rt;
         private readonly GameObject _root;
         private readonly CanvasGroup _group;
         private readonly Image[] _backgrounds = new Image[Payloads.Count], _icons = new Image[Payloads.Count];
@@ -34,7 +35,7 @@ namespace Orbital.UI
             float width = Payloads.Count * Width + 6;
             var bg = UIFactory.Glass("Payload", dock, UITheme.Cut.Small);
             UIFactory.Border(bg, UIFactory.LineColor);
-            UIFactory.Place(bg.rectTransform, right - width, -(Height + Gap), width, Height);
+            _rt = UIFactory.Place(bg.rectTransform, right - width, -(Height + Gap), width, Height);
             _root = bg.gameObject;
             _group = _root.AddComponent<CanvasGroup>();
             for (int i = 0; i < Payloads.Count; i++)
@@ -54,6 +55,13 @@ namespace Orbital.UI
 
         /// <summary>How much of it is on screen, 0..1 (the dock slides it away).</summary>
         public float Shown => _root.activeSelf ? _group.alpha : 0f;
+
+        /// <summary>Raises it above its place on the dock, to make room for something in between.</summary>
+        public void Lift(float by)
+        {
+            float y = Height + Gap + by;
+            if (Mathf.Abs(_rt.anchoredPosition.y - y) > 0.01f) _rt.anchoredPosition = new Vector2(_rt.anchoredPosition.x, y);
+        }
 
         public static Icon IconFor(Payload payload) =>
             payload == Payload.HunterShip ? Icon.Hunter : payload == Payload.SweeperShip ? Icon.Sweeper : Icon.Satellite;

@@ -1,3 +1,4 @@
+using Orbital.Core;
 using Orbital.View;
 using TMPro;
 using UnityEngine;
@@ -13,7 +14,9 @@ namespace Orbital.UI
     {
         public enum Side { Left, Right, Top, Bottom }
 
-        private const float TabThin = 15f, TabThick = 32f, TabLength = 58f;
+        /// <summary>How far the tab sticks out while the panel is open.</summary>
+        public static float TabThin => ScreenLayout.Touch ? 20f : 15f;
+        private const float TabThick = 32f, TabLength = 58f;
         /// <summary>How far past the edge a panel that is not in use waits, so that its tab is out of sight too.</summary>
         private const float Beyond = 48f;
         private const float Speed = 11f;
@@ -31,6 +34,7 @@ namespace Orbital.UI
         private readonly RectTransform _tab, _chevron, _icon;
         private readonly CanvasGroup _closedGroup;
         private Vector2 _home;
+        private float _along; // where the tab sits
         private float _open, _present, _delay;
 
         /// <param name="panel">Already placed where it sits when open.</param>
@@ -52,7 +56,7 @@ namespace Orbital.UI
 
             UIFactory.Button("Tab", panel, UIFactory.GlassColor, Toggle, out var bg);
             bg.material = UITheme.Glass;
-            bg.raycastPadding = Vector4.one * -7f; // easier to hit than it looks
+            bg.raycastPadding = Vector4.one * (ScreenLayout.Touch ? -12f : -7f); // easier to hit than it looks
             UIFactory.Border(bg, UIFactory.Hex(0x5B86B8, 0.6f));
             _tab = bg.rectTransform;
             // Hangs off the panel's inner side.
@@ -60,7 +64,7 @@ namespace Orbital.UI
             if (!Horizontal) point.y = 1f;
             _tab.anchorMin = _tab.anchorMax = point;
             _tab.pivot = Horizontal ? new Vector2(0.5f, 0.5f + _away.y * 0.5f) : new Vector2(0.5f + _away.x * 0.5f, 1f);
-            _tab.anchoredPosition = Horizontal ? new Vector2(along, _away.y) : new Vector2(_away.x, -along); // overlaps by a pixel
+            _along = Horizontal ? along : -along;
 
             var closed = UIFactory.Rect("Closed", _tab);
             UIFactory.Stretch(closed);
@@ -131,21 +135,27 @@ namespace Orbital.UI
         public void MoveAlong(float at)
         {
             bool wide = Panel.anchorMin.x != Panel.anchorMax.x;
-            float now = wide ? _tab.anchoredPosition.x : Horizontal ? _home.x : _home.y;
+            float now = wide ? _along : Horizontal ? _home.x : _home.y;
             if (Mathf.Abs(now - at) < 0.05f) return;
-            if (wide) _tab.anchoredPosition = new Vector2(at, _tab.anchoredPosition.y);
-            else
-            {
-                if (Horizontal) _home.x = at; else _home.y = at;
-                Place();
-            }
+            if (wide) _along = at;
+            else if (Horizontal) _home.x = at;
+            else _home.y = at;
+            Place();
         }
 
-        private void Place()
+        /// <summary>Strip beside the panel's edge of the screen that is kept clear, such as for a camera cutout.</summary>
+        private float Inset => _side == Side.Left ? ScreenLayout.Left : _side == Side.Right ? ScreenLayout.Right : _side == Side.Top ? ScreenLayout.Top : ScreenLayout.Bottom;
+
+        /// <summary>Puts panel and tab where they belong (again, after the screen has changed).</summary>
+        public void Place()
         {
             float away = 1f - _open;
             var size = Panel.rect.size;
-            float travel = (Horizontal ? size.y : size.x) + _margin;
+            // The panel goes on through the strip that is kept clear, but the tab stops short of it (and overlaps the panel by a pixel).
+            float inset = Inset * away;
+            var tab = _away * (1f - inset * _present);
+            _tab.anchoredPosition = Horizontal ? new Vector2(_along, tab.y) : new Vector2(tab.x, _along);
+            float travel = (Horizontal ? size.y : size.x) + _margin + Inset;
             Panel.anchoredPosition = _home + _away * (travel * away + Beyond * (1f - _present));
 
             float length = Mathf.Lerp(TabLength, _peekSize > 0 && !Horizontal ? TabLength + 20f : Horizontal ? 62f + _peekSize : TabLength, away);

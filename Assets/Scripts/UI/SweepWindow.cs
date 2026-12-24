@@ -15,8 +15,13 @@ namespace Orbital.UI
     /// </summary>
     public sealed class SweepWindow
     {
-        private const float Width = 372f, Pad = 8f, HeaderHeight = 32f, PictureWidth = Width - Pad * 2, PictureHeight = 200f, FooterHeight = 66f;
-        private const float Height = HeaderHeight + PictureHeight + FooterHeight;
+        private const float Pad = 8f, HeaderHeight = 32f;
+        private static float Width => ScreenLayout.Compact ? 300f : 372f;
+        private static float PictureWidth => Width - Pad * 2;
+        private static float PictureHeight => ScreenLayout.Compact ? 118f : 200f;
+        /// <summary>Phones go without the line about the next large object: the Sweep button shows it too.</summary>
+        private static float FooterHeight => ScreenLayout.Compact ? 38f : 66f;
+        private static float Height => HeaderHeight + PictureHeight + FooterHeight;
         /// <summary>Seconds it stays after the sweep, so that the last hit can be seen to the end.</summary>
         private const float Linger = 1.1f;
         private const float OpenSpeed = 7f, RefreshInterval = 0.1f;
@@ -83,13 +88,16 @@ namespace Orbital.UI
             UIFactory.Place(_burn.Track, 0, PictureHeight - 4, PictureWidth, 4);
 
             // Below the picture.
-            const float row = HeaderHeight + PictureHeight + 7f;
-            _cleared = Text(UIFactory.Display("Cleared", _rt, 17, UIFactory.TextColor, TextAlignmentOptions.MidlineLeft), 16, row, 150, 24, 64);
-            _rate = Text(UIFactory.Text("Rate", _rt, 14, UIFactory.Green, TextAlignmentOptions.Midline), 160, row, 90, 24, 48);
+            bool small = ScreenLayout.Compact;
+            float row = HeaderHeight + PictureHeight + 7f;
+            _cleared = Text(UIFactory.Display("Cleared", _rt, 17, UIFactory.TextColor, TextAlignmentOptions.MidlineLeft), 16, row, small ? 110 : 150, 24, 64);
+            _rate = Text(UIFactory.Text("Rate", _rt, 14, UIFactory.Green, TextAlignmentOptions.Midline), small ? 122 : 160, row, small ? 70 : 90, 24, 48);
             _cost = Text(UIFactory.Text("Cost", _rt, 14, UIFactory.Gold, TextAlignmentOptions.MidlineRight), Width - 16 - 110, row, 110, 24, 48);
             _next = Text(UIFactory.Text("Next", _rt, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.MidlineLeft), 16, row + 28, 172, 18, 64);
             _nextBar = new Meter("NextBar", _rt, UIFactory.Cyan);
             UIFactory.Place(_nextBar.Track, 192, row + 34, Width - 192 - 16, 6);
+            _next.Target.gameObject.SetActive(!small);
+            _nextBar.Track.gameObject.SetActive(!small);
             glass.gameObject.SetActive(false);
         }
 

@@ -26,6 +26,20 @@ Controls:
 - **V**: mute or unmute all sound, music included (remembered).
 - **Middle-drag**: orbit the camera freely, in any direction and over the poles, in every view (planet, Moon, close-up). It can start anywhere, even on top of a panel. A left or right drag beside the panels does the same, but keeps the close-up's horizon level. **Scroll**: zoom. **R**: reset the view.
 
+## Android
+1. In the Unity Hub, add **Android Build Support** (with OpenJDK and the SDK & NDK Tools) to Unity 6000.7.1f1.
+2. Open the project and choose **Tools > Orbital > Build Android APK**. It sets everything up and writes `Builds/Android/Orbital.apk`; copy that to the phone and open it. With a phone on USB (USB debugging on), **Build Android APK and Run on Phone** installs and starts it.
+
+It needs a 64-bit phone and plays in landscape. The app has the project's product name, the package name `com.orbital.launchdebris` and a debug signature: for a store release, change those in Project Settings > Player. To see the phone layout without a phone, play in the Device Simulator (Window > General > Device Simulator).
+
+Touch controls:
+- **Drag** to turn the view, **pinch** to zoom, drag with **two fingers** to turn freely, **double tap** to reset.
+- **Tap** an object in space for its details, tap elsewhere to close them. **Hold** any button to read what it does.
+- Hold LAUNCH to preview the flight and let go to launch, or slide off it to cancel. Hold SWEEP to sweep.
+- **Back** closes the open panel, then opens the menu, which also has a sound switch.
+
+Phones get a compact interface (`ScreenLayout`, `UIController.Compact`): shell cards, goal and log share the left panel, the right side shows one panel at a time, and LOADOUT opens band, orbit plane and add-ons above the dock. Tablets get the full one. While another app is in front the game stands still, and it catches up when you return, like after a restart. If a phone cannot hold the frame rate, the game lowers its resolution (`RenderScaler`).
+
 ### Feedback
 - **Music**: the files in `Assets/Resources/Orbital/Music` are the playlist (`MusicPlayer`). To use your own, delete the three there and drop yours in (.mp3, .ogg or .wav); there is nothing else to change. They play in order of file name; a single file loops. Three original ambient tracks are included.
 - **Sound**: every sound effect is synthesised at startup (`GameAudio`), with no audio files. They are soft and low, with slow attacks and a light echo, and the notes are ones the included music shares. Launches rumble, new satellites and ships chime, collisions boom far off, lasers sigh, purchases ring, and a refused launch plays two low notes. `Synth.Make` sets each one's loudness. Busy events are rate-limited, and events outside the selected band play quieter.
@@ -38,11 +52,11 @@ Controls:
 
 ### Manual editor steps
 - If you made `Assets/Resources/GameConfig.asset` with an earlier version, delete or recreate it (**Tools > Orbital > Create GameConfig Asset**). An old asset keeps the old balance values, which override the new defaults.
-- None for colours, input or player builds: the project switches itself to linear colour space, reads input through whichever system is enabled, and ships its shaders from `Resources`.
+- None for colours, input or player builds: the project switches itself to linear colour space, keeps the instanced shaders in builds, reads input through whichever system is enabled, and ships its shaders from `Resources`.
 
 ### Look
 - **Scene**: day and night Earth with city lights, clouds and scattering atmosphere, Milky Way sky, satellite trails, and a post stack (HDR bloom, tone mapping, vignette, grain) in `Assets/Resources/Orbital/Shaders`.
-- **Interface**: frosted-glass panels over the live scene. The canvas is 1920x1080 at 16:9 and grows on wider or taller screens, so panels never overlap.
+- **Interface**: frosted-glass panels over the live scene. The canvas is 1920x1080 at 16:9 (1240x560 on phones) and grows on wider or taller screens, so panels never overlap.
 - **Panels** (`Drawer`): all docked to an edge, leaving the middle clear. A hidden panel leaves a tab with its key figure (money, worst risk, affordable upgrades, launch cost), and the planet recentres and grows into the space. Hover a dock button for its full effect (`Tip`).
 - **Fonts**: Chakra Petch and Saira Semi Condensed, both under the SIL Open Font License (texts next to the fonts in `Assets/Resources/Orbital/Fonts`).
 - **Render pipeline**: Unity 6.7 still supports the built-in pipeline but marks it deprecated. Moving to URP would mean porting the shaders and `PostFx`.
@@ -53,17 +67,17 @@ Assets/Scripts/
   Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach), AscentProfile (the climb to orbit), ReturnProfile (a reusable stage's flight home), Atmosphere,
                MoonOrbit, LunarPath (the last part of a flight to the Moon), BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
   Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, Payload, GameInput, GameState, ShellState,
-               SimEvent(Buffer), UpgradeDefinition, MoonBuildingDefinition, SaveSystem, GameController, Bootstrap, ...
+               SimEvent(Buffer), UpgradeDefinition, MoonBuildingDefinition, SaveSystem, GameController, Bootstrap, ScreenLayout (phone, tablet or computer; cutouts), TouchInput (gestures), Wording (texts for touch screens), ...
   Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Ascent: the climb in slow motion, the booster's return; + .Recovery: asteroids,
                mining missions; + .Moon: cargo flights and the Moon base; + .Modules: satellite modules, lifespan drain; + .Ships: Hunter and Sweeper Ships, Ground Laser), Modifiers,
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced; + ShipModels), GroundLaserView, DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound), MusicPlayer,
                SweepCam (the sweep window's camera), SweepModels (detailed junk),
-               LaunchPreview, RecoveryPreview, AsteroidView, MoonView (+ MoonSurface, MoonBaseModels), MoonFlightView, Trajectory, WorldSpace, ViewColors
-  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, Drawer (panels that slide off their edge), Tip (tooltips), PayloadPicker, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, MoonPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
+               LaunchPreview, RecoveryPreview, AsteroidView, MoonView (+ MoonSurface, MoonBaseModels), MoonFlightView, Trajectory, WorldSpace, ViewColors, RenderScaler (resolution on phones)
+  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController (+ .Compact: phones), Drawer (panels that slide off their edge), Tip (tooltips), PayloadPicker, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, MoonPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
                FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings), SweepWindow (the lasers up close)
-  Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space), MusicImporter (streams files dropped into the music folder)
-  Tests/       PhysicsTests, SimulationTests, SaveSystemTests, GameCalendarTests (EditMode)
+  Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space, instancing in builds), AndroidBuild, MusicImporter (streams files dropped into the music folder)
+  Tests/       PhysicsTests, SimulationTests, SaveSystemTests, GameCalendarTests, WordingTests (EditMode)
 ```
 The simulation is authoritative and deterministic. Views only read `State.objects`, `State.launches` and events, and propagate orbits to a smooth render time. Commands go through `GameController`.
 
@@ -147,6 +161,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 ## Tools menu
 - **Tools > Orbital > Run Balance Sim**: runs the three scripted strategies (ignore cleanup, clean early, ride the hot zone; the last two also act on collision warnings) headlessly and logs money, debris, risk and runaway timing at 2/5/15/30 minutes, plus PASS/FAIL for each balance target.
 - **Create GameConfig Asset**: writes `Assets/Resources/GameConfig.asset` so you can tune values in the Inspector. Once it exists, the asset overrides the code defaults.
+- **Build Android APK** / **Build Android APK and Run on Phone**: see *Android*.
 - **Delete Save File** / **Open Save Folder**.
 
 ## Tests
