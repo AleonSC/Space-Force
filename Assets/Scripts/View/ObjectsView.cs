@@ -134,8 +134,9 @@ namespace Orbital.View
                 material = WorldSpace.Lit(Color.white, 0.4f, new Color(0.9f, 0.20f, 0.06f)), glint = Glint(new Color(1f, 0.36f, 0.16f), 0.4f), glintPixels = 7f };
             var rocketMat = WorldSpace.Lit(Color.white, 0.6f, new Color(5f, 2f, 0.6f));
             var flame = Glint(new Color(1f, 0.62f, 0.25f), 1.2f);
-            _kinds[(int)ObjectKind.Rocket] = new Kind { mesh = rocket, scale = 1.2f, material = rocketMat, glint = flame, glintPixels = 15f };
+            // The same rocket before and after it reaches orbit: the same size, so it does not shrink as it gets there.
             _ascent = new Kind { mesh = rocket, scale = 1.5f, material = rocketMat, glint = flame, glintPixels = 20f };
+            _kinds[(int)ObjectKind.Rocket] = new Kind { mesh = rocket, scale = _ascent.scale, material = rocketMat, glint = flame, glintPixels = _ascent.glintPixels };
             _stack = new Kind { mesh = stack, scale = 1.5f, material = rocketMat, glint = flame, glintPixels = 26f };
             _sideBooster = new Kind { mesh = strapOn, scale = 1.5f, material = _kinds[(int)ObjectKind.Booster].material };
             _returning = new Kind { mesh = booster, scale = 1.1f, material = _kinds[(int)ObjectKind.Booster].material };
@@ -344,7 +345,8 @@ namespace Orbital.View
                         if (GoesToTheMoon(o)) { kind = _lander; if (o.id != heroId) size = distance * pixel * LanderSize; }
                         rot = Quaternion.FromToRotation(Vector3.up, v);
                         if (o.ShieldOn) AddShield(p, size, distance);
-                        if (emit && t - o.born < 0.6) _fx.Exhaust(p - v.normalized * size * 0.8f, -v.normalized, size);
+                        float burnt = (float)(t - o.born) / 0.6f; // the flame of the climb dies away
+                        if (emit && burnt < 1f) _fx.Exhaust(p - v.normalized * size * 1.1f, -v.normalized, size * Mathf.Lerp(1.4f, 0.6f, burnt));
                         break;
                     default:
                         float h = WorldSpace.Hash01(o.id);
@@ -372,7 +374,7 @@ namespace Orbital.View
                     p = tail + dir * size;
                     var kind = boosters ? _stack : _ascent;
                     kind.Add(Matrix4x4.TRS(p, Quaternion.FromToRotation(Vector3.up, dir), Vector3.one * (size * kind.scale)));
-                    if (emit && t < l.ascentEnd - l.coast) // engines off while coasting
+                    if (emit && (t < l.ascentEnd - l.coast || t >= l.ascentEnd)) // engines off while coasting
                     {
                         Vector3 wind = new Vector3(-tail.z, 0, tail.x) * (float)k.EarthRotationRate; // the air turns with the Earth
                         _fx.Exhaust(tail - dir * size * 0.1f, -dir, size * (boosters ? 2f : 1.4f), wind);

@@ -196,6 +196,45 @@ namespace Orbital.Tests
         }
 
         [Test]
+        public void Rocket_NeverStopsOrSkips_AsItEntersOrbit()
+        {
+            // Frame by frame, as the views draw it: the climb until the rocket is a tracked object, then its orbit.
+            const double frame = 1.0 / 60;
+            _config = TestConfigs.Default();
+            for (int shell = 0; shell < _config.shells.Length; shell++)
+            {
+                UnityEngine.Object.DestroyImmediate(_config);
+                var cfg = TestConfigs.Default();
+                var sim = NewSim(cfg, s => s.money = 1e9);
+                Assert.IsTrue(sim.Launch(shell));
+                var l = sim.State.launches[0];
+                sim.Advance(l.ascentEnd - sim.State.simTime - 0.5);
+                double part = 0, last = 0;
+                Vec3d before = default;
+                bool orbiting = false;
+                for (int i = 0; i < 60; i++)
+                {
+                    for (part += frame; part >= sim.TickInterval; part -= sim.TickInterval) sim.Tick();
+                    double t = sim.State.simTime + part;
+                    Vec3d p;
+                    if (l.phase == 0) sim.AscentAt(l, t, out p, out _);
+                    else
+                    {
+                        Assert.IsTrue(sim.TryGetObject(l.rocketId, out var rocket));
+                        p = rocket.orbit.PositionAt(t, sim.Physics);
+                        orbiting = true;
+                    }
+                    double step = (p - before).Length;
+                    // The burn for the highest band adds a third to the speed.
+                    if (i > 1) Assert.That(step / last, Is.InRange(0.95, 1.4), "shell " + shell + ", " + (t - l.ascentEnd) + " s after the burn");
+                    before = p;
+                    last = step;
+                }
+                Assert.IsTrue(orbiting);
+            }
+        }
+
+        [Test]
         public void ReusableBooster_FliesHomeToThePad()
         {
             _config = TestConfigs.Default();

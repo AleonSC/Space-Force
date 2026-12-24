@@ -12,7 +12,7 @@ namespace Orbital.View
     /// picked in the tracker (<see cref="GameController.WatchedSatellite"/>) is followed instead, whatever launches, and
     /// so is a cargo ship to the Moon (<see cref="GameController.WatchedLaunch"/>), until it has landed.
     /// </summary>
-    [DefaultExecutionOrder(50)]
+    [DefaultExecutionOrder(-10)] // before the camera and the objects are placed, so both know this frame's target
     public sealed class LaunchCam : MonoBehaviour
     {
         private const float LostHoldTime = 2.5f, LandedHoldTime = 6f;
