@@ -50,6 +50,18 @@ namespace Orbital.UI
                 ref readonly var e = ref events.Get(_cursor);
                 switch (e.type)
                 {
+                    case SimEventType.SatelliteDestroyed when Payloads.IsShip(e.payload):
+                        AddLine(Stamp(e.time) + "<color=#FF5F5F>" + ShellName(e.shell) + ": debris destroyed a " + Payloads.Name(e.payload) + "</color>");
+                        break;
+                    case SimEventType.SatelliteDeorbited when Payloads.IsShip(e.payload):
+                        AddLine(Stamp(e.time) + "<color=#9AABC4>" + ShellName(e.shell) + ": a " + Payloads.Name(e.payload) + " is worn out and burns up</color>");
+                        break;
+                    case SimEventType.OrbitInsertion when Payloads.IsShip(e.payload):
+                        AddLine(Stamp(e.time) + "<color=#5CF0AE>" + ShellName(e.shell) + ": " + Payloads.Name(e.payload) + " at work</color>");
+                        break;
+                    case SimEventType.AutoLaunch when Payloads.IsShip(e.payload):
+                        AddLine(Stamp(e.time) + "<color=#9AABC4>" + ShellName(e.shell) + ": replacing a " + Payloads.Name(e.payload) + " that is wearing out</color>");
+                        break;
                     case SimEventType.SatelliteDestroyed: _satLost[e.shell]++; break;
                     case SimEventType.DebrisCollision:
                     case SimEventType.Breakup: _debrisHits[e.shell]++; break;
@@ -69,7 +81,8 @@ namespace Orbital.UI
                         AddLine(Stamp(e.time) + "<color=#5CF0AE>" + ShellName(e.shell) + " stabilised.</color>");
                         break;
                     case SimEventType.UpgradeBought:
-                        AddLine(Stamp(e.time) + "<color=#4FD8FF>Bought " + _sim.Config.upgrades[(int)e.value].displayName + " Lv " + (int)e.value2 + "</color>");
+                        AddLine(Stamp(e.time) + "<color=#4FD8FF>Bought " + _sim.Config.upgrades[(int)e.value].displayName + " Lv " + (int)e.value2 +
+                                (UnlocksShip((int)e.value) && (int)e.value2 == 1 ? ": pick one above Launch, or press [L]" : "") + "</color>");
                         break;
                     case SimEventType.ModuleFitted:
                         if (e.id == 0) // single fits show on their own row in the tracker
@@ -141,6 +154,12 @@ namespace Orbital.UI
                 while (++first < _lineCount && _text.GetPreferredValues(s, room.width, 0).y > room.height);
                 _text.text = s;
             }
+        }
+
+        private bool UnlocksShip(int upgrade)
+        {
+            var effect = _sim.Config.upgrades[upgrade].effect;
+            return effect == UpgradeEffect.HunterShips || effect == UpgradeEffect.SweeperShips;
         }
 
         private string MoonBuilding(int index) => index >= 0 ? _sim.Config.moonBuildings[index].displayName : "Cargo";

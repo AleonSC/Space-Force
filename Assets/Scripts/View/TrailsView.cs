@@ -16,7 +16,8 @@ namespace Orbital.View
         /// <summary>Trail length as a fraction of a full orbit.</summary>
         private const double OrbitShare = 0.075;
 
-        private static readonly Color SatelliteColor = new Color(0.22f, 0.72f, 1f), RocketColor = new Color(1f, 0.55f, 0.18f);
+        private static readonly Color SatelliteColor = new Color(0.22f, 0.72f, 1f), RocketColor = new Color(1f, 0.55f, 0.18f),
+            ShipColor = new Color(0.32f, 1f, 0.6f);
 
         private GameController _controller;
         private OrbitCamera _camera;
@@ -72,11 +73,11 @@ namespace Orbital.View
             {
                 var o = objects[n];
                 bool rocket = o.kind == ObjectKind.Rocket;
-                if (!rocket && (o.kind != ObjectKind.Satellite || o.id % every != 0)) continue;
+                if (!rocket && (o.kind != ObjectKind.Satellite || !o.IsShip && o.id % every != 0)) continue;
 
                 double span = System.Math.Min(o.orbit.Period * OrbitShare, System.Math.Max(0, t - o.born)); // no trail from before it flew
-                Color color = rocket ? RocketColor : SatelliteColor;
-                float strength = rocket ? 0.9f : o.shell == selected ? 0.42f : 0.2f;
+                Color color = rocket ? RocketColor : o.IsShip ? ShipColor : SatelliteColor;
+                float strength = rocket ? 0.9f : o.IsShip ? 0.7f : o.shell == selected ? 0.42f : 0.2f;
                 int b = used * VertsPer;
                 Vector3 previous = Vector3.zero;
                 for (int i = 0; i <= Segments; i++)

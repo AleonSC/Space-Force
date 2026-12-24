@@ -154,7 +154,7 @@ namespace Orbital.View
                     case SimEventType.Breakup: Limited(Sfx.Boom, 0.55f * vol, 1.25f); break;
                     case SimEventType.DebrisCollision: Limited(Sfx.Crackle, 0.3f * vol); break;
                     case SimEventType.ShieldHit: Limited(Sfx.Ping, 0.45f * vol); break;
-                    case SimEventType.CleanupDeorbit: Limited(Sfx.Zap, 0.3f * vol, 0.8f); break;
+                    case SimEventType.CleanupDeorbit: Limited(Sfx.Zap, 0.3f * vol, e.id2 > 0 ? 1.2f : 0.8f); break;
                     case SimEventType.ManualClean: Limited(Sfx.Zap, 0.3f * vol); break;
                     case SimEventType.AsteroidCaptured: Limited(Sfx.Ping, 0.35f, 0.6f); break;
                     case SimEventType.MiningStarted: Limited(Sfx.Chime, 0.5f, 0.75f); break;

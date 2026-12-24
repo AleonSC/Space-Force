@@ -1,6 +1,7 @@
 using System.Text;
 using Orbital.Core;
 using Orbital.Physics;
+using Orbital.Simulation;
 using Orbital.View;
 using TMPro;
 using UnityEngine;
@@ -22,7 +23,7 @@ namespace Orbital.UI
         private const float BoxWidth = 312f, TextLeft = 48f, PadRight = 12f, PadY = 12f;
         private const float RefreshInterval = 0.1f;
 
-        private enum TargetType { None, Object, Ascent, Booster, Asteroid, MoonShip, MoonSite, Moon }
+        private enum TargetType { None, Object, Ascent, Booster, Asteroid, MoonShip, MoonSite, Moon, GroundLaser }
 
         private GameController _controller;
         private System.Func<bool> _blocked;
@@ -180,6 +181,8 @@ namespace Orbital.UI
                         Set(TargetType.Asteroid, i, p, v);
 
             if (_type != TargetType.None) return true;
+            var laser = GroundLaserView.Current;
+            if (laser != null && laser.Built && Consider(cam, camPos, mouse, laser.Position, ref best)) { Set(TargetType.GroundLaser, 0, laser.Position, Vector3.zero); return true; }
             // The Moon base's sites, with a wider reach (they are larger), and last the Moon as a whole while it is small.
             float pixel = 2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Screen.height;
             best = Mathf.Pow(26f * Screen.height / 1080f, 2);
@@ -247,15 +250,22 @@ namespace Orbital.UI
                 case TargetType.Object:
                 {
                     var o = sim.State.objects[_index];
-                    _sb.Append("<b>").Append(KindName(o.kind)).Append("</b>  <color=#8AA0C0>#").Append(o.id).Append("</color>\n");
+                    _sb.Append("<b>").Append(KindName(o)).Append("</b>  <color=#8AA0C0>#").Append(o.id).Append("</color>\n");
                     if (o.kind == ObjectKind.Rocket && ShipStep(o) is string step) _sb.Append(step).Append('\n');
                     else if (o.kind == ObjectKind.Rocket)
-                        _sb.Append("Heading to ").Append(cfg.shells[Mathf.Clamp(LaunchShell(o), 0, cfg.shells.Length - 1)].name).Append(" (transfer coast)\n");
+                        _sb.Append("Heading to ").Append(cfg.shells[Mathf.Clamp(LaunchShell(o), 0, cfg.shells.Length - 1)].name).Append(o.launchId > 0 && LaunchPayload(o) != Payload.Satellite ? " with a " + Payloads.Name(LaunchPayload(o)) : " (transfer coast)").Append('\n');
                     AppendPositionLine(BandName(_targetPos.magnitude));
                     _sb.Append("Orbit ").Append(Km(o.orbit.Periapsis)).Append(" × ").Append(Km(o.orbit.Apoapsis))
                         .Append(" km, incl ").Append((o.orbit.i * Mathf.Rad2Deg).ToString("0.0")).Append("°\n");
                     if (o.kind == ObjectKind.Fragment) _sb.Append("Size ").Append(o.size.ToString("0.0")).Append(" m · ");
                     _sb.Append("Mass ").Append(o.mass.ToString("0")).Append(" kg");
+                    if (o.IsHunter)
+                    {
+                        double wait = o.readyAt - _controller.RenderTime;
+                        _sb.Append("\nLaser reaches ").Append(((float)sim.GetHunterRange(o.shell) * (float)PhysicsConstants.EarthRadiusKm).ToString("#,0")).Append(" km, ")
+                            .Append(wait > 0 ? "ready in " + Mathf.CeilToInt((float)wait) + "s" : "ready");
+                    }
+                    else if (o.IsShip) _sb.Append("\nCollects ").Append(sim.GetSweeperRate().ToString("0.0")).Append(" small debris/s");
                     if (o.kind == ObjectKind.Satellite)
                     {
                         _sb.Append("\nLife left ").Append(Duration(sim.GetLifeLeft(o)));
@@ -270,7 +280,7 @@ namespace Orbital.UI
                     foreach (var w in sim.Warnings)
                     {
                         if (w.satellite != o && w.threat != o) continue;
-                        _sb.Append("\n<color=#FF5F5F><b>Will hit ").Append(w.threat == o ? "SAT " + w.satellite.id : KindName(w.threat.kind).ToLowerInvariant() + " #" + w.threat.id)
+                        _sb.Append("\n<color=#FF5F5F><b>Will hit ").Append(w.threat == o ? Payloads.Tag(w.satellite.payload) + " " + w.satellite.id : KindName(w.threat).ToLowerInvariant() + " #" + w.threat.id)
                             .Append(" in ").Append(Mathf.CeilToInt((float)(w.time - _controller.RenderTime))).Append("s</b></color>");
                     }
                     break;
@@ -281,7 +291,7 @@ namespace Orbital.UI
                     _sb.Append("<b>Rocket</b>  <color=#8AA0C0>launch #").Append(l.id).Append("</color>\n");
                     if (l.IsLunar) _sb.Append(MoonCargo(l)).Append(", on its way to the Moon\n");
                     else if (l.IsRecovery) _sb.Append("Mining ship, on its way to the asteroid\n");
-                    else _sb.Append("Climbing to ").Append(cfg.shells[l.shell].name).Append('\n');
+                    else _sb.Append(Payloads.IsShip(l.payload) ? Payloads.Name(l.payload) + ", climbing to " : "Climbing to ").Append(cfg.shells[l.shell].name).Append('\n');
                     _sb.Append("Altitude ").Append(Km(_targetPos.magnitude)).Append(" km");
                     break;
                 }
@@ -309,6 +319,14 @@ namespace Orbital.UI
                     _sb.Append("Height ").Append((System.Math.Max(0, path.HeightAt(t)) * PhysicsConstants.EarthRadiusKm).ToString("#,0")).Append(" km · ")
                         .Append((_targetVel.magnitude * sim.Physics.kmPerSecondPerUnit).ToString("0.0")).Append(" km/s\n");
                     _sb.Append("Lands in ").Append(Duration(l.landTime - t));
+                    break;
+                }
+                case TargetType.GroundLaser:
+                {
+                    double rate = sim.GetLaserRate();
+                    _sb.Append("<b>Ground Laser</b>\nShoots down small debris of ").Append(cfg.shells[SimulationService.LaserBand].name).Append(" as it passes over\n");
+                    if (sim.IsCleanupUnpaid(SimulationService.LaserBand)) _sb.Append("<color=#FFB36B>Out of money</color>");
+                    else _sb.Append("<color=#4FD8FF>").Append(rate.ToString("0.0")).Append(" a second</color>, $").Append(sim.GetLaserCostPerPiece().ToString("0.##")).Append(" each");
                     break;
                 }
                 case TargetType.MoonSite:
@@ -352,10 +370,12 @@ namespace Orbital.UI
         {
             tint = UIFactory.Cyan;
             if (_type == TargetType.Asteroid) { tint = UIFactory.Gold; return Icon.Asteroid; }
+            if (_type == TargetType.GroundLaser) return Icon.Laser;
             if (_type == TargetType.Moon || _type == TargetType.MoonSite) return Icon.Moon;
             if (_type != TargetType.Object) { tint = UIFactory.Amber; return Icon.Rocket; }
             var o = _controller.Sim.State.objects[_index];
             if (o.kind == ObjectKind.Rocket) { tint = UIFactory.Amber; return Icon.Rocket; }
+            if (o.IsShip) { tint = UIFactory.Green; return PayloadPicker.IconFor(o.payload); }
             if (!o.IsDebris) return Icon.Satellite;
             tint = UIFactory.Red;
             return Icon.Debris;
@@ -393,6 +413,13 @@ namespace Orbital.UI
             return rocket.shell;
         }
 
+        private Payload LaunchPayload(SpaceObject rocket)
+        {
+            foreach (var l in _controller.Sim.State.launches)
+                if (l.id == rocket.launchId) return l.payload;
+            return Payload.Satellite;
+        }
+
         private static string Km(double radius) => Orbital.Physics.PhysicsConstants.AltitudeKm(radius).ToString("#,0");
 
         private static string Duration(double seconds)
@@ -402,7 +429,13 @@ namespace Orbital.UI
             return s >= 60 ? (s / 60) + "m " + (s % 60) + "s" : s + "s";
         }
 
-        internal static string KindName(ObjectKind kind)
+        internal static string KindName(SpaceObject o)
+        {
+            if (o.IsShip) return Payloads.Name(o.payload);
+            return o.kind == ObjectKind.DeadSatellite && Payloads.IsShip(o.payload) ? "Dead " + Payloads.Name(o.payload) : KindName(o.kind);
+        }
+
+        private static string KindName(ObjectKind kind)
         {
             switch (kind)
             {

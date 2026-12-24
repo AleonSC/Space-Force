@@ -146,13 +146,11 @@ namespace Orbital.UI
             _pressure.Value.Commit();
 
             var r = _riskText.Begin();
-            double cleanup = sim.Mods.cleanupRate[_shell], spend = sim.GetAutoCleanSpendRate(_shell);
-            if (spend > 0)
-            {
-                if (cleanup > 0) r.Append("<color=#4FD8FF>-").AppendFixed1(cleanup).Append("/s</color> ");
-                r.Append("<color=#FFB36B>-$").AppendNumber(spend).Append("/s</color>  ");
-            }
-            else if (sim.IsCleanupUnpaid(_shell)) r.Append("<color=#FFB36B>cleanup unpaid</color>  ");
+            // Small debris that sweepers and the Ground Laser take away, and what the laser costs.
+            double cleanup = sim.GetEffectiveCleanupRate(_shell), spend = sim.GetAutoCleanSpendRate(_shell);
+            if (cleanup >= 0.05) r.Append("<color=#4FD8FF>-").AppendFixed1(cleanup).Append("/s</color>  ");
+            if (spend >= 0.05) r.Append("<color=#FFB36B>-$").AppendNumber(spend).Append("/s</color>  ");
+            else if (sim.IsCleanupUnpaid(_shell)) r.Append("<color=#FFB36B>laser unpaid</color>  ");
             r.Append("<b><color=#EAF2FC>");
             AppendLosses(r, sim, risk);
             r.Append("</color></b>");
@@ -168,6 +166,13 @@ namespace Orbital.UI
             if (calls >= 0.05) c.AppendFixed1(calls).Append(" near misses/min");
             else c.Append("No near misses");
             if (s.satellitesLost > 0) c.Append("  ·  <color=#FF8A7A>").AppendInt(s.satellitesLost).Append(" lost</color>");
+            int ships = sim.GetShipCount(_shell), coming = sim.GetShipsInFlight(_shell);
+            if (ships + coming > 0)
+            {
+                c.Append("  ·  <color=#5CF0AE>").AppendInt(ships);
+                if (coming > 0) c.Append("<color=#FFD27A>+").AppendInt(coming).Append("</color>");
+                c.Append(ships + coming == 1 ? " ship</color>" : " ships</color>");
+            }
             _calls.Commit();
 
             Color riskColor = ViewColors.Risk(risk);

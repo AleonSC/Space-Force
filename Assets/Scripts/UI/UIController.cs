@@ -15,7 +15,7 @@ namespace Orbital.UI
     /// Everything is docked to an edge and the middle stays clear: top bar = money, health, totals, date and view controls;
     /// left = shell cards (also the target picker) over the next goal and mission log; right = tabbed upgrades or, instead of
     /// them, the satellite tracker or the Moon base, over the mining planner and the launch cam's telemetry; bottom = the action dock (plane,
-    /// mission add-ons, Sweep, Launch, Auto) with collision warnings above it. Each is a <see cref="Drawer"/> that can be slid off its edge ([H] for all).
+    /// mission add-ons, Sweep, Launch, Auto) with the choice of payload and collision warnings above it. Each is a <see cref="Drawer"/> that can be slid off its edge ([H] for all).
     /// </summary>
     public sealed class UIController : MonoBehaviour
     {
@@ -66,6 +66,7 @@ namespace Orbital.UI
         private Image _launchCooldown, _launchGlow, _cleanCooldown, _cleanGlow, _cleanIcon;
         private Sheen _launchSheen;
         private HoldButton _cleanHold;
+        private PayloadPicker _payloads;
         private Image[] _familyBgs, _modBgs, _modIcons, _familyBorders, _modBorders;
         private BufferedText[] _modCosts;
         private TextMeshProUGUI[] _familyName;
@@ -541,6 +542,7 @@ namespace Orbital.UI
             BuildSweep(dock, x, pad, cleanW, h);
             x += cleanW + gap * 2;
             BuildLaunch(dock, x, pad, launchW, h);
+            _payloads = new PayloadPicker(dock, x + launchW, _controller);
             x += launchW + gap * 3;
             BuildAuto(dock, x, pad, autoW, h);
             _dockDrawer = new Drawer("launch dock", dock, Drawer.Side.Bottom, Edge, Icon.Rocket, 0, 92, 0.35f);
@@ -673,6 +675,7 @@ namespace Orbital.UI
             double cost = sim.GetFamilyCostFactor(shell, family) - 1, pay = sim.Config.shells[shell].PlaneIncome(family) - 1;
             var d = _tip.Clear().Append("<b>").Append(sim.Config.FamilyName(shell, family)).Append(" orbit</b>  <color=#8AA0C0>[P]</color>\n")
                 .AppendFixed1(sim.GetLaunchDeltaV(shell, family) * sim.Physics.kmPerSecondPerUnit).Append(" km/s to ").Append(sim.Config.shells[shell].name).Append('\n');
+            if (IsShip) pay = 0;
             if (cost < 0.005 && pay < 0.005) d.Append("<color=#8AA0C0>The cheapest plane</color>");
             if (cost >= 0.005) d.Append("<color=#FFB36B>+").AppendPercent(cost).Append("</color> cost");
             if (pay >= 0.005) d.Append(cost >= 0.005 ? ", " : "").Append("<color=#5CF0AE>+").AppendPercent(pay).Append("</color> pay");
@@ -690,6 +693,8 @@ namespace Orbital.UI
             int off = mods & ~(int)mod, on = mods | (int)mod;
             var d = _tip.Clear().Append("<b>").Append(LaunchMods.Name(mod)).Append("</b>  <color=#FFB36B>+")
                 .AppendPercent(sim.GetLaunchModCost(mod)).Append(" cost</color>\n");
+            if (!Applies(mod))
+                return d.Append(mod == LaunchMod.Rideshare ? "Not for ships: they fly alone" : "Not needed for ships: they burn themselves up").ToString();
             switch (mod)
             {
                 case LaunchMod.ReusableBooster:
@@ -711,6 +716,12 @@ namespace Orbital.UI
             return d.ToString();
         }
 
+        /// <summary>The picked payload is a cleanup ship, not a satellite.</summary>
+        private bool IsShip => Payloads.IsShip(Sim.State.selectedPayload);
+
+        /// <summary>Does an add-on do anything for the picked payload?</summary>
+        private bool Applies(LaunchMod mod) => Payloads.Mods(Sim.State.selectedPayload, (int)mod) != 0;
+
         /// <summary>The satellite modules new launches carry.</summary>
         private string ModulesTip()
         {
@@ -730,15 +741,25 @@ namespace Orbital.UI
         {
             var sim = Sim;
             int shell = sim.State.selectedShell;
-            double fail = sim.GetLaunchFailureChance(shell), rocket = sim.GetRocketPrice(shell);
-            int satellites = sim.GetSatelliteCount(shell) + sim.GetInFlightCount(shell), large = sim.GetLargeDebris(shell);
+            var payload = sim.State.selectedPayload;
+            int mods = Payloads.Mods(payload, sim.State.launchMods), traffic = sim.GetTraffic(shell), large = sim.GetLargeDebris(shell);
+            double fail = sim.GetLaunchFailureChance(shell), rocket = RocketPrice(shell);
             double small = System.Math.Floor(sim.GetUntrackedDebris(shell));
-            _tip.Clear().Append("<b>Launch to ").Append(sim.Config.shells[shell].name).Append("</b>  <color=#8AA0C0>[Space]</color>\nRocket <color=#FFD27A>$").AppendNumber(rocket)
-                .Append("</color> + crowding fee <color=#FFB36B>$").AppendNumber(sim.GetLaunchCost(shell) - rocket).Append("</color>\n<color=#8AA0C0>The fee counts ")
-                .AppendInt(satellites).Append(satellites == 1 ? " satellite" : " satellites").Append(", ").AppendInt(large).Append(" large debris and ").AppendNumber(small).Append(" small");
+            _tip.Clear().Append("<b>Launch ").Append(IsShip ? Payloads.Name(payload) : "").Append(IsShip ? " to " : "to ").Append(sim.Config.shells[shell].name).Append("</b>  <color=#8AA0C0>[Space]</color>\n");
+            if (IsShip) PayloadPicker.AppendAbout(_tip, sim, shell, payload).Append('\n');
+            _tip.Append("Rocket <color=#FFD27A>$").AppendNumber(rocket)
+                .Append("</color> + crowding fee <color=#FFB36B>$").AppendNumber(sim.GetLaunchCost(shell, payload) - rocket).Append("</color>\n<color=#8AA0C0>The fee counts ")
+                .AppendInt(traffic).Append(sim.GetShipCount(shell) + sim.GetShipsInFlight(shell) > 0 ? " satellites and ships" : traffic == 1 ? " satellite" : " satellites").Append(", ").AppendInt(large).Append(" large debris and ").AppendNumber(small).Append(" small");
             if (large + small > 0) _tip.Append(". Clean up to lower it");
             return _tip.Append("</color>\n").Append(fail < 0.05 ? "Fail risk " : "<color=#FF7A7A>Fail risk ").AppendPercent(fail).Append(fail < 0.05 ? "" : "</color>")
-                .Append(", leaves ").AppendFixed1(sim.GetLaunchDebris(shell)).Append(" debris\n<color=#8AA0C0>Hold to preview, release to launch</color>").ToString();
+                .Append(", leaves ").AppendFixed1(sim.GetLaunchDebris(shell, mods)).Append(" debris\n<color=#8AA0C0>Hold to preview, release to launch</color>").ToString();
+        }
+
+        /// <summary>The rocket for the picked payload, without the crowding fee.</summary>
+        private double RocketPrice(int shell)
+        {
+            var state = Sim.State;
+            return Sim.GetRocketPrice(shell, state.selectedFamily, Payloads.Mods(state.selectedPayload, state.launchMods)) * Sim.Config.PayloadCost(state.selectedPayload);
         }
 
         private string SweepTip()
@@ -779,6 +800,8 @@ namespace Orbital.UI
                     d.Append("Launches to ").Append(band).Append(" every ").AppendFixed1(sim.Mods.autoLaunchInterval).Append('s');
                     break;
             }
+            if (sim.AutoLaunchActive && (sim.IsUnlocked(Payload.HunterShip) || sim.IsUnlocked(Payload.SweeperShip)))
+                d.Append("\n<color=#8AA0C0>Also replaces ships that wear out, in every band</color>");
             return d.ToString();
         }
 
@@ -845,7 +868,8 @@ namespace Orbital.UI
             right = Mathf.Max(right, Mathf.Max(_recoveryDrawer.Open, _telemetryDrawer.Open));
             float dock = (left * LeftWidth - right * RightWidth) * 0.5f;
             _dockDrawer.MoveAlong(dock);
-            _alerts.MoveTo(dock, Mathf.Lerp(44f, Edge + DockHeight + 24f, _dockDrawer.Open)); // clear of its tab
+            _alerts.MoveTo(dock, Mathf.Lerp(44f, Edge + DockHeight + 24f, _dockDrawer.Open) // clear of its tab
+                + _payloads.Shown * (PayloadPicker.Height + PayloadPicker.Gap - 14f));
             _telemetryDrawer.MoveAlong(Edge + _recoveryDrawer.Present * (RecoveryPanel.Height + Edge));
         }
 
@@ -907,7 +931,7 @@ namespace Orbital.UI
             if (_controller.Launch()) return;
             var sim = Sim;
             if (sim.State.launchCooldown > 0) return; // just not ready yet: the cooldown fill already says so
-            if (sim.State.money < sim.GetLaunchCost(sim.State.selectedShell))
+            if (sim.State.money < sim.GetLaunchCost(sim.State.selectedShell, sim.State.selectedPayload))
             {
                 GameAudio.Play(Sfx.Denied, 0.7f);
                 _launchShake = 1f;
@@ -1036,6 +1060,7 @@ namespace Orbital.UI
             }
             if (GameInput.Down(KeyCode.D)) _alerts.DodgeSoonest();
             if (GameInput.Down(KeyCode.H)) ToggleAllDrawers();
+            if (GameInput.Down(KeyCode.L)) _payloads.Cycle();
             if (GameInput.Down(KeyCode.P)) { _controller.CycleFamily(); GameAudio.Play(Sfx.Click, 0.5f); }
             if (GameInput.Down(KeyCode.A))
             {
@@ -1066,7 +1091,8 @@ namespace Orbital.UI
 
             double launchDuration = sim.GetLaunchCooldownDuration();
             UIFactory.SetCover(_launchCooldown, launchDuration > 0 ? (float)(state.launchCooldown / launchDuration) : 0);
-            bool canLaunch = sim.CanLaunch(shell);
+            bool canLaunch = sim.CanLaunch(shell, state.selectedPayload);
+            _payloads.Update(_dockDrawer.Open);
             SetInteractable(_launchButton, canLaunch);
             float breathe = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.4f);
             _launchGlowShown = Mathf.MoveTowards(_launchGlowShown, canLaunch ? 1f : 0f, Time.unscaledDeltaTime * 5f);
@@ -1083,7 +1109,7 @@ namespace Orbital.UI
 
             for (int i = 0; i < _modBgs.Length; i++)
             {
-                bool on = i < LaunchMods.Mission.Length ? sim.HasLaunchMod(LaunchMods.Mission[i]) : ModulesOn != 0;
+                bool on = i < LaunchMods.Mission.Length ? sim.HasLaunchMod(LaunchMods.Mission[i]) && Applies(LaunchMods.Mission[i]) : ModulesOn != 0;
                 SetColor(_modBgs[i], on ? UIFactory.SegmentOnColor : UIFactory.SegmentColor);
                 SetColor(_modBorders[i], on ? UIFactory.Cyan : UIFactory.LineColor);
                 SetColor(_modIcons[i], on ? UIFactory.Cyan : UIFactory.LabelColor);
@@ -1200,19 +1226,20 @@ namespace Orbital.UI
             }
 
             // --- dock
-            double launchCost = sim.GetLaunchCost(shell);
+            double launchCost = sim.GetLaunchCost(shell, state.selectedPayload);
             bool canPay = state.money >= launchCost;
             double fail = sim.GetLaunchFailureChance(shell);
-            _launchTitle.Begin().Append("<b>LAUNCH</b>  <size=14.5>").Append(cfg.shells[shell].name).Append("</size>");
+            _launchTitle.Begin().Append("<b>").Append(IsShip ? Payloads.Tag(state.selectedPayload) : "LAUNCH").Append("</b>  <size=14.5>")
+                .Append(IsShip ? "to " : "").Append(cfg.shells[shell].name).Append("</size>");
             _launchTitle.Commit();
             _launchCost.Begin().Append(canPay ? "<b>$" : "<color=#5E0800><b>$").AppendNumber(launchCost).Append(canPay ? "</b>" : "</b></color>");
             _launchCost.Commit();
             var c = _launchNote.Begin();
-            double crowding = launchCost - sim.GetRocketPrice(shell);
+            double crowding = launchCost - RocketPrice(shell);
             if (_controller.LaunchPreviewHeld) c.Append("release to go");
             else if (fail >= 0.05) c.Append("<color=#8E1000><b>").AppendPercent(fail).Append(" fail risk</b></color>");
             else if (crowding >= 0.05 * launchCost) c.Append("incl. <b>$").AppendNumber(crowding).Append("</b> crowding");
-            else c.Append("+").AppendFixed1(sim.GetLaunchDebris(shell)).Append(" debris");
+            else c.Append("+").AppendFixed1(sim.GetLaunchDebris(shell, Payloads.Mods(state.selectedPayload, state.launchMods))).Append(" debris");
             _launchNote.Commit();
 
             _cleanLabel.Begin().Append("<b>SWEEP</b> <size=12><color=#9FD8C4>[C]</color></size>\n<size=13>")
@@ -1238,7 +1265,7 @@ namespace Orbital.UI
             for (int i = 0; i < _familyCost.Length; i++)
             {
                 // What the plane adds to the price, and to what the satellite earns.
-                double cost = sim.GetFamilyCostFactor(shell, i) - 1, pay = cfg.shells[shell].PlaneIncome(i) - 1;
+                double cost = sim.GetFamilyCostFactor(shell, i) - 1, pay = IsShip ? 0 : cfg.shells[shell].PlaneIncome(i) - 1;
                 bool costs = cost >= 0.005, pays = pay >= 0.005;
                 var f = _familyCost[i].Begin();
                 if (costs) f.Append("<color=#FFB36B>+").AppendPercent(cost).Append("</color>").Append(pays ? " " : " cost");

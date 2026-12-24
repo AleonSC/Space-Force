@@ -17,13 +17,11 @@ namespace Orbital.Core
         public int maxLevel = 4;
         /// <summary>Effect strength per level; meaning depends on <see cref="effect"/>.</summary>
         public double valuePerLevel;
-        /// <summary>Bit mask of shells affected (bit 0 = LEO, 1 = MEO, 2 = GEO). Only used by CleanupRate and CaptureRate.</summary>
-        public int shellMask;
 
         public UpgradeDefinition() { }
 
         public UpgradeDefinition(string id, string displayName, string description, UpgradeCategory category,
-            UpgradeEffect effect, double baseCost, double costGrowth, int maxLevel, double valuePerLevel, int shellMask = 0)
+            UpgradeEffect effect, double baseCost, double costGrowth, int maxLevel, double valuePerLevel)
         {
             this.id = id;
             this.displayName = displayName;
@@ -34,10 +32,7 @@ namespace Orbital.Core
             this.costGrowth = costGrowth;
             this.maxLevel = maxLevel;
             this.valuePerLevel = valuePerLevel;
-            this.shellMask = shellMask;
         }
-
-        public bool AffectsShell(int shellIndex) => (shellMask & (1 << shellIndex)) != 0;
 
         public double CostForLevel(int currentLevel) => baseCost * Math.Pow(costGrowth, currentLevel);
     }

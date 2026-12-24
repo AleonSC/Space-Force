@@ -40,17 +40,20 @@ namespace Orbital.Core
         DodgeChance,
         /// <summary>Manual Clean amount x (1 + v * level).</summary>
         ManualCleanPower,
-        /// <summary>All automatic cleanup rates (small and large debris) x (1 + v * level).</summary>
+        /// <summary>Hunter Ships, Sweeper Ships and the Ground Laser work x (1 + v * level) as fast.</summary>
         CleanupEfficiency,
-        /// <summary>Removes v * level small debris/sec from every shell in the upgrade's shell mask.</summary>
-        CleanupRate,
-        /// <summary>Pulls down v * level large (tracked) objects/sec in every shell in the upgrade's shell mask.</summary>
-        CaptureRate,
+        /// <summary>The laser station on the ground removes up to v * level small debris/sec from the lowest band.</summary>
+        GroundLaser,
+        /// <summary>Level 1 unlocks Hunter Ships; each extra level adds v to their rate of fire and
+        /// GameConfig.hunterRangePerLevel to their range.</summary>
+        HunterShips,
         /// <summary>Cleanup spending refunded at v * level; each tracked object cleanup pulls down pays a bounty per level.</summary>
         Salvage,
         /// <summary>Ore a mining ship brings home from an asteroid x (1 + v * level).</summary>
         AsteroidIncome,
         /// <summary>Debris hits on satellites that are not dodged x (1 - v)^level.</summary>
-        HitReduction
+        HitReduction,
+        /// <summary>Level 1 unlocks Sweeper Ships; each extra level makes them faster by v.</summary>
+        SweeperShips
     }
 }

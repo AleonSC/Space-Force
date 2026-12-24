@@ -126,7 +126,7 @@ namespace Orbital.UI
             _maxDrift = Math.Max(_maxDrift, Math.Abs(drift));
 
             double km = k.kmPerSecondPerUnit;
-            b.Append("<b><color=#4FD8FF>").Append(KindName(o.kind)).Append("</color></b>  #").AppendInt(o.id)
+            b.Append("<b><color=#4FD8FF>").Append(KindName(o)).Append("</color></b>  #").AppendInt(o.id)
              .Append("   <color=#8AA0C0>").Append(sim.Config.shells[sim.BandOf(rl)].name).Append(", ")
              .Append(sim.Config.FamilyName(o.shell, o.family)).Append("</color>\n");
             b.Append("r ").AppendFixed2(rl).Append(" R   v ").AppendFixed2(vl * km).Append(" km/s   i ")
@@ -194,7 +194,7 @@ namespace Orbital.UI
             return r * (-mu / (d * d * d));
         }
 
-        private static string KindName(ObjectKind kind) => kind switch
+        private static string KindName(SpaceObject o) => o.IsShip ? o.IsHunter ? "HUNTER SHIP" : "SWEEPER SHIP" : o.kind switch
         {
             ObjectKind.Rocket => "TRANSFER",
             ObjectKind.Satellite => "SATELLITE",

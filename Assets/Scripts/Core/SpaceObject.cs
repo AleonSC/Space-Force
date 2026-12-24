@@ -5,7 +5,7 @@ namespace Orbital.Core
 {
     public enum ObjectKind
     {
-        /// <summary>Operational satellite: station-keeps (no drag), earns income.</summary>
+        /// <summary>Working satellite or cleanup ship (<see cref="SpaceObject.payload"/>): station-keeps (no drag).</summary>
         Satellite,
         /// <summary>Satellite at end of life: uncontrolled debris that sinks to drag (faster with a drag sail).</summary>
         DeadSatellite,
@@ -35,6 +35,12 @@ namespace Orbital.Core
         public int family;
         /// <summary>LaunchMod bitmask (satellites and rockets).</summary>
         public int mods;
+        /// <summary>What it is, or was: a satellite, or a cleanup ship. Ships fly, wear out and get hit like satellites.</summary>
+        public Payload payload;
+        /// <summary>Hunter Ships: when the laser can fire again.</summary>
+        public double readyAt;
+        /// <summary>Ships: the auto-launcher has sent a new one to take its place.</summary>
+        public bool replaced;
         public double mass;
         public double radius;
         /// <summary>Drag scale (area-to-mass relative to a satellite).</summary>
@@ -63,6 +69,10 @@ namespace Orbital.Core
 
         public bool IsDebris => kind != ObjectKind.Satellite && kind != ObjectKind.Rocket;
 
+        /// <summary>A cleanup ship at work.</summary>
+        public bool IsShip => kind == ObjectKind.Satellite && Payloads.IsShip(payload);
+        public bool IsHunter => kind == ObjectKind.Satellite && payload == Payload.HunterShip;
+
         /// <summary>Carries an energy shield that is switched on.</summary>
         public bool ShieldOn => !shieldOff && LaunchMods.Has(mods, LaunchMod.Shield);
     }
@@ -81,6 +91,7 @@ namespace Orbital.Core
         public int shell;
         public int family;
         public int mods;
+        public Payload payload;
         public double t0;
         /// <summary>Transfer burn: the rocket enters its transfer orbit, the core stage separates.</summary>
         public double ascentEnd;

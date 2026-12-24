@@ -18,7 +18,7 @@ namespace Orbital.Core
     [Serializable]
     public class GameState
     {
-        public const int CurrentVersion = 4;
+        public const int CurrentVersion = 5;
 
         public int version = CurrentVersion;
         public double money;
@@ -53,6 +53,8 @@ namespace Orbital.Core
         public int selectedShell;
         /// <summary>Launch loadout: <see cref="LaunchMod"/> bitmask fitted to every launch.</summary>
         public int launchMods;
+        /// <summary>What the player launches (the auto-launcher sends satellites, and replaces worn-out ships).</summary>
+        public Payload selectedPayload;
         public double launchCooldown;
         public double cleanCooldown;
         public double autoLaunchTimer;
@@ -138,6 +140,7 @@ namespace Orbital.Core
             if (selectedShell < 0 || selectedShell >= shells.Length) selectedShell = 0;
             if (autoLaunchShell < 0 || autoLaunchShell >= shells.Length) autoLaunchShell = selectedShell;
             if (selectedFamily < 0 || selectedFamily >= config.FamilyCount) selectedFamily = 0;
+            if (selectedPayload < 0 || (int)selectedPayload >= Payloads.Count) selectedPayload = Payload.Satellite;
             if (objects == null) objects = new List<SpaceObject>();
             if (launches == null) launches = new List<LaunchRecord>();
             if (asteroids == null) asteroids = new List<Asteroid>();
@@ -176,6 +179,9 @@ namespace Orbital.Core
                     return Math.Max(level, Math.Min(1, SavedLevel(saved, "deorbit_thrusters")));
                 case "avoidance": // Radar Network: two levels cost about as much as one of the merged upgrade
                     return Math.Max(level, SavedLevel(saved, "radar") / 2);
+                case "sweepers": // Debris Tugs, which did the same in MEO and GEO; the merged upgrade starts at their price
+                    if (!saved.Exists(u => u != null && u.id == "tugs")) return level;
+                    return Math.Max(level > 0 ? level + 2 : 0, SavedLevel(saved, "tugs"));
                 case "laser": // Capture Nets used to clear small debris in LEO: three levels cost more than the first laser
                     bool before = saved.Exists(u => u != null && u.id == "radar");
                     return before && SavedLevel(saved, "nets") >= 3 ? Math.Max(level, 1) : level;

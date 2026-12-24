@@ -12,9 +12,10 @@ Controls:
 - **H**: slide every panel off its edge for a clear view, or bring them all back. Click a panel's tab to move just that one. Remembered between sessions.
 - **Space**: Launch. Hold it (or hold the button) to preview the flight; release to launch, Esc or drag off to cancel.
 - **C** (hold, or hold the SWEEP button): sweep small debris from the selected band, paid per second; every 2 s of sweeping also pushes one tracked object into reentry. **1–3**: select the band. **P**: cycle the orbit plane. **A** (or the AUTO button): switch the auto-launcher on/off once unlocked. **Shift+A** (or the band button beside it): choose the band it launches to.
+- **L** (or the strip above LAUNCH, once a ship is unlocked): what the next launch carries, a satellite, a Hunter Ship or a Sweeper Ship (see *Cleanup ships*).
 - **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. During the climb a telemetry panel (bottom right) shows time, altitude, speed and g-force; after it, the orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
 - **T** (or the speed button): game speed x1, x2, x4, x8.
-- **S** (or TRACKER): satellite tracker, in place of the upgrades panel. Lists every working satellite with the lifespan it has left, and fits or switches its modules (see *Satellite modules*). Click a satellite to watch it up close; click it again (or Esc) to go back.
+- **S** (or TRACKER): satellite tracker, in place of the upgrades panel. Lists every cleanup ship and working satellite with the lifespan it has left, and fits or switches its modules (see *Satellite modules*). Click a satellite to watch it up close; click it again (or Esc) to go back.
 - **D**: dodge the collision that comes first (see *Collision warnings*). Click a warning to watch its satellite.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
 - **M** (or MINING): asteroid mining. Shows the asteroid (**Tab** for the next one) and two ready-made flights to it, the cheapest and the fastest (**N** swaps). **Enter** (or SEND SHIP) sends the ship. It waits for its launch window, flies there, loads ore and lands with the money; the panel follows it all the way.
@@ -25,7 +26,7 @@ Controls:
 - **Drag**: orbit the camera freely around the planet (any direction, over the poles). **Scroll**: zoom. **R**: reset the view.
 
 ### Feedback
-- **Sound**: every sound is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
+- **Sound**: every sound is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites and ships chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
 - **Popups**: `+$x/s` where a satellite starts earning, `-$x/s` where one is lost, `+$x` for an asteroid, `-N debris` while sweeping, and `-$cost` beside the money counter for each spend.
 - **Money counter**: rolls towards the real figure, punches on income, flashes red on spends. A launch you can't afford shakes the button.
 - **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, ore landings and runaway. In orbit, an explosion always means a collision; reentering debris vanishes without a flash or a sound.
@@ -48,14 +49,14 @@ Controls:
 Assets/Scripts/
   Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach), AscentProfile (the climb to orbit), ReturnProfile (a reusable stage's flight home), Atmosphere,
                MoonOrbit, LunarPath (the last part of a flight to the Moon), BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
-  Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, GameInput, GameState, ShellState,
+  Core/        GameConfig, ShellConfig, SpaceObject (+ LaunchRecord), Asteroid, LaunchMods, Payload, GameInput, GameState, ShellState,
                SimEvent(Buffer), UpgradeDefinition, MoonBuildingDefinition, SaveSystem, GameController, Bootstrap, ...
   Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Ascent: the climb in slow motion, the booster's return; + .Recovery: asteroids,
-               mining missions; + .Moon: cargo flights and the Moon base; + .Modules: satellite modules, lifespan drain), Modifiers,
+               mining missions; + .Moon: cargo flights and the Moon base; + .Modules: satellite modules, lifespan drain; + .Ships: Hunter and Sweeper Ships, Ground Laser), Modifiers,
                BalanceSimulator, BalanceTargets
-  View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced), DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
+  View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced; + ShipModels), GroundLaserView, DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
                LaunchPreview, RecoveryPreview, AsteroidView, MoonView (+ MoonSurface, MoonBaseModels), MoonFlightView, Trajectory, WorldSpace, ViewColors
-  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, Drawer (panels that slide off their edge), Tip (tooltips), PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, MoonPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
+  UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, Drawer (panels that slide off their edge), Tip (tooltips), PayloadPicker, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, MoonPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
                FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings)
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space)
   Tests/       PhysicsTests, SimulationTests, SaveSystemTests, GameCalendarTests (EditMode)
@@ -110,6 +111,12 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
   - *Ion Drive*: fuel tanks and a glowing engine, lifespan x0.8 as fast, +15% income. All three together drain x0.7.
 
   Fitting costs what the module adds to a launch at that moment (+15%, +30%, +20%). A shield picked for new launches also protects the rocket on its way up.
+- **Cleanup ships** are launched like satellites, into the selected band and plane (`SimulationService.Ships.cs`). They earn nothing and cost nothing to run, add to the crowding fee, last twice as long as a satellite there, can be destroyed like one, and burn up when they wear out. The rocket costs 4x a satellite's; the crowding fee is the same. Once *Auto-Launcher* is on, it replaces them as they wear out. They take the satellite modules, but not Rideshare.
+  - *Hunter Ship*: its laser sends large debris within range down into the atmosphere, threats to satellites first, then the nearest. One shot every 12 s to start with.
+  - *Sweeper Ship*: collects 1.5 small debris a second in its band, to start with.
+
+  In MEO and GEO ships fly a little above or below the ring, so they drift round it and reach everything.
+- **Ground Laser**: a station on the turning Earth, near the launch site. It shoots down the small debris of LEO that is over it, paid per piece, so with little debris about it has to wait.
 - **Asteroids**: 300 m to 10 km wide, one every 7–14 minutes, and they stay 10–15 minutes. Nearly all orbit far beyond GEO (at least 57,000 km up); about 1 in 20 swings down among the satellites. Small ones are the most common, as in space.
 - **Mining missions**: the planner tries every meeting time and flies the real thing: lift-off when the pad is under the right plane, a coast, half a transfer orbit that ends exactly at the asteroid, a burn to match its speed, and a burn home. The price follows the rocket equation. Ore pays by asteroid size and by your income at launch, so missions stay worth it all game. Only debris can stop a ship.
 - **Moon base**: the Moon opens once you have earned $10M and have a satellite in GEO. Each cargo ship that lands adds a level to its building, and its bonus starts at touchdown (`GameConfig.moonBuildings`; 5 levels each, every level costs 3x the last):
@@ -119,11 +126,11 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
 
   The Moon has its real size, distance and orbit. A ship climbs from the parking orbit to where the Moon will be, falls in once the Moon's pull takes over, brakes into an orbit 110 km up, drops to 15 km and lands at its site, like Apollo. The cheapest flight lands in 11 to 15 minutes, the fastest in about 6 for some 10 to 25% more. On its way up through the bands debris can destroy it.
 - **Auto-launcher**: has its own target band, so selecting another band does not redirect it. It skips launches that would not earn back at least twice their price, and says why it waits: "needs $25K", "band full" or "too much debris".
-- **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. Each of the 19 upgrades has its own job:
+- **Upgrades**: the Cleanup tab appears the first time a band with satellites reaches 3% risk or loses a satellite to debris. Each of the 18 upgrades has its own job:
   - *Launch*: *Bulk Contracts* cut every launch price, *Traffic Control* cuts crowding fees by 5% per level. *Pad Turnaround* speeds up launches by hand and by the *Auto-Launcher*. *Clean Separation* catches fairings and small pieces; boosters and upper stages need the add-ons above.
   - *Satellites*: *Better Transponders* raise all income, *Global Network* pays per band with satellites in it, so losing a band to a cascade costs that share too. *Compact Buses* get hit less, *Collision Avoidance* dodges by itself: 2 large objects a minute and 20% of small debris hits per level.
-  - *Cleanup*: *Capture Nets* pull down large objects in every band, paid per object. *Ground Laser* (LEO), *Debris Tugs* (MEO and GEO) and *Sweeper Drones* (all bands) clear small debris, paid per piece. *Targeting Data* speeds up all four, *Debris Catalog* the sweep by hand. *Salvage Contracts* refund 25% of all cleanup spending per level and pay a bounty for every object cleanup pulls down (bigger in hot bands).
-  - Upgrades that were merged (*Solar Arrays*, *Drag Sails*, *Radar Network*) are converted when an older save loads (`GameState.WithRetired`).
+  - *Cleanup*: *Hunter Ships* and *Sweeper Ships* unlock the two ships; further levels make those in orbit work 30% faster too, and give hunters 15% more range. *Ground Laser* builds the station and makes it stronger. *Targeting Data* speeds up all three, *Debris Catalog* the sweep by hand. *Salvage Contracts* refund 25% of all cleanup spending per level and pay a bounty for every object cleanup pulls down (bigger in hot bands).
+  - Upgrades that were merged (*Solar Arrays*, *Drag Sails*, *Radar Network*, *Debris Tugs*) are converted when an older save loads (`GameState.WithRetired`).
 - **Risk**: `1 - exp(-hit rate × lifespan)`, the chance that a satellite is lost before it expires. It fills the bar on the band card. Small debris cannot be seen coming, so the card also says what it costs now, such as "1 loss / 4 min".
 - **The core tension: greed vs. sustainability.**
   - *Hot-band premium*: a crowded band pays more. Income per satellite rises with the band's risk, from the gold line (10%) to +75% at the red line (60%), and drops to zero the moment the band goes runaway. The same risk destroys satellites and lowers sustainability, so the best play is to run a band hot and sweep it back before it tips over.
@@ -131,7 +138,7 @@ Units: Earth radii and game seconds. Gravity, the Earth's size, spin and bulge, 
   - *Near misses*: small debris passing close to a satellite blinks amber and shows as near misses per minute on the band card. About 12 per real hit. Display only: they run on their own random stream and never change the simulation.
 - **Runaway**: Kessler criterion. A band is in runaway when debris-debris collisions alone would double its debris faster than drag and cleanup remove it.
 - **Offline progress**: coarse 1 s steps without tracked conjunctions.
-- **Saves**: version 4. Saves from before the Moon base start with an empty Moon. Older saves lose asteroids and the ships sent to them; everything else carries over. Version 2 saves (compressed space) have their orbits moved to the same relative place in the real-scale bands; flights in progress are dropped. Version 1 saves migrate too.
+- **Saves**: version 5. Version 4 saves with *Capture Nets*, *Debris Tugs* or *Sweeper Drones* get free ships in every band with satellites, one per three levels. Saves from before the Moon base start with an empty Moon. Older saves lose asteroids and the ships sent to them; everything else carries over. Version 2 saves (compressed space) have their orbits moved to the same relative place in the real-scale bands; flights in progress are dropped. Version 1 saves migrate too.
 
 ## Tools menu
 - **Tools > Orbital > Run Balance Sim**: runs the three scripted strategies (ignore cleanup, clean early, ride the hot zone; the last two also act on collision warnings) headlessly and logs money, debris, risk and runaway timing at 2/5/15/30 minutes, plus PASS/FAIL for each balance target.
@@ -152,4 +159,5 @@ Window > General > Test Runner > EditMode > Run All.
 - Balance targets: early income, debris at 5 minutes, dirty LEO runaway at 10–20 minutes, the clean strategy never running away, clean out-earning dirty, and riding the hot zone staying out of runaway within 15% of clean earnings.
 - Cascade pressure matching the runaway criterion, the critical warning, the hot-band premium, near misses not changing outcomes, Salvage Contracts and Rideshare.
 - Upgrades: every level of every upgrade changes something, cards match the numbers, and retired ones convert once.
+- Cleanup ships and the Ground Laser: price, orbits, wearing out, what each one shoots or collects, only hitting what is overhead, automatic replacement, working offline, and version 4 saves getting theirs.
 - Satellite modules: lifespan drain and its offsets, fitting, switching shields, whole-fleet fitting, new launches.

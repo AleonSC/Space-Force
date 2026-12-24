@@ -28,6 +28,7 @@ namespace Orbital.Simulation
         public double[] debris;
         public double[] risk;
         public int[] satellites;
+        public int[] ships;
         public bool[] runaway;
         public double[] pressure;
         /// <summary>Crowding fee as a fraction of the rocket's price.</summary>
@@ -46,6 +47,8 @@ namespace Orbital.Simulation
         public int upgradesBought;
         /// <summary>Collision warnings acted on.</summary>
         public int warningsHandled;
+        /// <summary>Hunter Ships and Sweeper Ships launched by hand.</summary>
+        public int shipsLaunched;
         /// <summary>The player is busy with a warning until then.</summary>
         public double busyUntil;
     }
@@ -145,8 +148,8 @@ namespace Orbital.Simulation
                     var def = cfg.upgrades[u];
                     if (!IsAutoCleanup(def.effect) || !sim.CanAffordUpgrade(u)) continue;
                     bool needed = false;
-                    for (int i = 0; i < sim.ShellCount; i++)
-                        if (def.AffectsShell(i) && (sim.GetRisk(i) > 0.04 || sim.GetSatelliteCount(i) > 0 && sim.GetRisk(i) > 0.01)) needed = true;
+                    for (int i = 0; i < (def.effect == UpgradeEffect.GroundLaser ? SimulationService.LaserBand + 1 : sim.ShellCount); i++)
+                        if ((sim.GetRisk(i) > 0.04 || sim.GetSatelliteCount(i) > 0 && sim.GetRisk(i) > 0.01)) needed = true;
                     double cost = sim.GetUpgradeCost(u);
                     if (needed && cost < cheapest) { cheapest = cost; pick = u; }
                 }
@@ -166,9 +169,30 @@ namespace Orbital.Simulation
             }
             if (pick >= 0 && sim.BuyUpgrade(pick)) result.upgradesBought++;
 
-            // 4. Manual launch whenever possible.
+            // 4. Manual launch whenever possible: a cleanup ship where one is needed, else a satellite.
+            if (clean && LaunchShip(sim, result, true)) return;
             if (sim.Launch(target)) result.launches++;
         }
+
+        /// <summary>Sends a Hunter Ship (or, with <paramref name="sweepers"/>, a Sweeper Ship) to the first band with more debris
+        /// than its ships can keep up with, one at a time.</summary>
+        private static bool LaunchShip(SimulationService sim, BalanceResult result, bool sweepers)
+        {
+            for (int i = 0; i < sim.ShellCount; i++)
+            {
+                if (sim.GetSatelliteCount(i) == 0 || sim.GetShipsInFlight(i) > 0) continue;
+                Payload ship;
+                if (sim.GetLargeDebris(i) >= LargePerHunter * (sim.GetShipCount(i, Payload.HunterShip) + 1) && sim.CanLaunch(i, Payload.HunterShip)) ship = Payload.HunterShip;
+                else if (sweepers && sim.GetUntrackedDebris(i) >= SmallPerSweeper * (sim.GetShipCount(i, Payload.SweeperShip) + 1) && sim.CanLaunch(i, Payload.SweeperShip)) ship = Payload.SweeperShip;
+                else continue;
+                if (!sim.Launch(i, ship)) continue;
+                result.shipsLaunched++;
+                return true;
+            }
+            return false;
+        }
+
+        private const int LargePerHunter = 2, SmallPerSweeper = 20;
 
         /// <summary>Acts on a collision warning the way a person would: a few seconds after it comes, and one at a time. Pulls
         /// the debris down if that is cheap by now, else moves the satellite.</summary>
@@ -220,21 +244,23 @@ namespace Orbital.Simulation
             double cheapest = double.MaxValue;
             for (int u = 0; u < cfg.upgrades.Length; u++)
             {
-                // Sweeping small debris automatically would flatten the heat it farms, so it does that by hand. Nets are
-                // worth it: large wrecks add more to the crowding fee than to the heat.
-                if (!sim.IsUpgradeRevealed(u) || !sim.CanAffordUpgrade(u) || cfg.upgrades[u].effect == UpgradeEffect.CleanupRate ||
-                    cfg.upgrades[u].effect == UpgradeEffect.AsteroidIncome) continue;
+                // Sweeping small debris automatically would flatten the heat it farms, so it does that by hand. Hunter Ships
+                // are worth it: large wrecks add more to the crowding fee than to the heat.
+                var effect = cfg.upgrades[u].effect;
+                if (!sim.IsUpgradeRevealed(u) || !sim.CanAffordUpgrade(u) || effect == UpgradeEffect.GroundLaser ||
+                    effect == UpgradeEffect.SweeperShips || effect == UpgradeEffect.AsteroidIncome) continue;
                 double cost = sim.GetUpgradeCost(u);
                 if (cost < cheapest) { cheapest = cost; pick = u; }
             }
             if (pick >= 0 && sim.GetUpgradeCost(pick) > 6 * sim.GetLaunchCost(target)) pick = -1;
             if (pick >= 0 && sim.BuyUpgrade(pick)) result.upgradesBought++;
 
-            if (!sweep && sim.Launch(target)) result.launches++;
+            if (sweep || LaunchShip(sim, result, false)) return;
+            if (sim.Launch(target)) result.launches++;
         }
 
         private static bool IsAutoCleanup(UpgradeEffect effect) =>
-            effect == UpgradeEffect.CleanupRate || effect == UpgradeEffect.CaptureRate;
+            effect == UpgradeEffect.GroundLaser || effect == UpgradeEffect.HunterShips || effect == UpgradeEffect.SweeperShips;
 
         private static bool Allowed(UpgradeDefinition def, bool clean, double maxRisk)
         {
@@ -244,8 +270,9 @@ namespace Orbital.Simulation
             // The dirty strategy ignores anything that only helps orbital health.
             switch (def.effect)
             {
-                case UpgradeEffect.CleanupRate:
-                case UpgradeEffect.CaptureRate:
+                case UpgradeEffect.GroundLaser:
+                case UpgradeEffect.HunterShips:
+                case UpgradeEffect.SweeperShips:
                 case UpgradeEffect.CleanupEfficiency:
                 case UpgradeEffect.ManualCleanPower:
                 case UpgradeEffect.DodgeChance:
@@ -271,6 +298,7 @@ namespace Orbital.Simulation
                 debris = new double[n],
                 risk = new double[n],
                 satellites = new int[n],
+                ships = new int[n],
                 runaway = new bool[n],
                 pressure = new double[n],
                 crowdingFee = new double[n]
@@ -280,6 +308,7 @@ namespace Orbital.Simulation
                 snap.debris[i] = sim.GetDebris(i);
                 snap.risk[i] = sim.GetRisk(i);
                 snap.satellites[i] = sim.GetSatelliteCount(i);
+                snap.ships[i] = sim.GetShipCount(i);
                 snap.runaway[i] = sim.State.shells[i].runaway;
                 snap.pressure[i] = sim.GetPressure(i);
                 snap.crowdingFee[i] = sim.GetCrowdingFee(i);
@@ -295,7 +324,7 @@ namespace Orbital.Simulation
             foreach (var r in results)
             {
                 sb.Append("--- ").Append(r.strategy).Append(" (launches ").Append(r.launches)
-                  .Append(", upgrades ").Append(r.upgradesBought).Append(", cleans ").Append(r.cleans).AppendLine(") ---");
+                  .Append(", ships ").Append(r.shipsLaunched).Append(", upgrades ").Append(r.upgradesBought).Append(", cleans ").Append(r.cleans).AppendLine(") ---");
                 foreach (var s in r.snapshots)
                 {
                     sb.Append("t=").Append((s.time / 60).ToString("0.#")).Append("m  earned=").Append(NumberFormatter.Format(s.totalEarned))
@@ -304,7 +333,7 @@ namespace Orbital.Simulation
                       .Append(" sustain=x").Append(s.sustainability.ToString("0.00"));
                     for (int i = 0; i < s.debris.Length; i++)
                     {
-                        sb.Append(" | ").Append(config.shells[i].name).Append(" sats=").Append(s.satellites[i])
+                        sb.Append(" | ").Append(config.shells[i].name).Append(" sats=").Append(s.satellites[i]).Append(" ships=").Append(s.ships[i])
                           .Append(" debris=").Append(Math.Floor(s.debris[i]))
                           .Append(" risk=").Append((s.risk[i] * 100).ToString("0")).Append('%')
                           .Append(" pressure=").Append((s.pressure[i] * 100).ToString("0")).Append('%')

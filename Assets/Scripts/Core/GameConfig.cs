@@ -156,9 +156,28 @@ namespace Orbital.Core
         [Tooltip("The Cleanup upgrades appear once a shell with satellites reaches this risk (or a satellite is lost to debris).")]
         public double cleanupRevealRisk = 0.03;
 
-        [Header("Automatic capture of large debris (Capture Nets)")]
-        [Tooltip("What pulling down one large object costs, in small debris pieces (the band's autoCleanCostPerPiece).")]
-        public double captureCostPieces = 10;
+        [Header("Cleanup ships (range and orbit are per shell)")]
+        [Tooltip("Price of the rocket for a ship, relative to one for a satellite into the same band and plane (the crowding fee is the same). Running it is free.")]
+        public double hunterCost = 4;
+        public double sweeperCost = 4;
+        [Tooltip("Lifespan relative to a satellite in the same band.")]
+        public double shipLifespan = 2;
+        [Tooltip("Seconds between two shots of a Hunter Ship, at upgrade level 1.")]
+        public double hunterReload = 12;
+        [Tooltip("Extra range per upgrade level after the first.")]
+        public double hunterRangePerLevel = 0.15;
+        [Tooltip("Small debris a Sweeper Ship collects per second, at upgrade level 1.")]
+        public double sweeperRate = 1.5;
+
+        [Header("Ground Laser (a station on the Earth: it reaches the lowest band only)")]
+        [Tooltip("Where it stands (degrees; the launch site is at longitude 0).")]
+        public double laserLatitude = 31, laserLongitude = -5;
+        [Tooltip("It can hit what is at least this far above its horizon (degrees).")]
+        public double laserMinElevation = 20;
+        [Tooltip("Seconds it needs to bring down a piece that is overhead: with little debris about it has to wait for some to pass.")]
+        public double laserDwell = 0.2;
+        [Tooltip("Money spent per piece (it stops when broke).")]
+        public double laserCostPerPiece = 1;
 
         [Header("Sustainability")]
         [Tooltip("Income multiplier = max(min, averageShellHealth^exponent).")]
@@ -288,6 +307,17 @@ namespace Orbital.Core
         }
         public int ShellCount => shells.Length;
 
+        /// <summary>Price of a payload's rocket relative to a plain satellite's.</summary>
+        public double PayloadCost(Payload payload)
+        {
+            switch (payload)
+            {
+                case Payload.HunterShip: return hunterCost;
+                case Payload.SweeperShip: return sweeperCost;
+                default: return 1;
+            }
+        }
+
         /// <summary>Loads Resources/GameConfig if present, otherwise builds an in-memory default instance.</summary>
         public static GameConfig LoadOrCreateDefault()
         {
@@ -318,21 +348,22 @@ namespace Orbital.Core
             {
                 new ShellConfig
                 {
-                    name = "LEO", launchCost = 9, crowdingScale = 15, incomePerSatellite = 1, cleanCost = 15, autoCleanCostPerPiece = 1,
+                    name = "LEO", launchCost = 9, crowdingScale = 15, incomePerSatellite = 1, cleanCost = 15,
                     satelliteLifespan = 240, launchDebris = 1, ringRadius = 1.12, innerRadius = 1.02, outerRadius = 1.35,
-                    debrisDecayTime = 450, planeIncome = new[] { 1, 1.05, 1.15 }
+                    debrisDecayTime = 450, planeIncome = new[] { 1, 1.05, 1.15 }, hunterRange = 0.4
                 },
                 new ShellConfig
                 {
-                    name = "MEO", launchCost = 500, crowdingScale = 12, incomePerSatellite = 12, cleanCost = 600, autoCleanCostPerPiece = 40,
+                    name = "MEO", launchCost = 500, crowdingScale = 12, incomePerSatellite = 12, cleanCost = 600,
                     satelliteLifespan = 480, launchDebris = 1, ringRadius = 4.1644, innerRadius = 1.35, outerRadius = 5.0,
-                    trafficThickness = 0.06, planeIncome = new[] { 1, 1.05, 1.15 }
+                    trafficThickness = 0.06, planeIncome = new[] { 1, 1.05, 1.15 }, hunterRange = 2, shipOffset = 0.3
                 },
                 new ShellConfig
                 {
-                    name = "GEO", launchCost = 25000, crowdingScale = 8, incomePerSatellite = 150, cleanCost = 30000, autoCleanCostPerPiece = 2000,
+                    name = "GEO", launchCost = 25000, crowdingScale = 8, incomePerSatellite = 150, cleanCost = 30000,
                     satelliteLifespan = 900, launchDebris = 1, ringRadius = 6.61106, innerRadius = 5.0, outerRadius = 8.0,
-                    trafficThickness = 0.04, equatorial = true, slotSpread = 0, planeIncome = new[] { 1.12, 1, 1.05 }
+                    trafficThickness = 0.04, equatorial = true, slotSpread = 0, planeIncome = new[] { 1.12, 1, 1.05 },
+                    hunterRange = 3, shipOffset = 0.6
                 },
             };
         }
@@ -352,7 +383,6 @@ namespace Orbital.Core
 
         public static UpgradeDefinition[] CreateDefaultUpgrades()
         {
-            const int LEO = 1, MEO = 2, GEO = 4;
             return new[]
             {
                 // Launch
@@ -387,15 +417,15 @@ namespace Orbital.Core
                 // Cleanup
                 new UpgradeDefinition("catalog", "Debris Catalog", "Sweeping by hand removes +100% per level.",
                     UpgradeCategory.Cleanup, UpgradeEffect.ManualCleanPower, 80, 4, 4, 1.0),
-                new UpgradeDefinition("nets", "Capture Nets", "Pulls down 3 large objects a minute per level in every band: dead satellites, rocket stages, big fragments.",
-                    UpgradeCategory.Cleanup, UpgradeEffect.CaptureRate, 200, 1.8, 6, 0.05, LEO | MEO | GEO),
-                new UpgradeDefinition("laser", "Ground Laser", "Removes 3 small debris/s per level in LEO.",
-                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 1000, 3.6, 4, 3.0, LEO),
-                new UpgradeDefinition("tugs", "Debris Tugs", "Removes 0.4 small debris/s per level in MEO and GEO.",
-                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 1000, 2, 6, 0.4, MEO | GEO),
-                new UpgradeDefinition("sweepers", "Sweeper Drones", "Removes 1 small debris/s per level in every band.",
-                    UpgradeCategory.Cleanup, UpgradeEffect.CleanupRate, 10000, 2.5, 4, 1.0, LEO | MEO | GEO),
-                new UpgradeDefinition("targeting", "Targeting Data", "Nets, laser, tugs and drones work 25% faster per level.",
+                // "nets" and "sweepers" were Capture Nets and Sweeper Drones, which worked in every band by themselves; the
+                // drones absorbed the retired "tugs" line (GameState.Normalize converts old saves).
+                new UpgradeDefinition("nets", "Hunter Ships", "Unlocks Hunter Ships to launch: their laser shoots large debris down. More levels: 30% faster, 15% more range.",
+                    UpgradeCategory.Cleanup, UpgradeEffect.HunterShips, 200, 1.8, 6, 0.30),
+                new UpgradeDefinition("sweepers", "Sweeper Ships", "Unlocks Sweeper Ships to launch: they collect their band's small debris. More levels: 30% faster.",
+                    UpgradeCategory.Cleanup, UpgradeEffect.SweeperShips, 1000, 2, 6, 0.30),
+                new UpgradeDefinition("laser", "Ground Laser", "A station on the ground. Removes up to 3 small debris/s per level from LEO as they pass over it.",
+                    UpgradeCategory.Cleanup, UpgradeEffect.GroundLaser, 1000, 3.6, 4, 3.0),
+                new UpgradeDefinition("targeting", "Targeting Data", "Hunters, sweepers and the ground laser work 25% faster per level.",
                     UpgradeCategory.Cleanup, UpgradeEffect.CleanupEfficiency, 300, 2.3, 4, 0.25),
                 new UpgradeDefinition("salvage", "Salvage Contracts", "Cleanup refunds 25% of its cost per level, and every object pulled down pays a bounty (more in hot bands).",
                     UpgradeCategory.Cleanup, UpgradeEffect.Salvage, 250, 2.5, 3, 0.25),

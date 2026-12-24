@@ -51,18 +51,21 @@ namespace Orbital.Simulation
             State = state ?? throw new ArgumentNullException(nameof(state));
             _rand = NextDouble;
             State.Normalize(config);
+            bool hadTools = State.version < 5; // tools instead of ships
             InitWorld();
             Mods.Recompute(config, state);
             for (int i = 0; i < config.upgrades.Length; i++) // older saves that already own cleanup tech
                 if (config.upgrades[i].category == UpgradeCategory.Cleanup && state.upgrades[i].level > 0) state.cleanupRevealed = true;
             RefreshCounts();
+            if (hadTools) { GrantShips(); RefreshCounts(); }
             RefreshDerived();
         }
 
         // ------------------------------------------------------------------ queries
 
+        /// <summary>Satellites that earn money (ships are counted apart: <see cref="GetShipCount(int)"/>).</summary>
         public int GetSatelliteCount(int shell) => _satellites[shell];
-        /// <summary>Launches on their way to the shell (already paid for, counted in the crowding fee).</summary>
+        /// <summary>Satellites on their way to the shell (already paid for, counted in the crowding fee).</summary>
         public int GetInFlightCount(int shell) => _inFlight[shell];
         public int GetTrackedDebris(int shell) => _trackedDebris[shell];
         public double GetUntrackedDebris(int shell) => State.shells[shell].UntrackedTotal;
@@ -202,14 +205,15 @@ namespace Orbital.Simulation
         private double CrowdingFee(int shell, double crowd) =>
             Math.Pow(crowd / Config.shells[shell].crowdingScale, Config.crowdingPower) * Mods.crowdingFeeMultiplier;
 
-        /// <summary>What a launch would cost if there were no debris in the band, only its satellites.</summary>
-        public double GetCleanLaunchCost(int shell) =>
-            GetRocketPrice(shell) * (1 + CrowdingFee(shell, _satellites[shell] + _inFlight[shell]));
+        /// <summary>What a launch would cost if there were no debris in the band, only its satellites and ships.</summary>
+        public double GetCleanLaunchCost(int shell) => GetRocketPrice(shell) * (1 + CrowdingFee(shell, GetTraffic(shell)));
 
-        /// <summary>What the crowding fee counts: satellites, those on their way, large debris, and small debris at a
+        /// <summary>Satellites and ships, working or on their way.</summary>
+        public int GetTraffic(int shell) => _satellites[shell] + _inFlight[shell] + GetShipCount(shell) + _shipsInFlight[shell];
+
+        /// <summary>What the crowding fee counts: satellites, ships, those on their way, large debris, and small debris at a
         /// fraction each. A satellite lost to debris leaves about as much as it was, so losses do not make launches cheaper.</summary>
-        public double GetCrowd(int shell) =>
-            _satellites[shell] + _inFlight[shell] + _capturable[shell] + GetUntrackedDebris(shell) / Config.crowdingSmallDebris;
+        public double GetCrowd(int shell) => GetTraffic(shell) + _capturable[shell] + GetUntrackedDebris(shell) / Config.crowdingSmallDebris;
 
         /// <summary>Large debris in the shell that is not already falling into the atmosphere.</summary>
         public int GetLargeDebris(int shell) => _capturable[shell];
@@ -310,8 +314,8 @@ namespace Orbital.Simulation
             return f;
         }
 
-        /// <summary>Income per second of one satellite, before the sustainability multiplier.</summary>
-        public double GetSatelliteIncome(SpaceObject sat) => BaseSatelliteIncome(sat.shell) * GetIncomeFactor(sat.shell, sat.family, sat.mods);
+        /// <summary>Income per second of one satellite, before the sustainability multiplier. Ships earn nothing.</summary>
+        public double GetSatelliteIncome(SpaceObject sat) => sat.IsShip ? 0 : BaseSatelliteIncome(sat.shell) * GetIncomeFactor(sat.shell, sat.family, sat.mods);
 
         /// <summary>What a launch with the current plane and loadout can expect to earn over its life, given the debris in
         /// the band now.</summary>
@@ -358,37 +362,16 @@ namespace Orbital.Simulation
         /// <summary>Money spent per manual Clean of <paramref name="shell"/> (after the Salvage Contracts refund).</summary>
         public double GetCleanCost(int shell) => Config.shells[shell].cleanCost * (1 - Mods.salvageRefund);
 
-        /// <summary>Money per small debris piece removed by cleanup tech in <paramref name="shell"/>.</summary>
-        public double GetAutoCleanCostPerPiece(int shell) => Config.shells[shell].autoCleanCostPerPiece * (1 - Mods.salvageRefund);
+        /// <summary>Small debris per second that Sweeper Ships and the Ground Laser remove in <paramref name="shell"/> now (no
+        /// more than there is).</summary>
+        public double GetEffectiveCleanupRate(int shell) =>
+            Math.Min(_sweepers[shell] * GetSweeperRate() + (shell == LaserBand ? GetLaserRate() : 0), GetUntrackedDebris(shell));
 
-        /// <summary>
-        /// Small debris per second cleanup tech actually removes in <paramref name="shell"/>: zero once there is no money
-        /// to pay for it (or nothing to remove).
-        /// </summary>
-        public double GetEffectiveCleanupRate(int shell)
-        {
-            double rate = Math.Min(Mods.cleanupRate[shell], GetUntrackedDebris(shell));
-            return rate > 0 && State.money >= GetAutoCleanCostPerPiece(shell) ? rate : 0;
-        }
+        /// <summary>Money per second automatic cleanup is costing in <paramref name="shell"/> right now (ships run for free).</summary>
+        public double GetAutoCleanSpendRate(int shell) => shell == LaserBand ? GetLaserRate() * GetLaserCostPerPiece() : 0;
 
-        /// <summary>Money Capture Nets spend on each large object they pull down in <paramref name="shell"/>.</summary>
-        public double GetCaptureCost(int shell) => GetAutoCleanCostPerPiece(shell) * Config.captureCostPieces;
-
-        /// <summary>Large objects per second Capture Nets pull down in <paramref name="shell"/>: zero once there is no
-        /// money to pay for one (or nothing to catch).</summary>
-        public double GetEffectiveCaptureRate(int shell)
-        {
-            double rate = Math.Min(Mods.captureRate[shell], _capturable[shell]);
-            return rate > 0 && State.money >= GetCaptureCost(shell) ? rate : 0;
-        }
-
-        /// <summary>Money per second cleanup tech is costing in <paramref name="shell"/> right now.</summary>
-        public double GetAutoCleanSpendRate(int shell) =>
-            GetEffectiveCleanupRate(shell) * GetAutoCleanCostPerPiece(shell) + GetEffectiveCaptureRate(shell) * GetCaptureCost(shell);
-
-        /// <summary>Cleanup tech in <paramref name="shell"/> has work to do but no money to do any of it.</summary>
-        public bool IsCleanupUnpaid(int shell) => GetAutoCleanSpendRate(shell) <= 0 &&
-            (Mods.cleanupRate[shell] > 0 && GetUntrackedDebris(shell) >= 1 || Mods.captureRate[shell] > 0 && _capturable[shell] > 0);
+        /// <summary>The Ground Laser has debris to shoot at in <paramref name="shell"/>, but no money.</summary>
+        public bool IsCleanupUnpaid(int shell) => shell == LaserBand && GetLaserRate() <= 0 && PotentialLaserRate() > 0 && GetUntrackedDebris(shell) >= 1;
 
         public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier;
 
@@ -407,10 +390,10 @@ namespace Orbital.Simulation
         // ------------------------------------------------------------------ commands
 
         /// <summary>Manual launch into <paramref name="shell"/> (selected plane and loadout).</summary>
-        public bool Launch(int shell)
+        public bool Launch(int shell, Payload payload = Payload.Satellite)
         {
-            if (!ValidShell(shell) || !CanLaunch(shell)) return false;
-            DoLaunch(shell, SimEventType.Launch);
+            if (!ValidShell(shell) || !CanLaunch(shell, payload)) return false;
+            DoLaunch(shell, SimEventType.Launch, State.selectedFamily, payload);
             State.launchCooldown = GetLaunchCooldownDuration();
             return true;
         }
@@ -452,6 +435,14 @@ namespace Orbital.Simulation
         public void SelectShell(int shell)
         {
             if (ValidShell(shell)) State.selectedShell = shell;
+        }
+
+        /// <summary>Picks what the player launches next. False if it is not unlocked yet.</summary>
+        public bool SelectPayload(Payload payload)
+        {
+            if (!IsUnlocked(payload)) return false;
+            State.selectedPayload = payload;
+            return true;
         }
 
         /// <summary>Switches the auto-launcher on or off (it keeps its countdown while off).</summary>
@@ -624,8 +615,11 @@ namespace Orbital.Simulation
             if (State.autoLaunchTimer > 0) return;
             // The auto-launcher has its own pad (ignores the manual cooldown). If a launch is unaffordable, or would
             // hardly pay, it tries again next tick.
-            if (GetAutoLaunchStatus() != AutoLaunchStatus.Ready) return;
-            DoLaunch(State.autoLaunchShell, SimEventType.AutoLaunch);
+            if (!ReplaceShip())
+            {
+                if (GetAutoLaunchStatus() != AutoLaunchStatus.Ready) return;
+                DoLaunch(State.autoLaunchShell, SimEventType.AutoLaunch, State.selectedFamily, Payload.Satellite);
+            }
             State.autoLaunchTimer = Mods.autoLaunchInterval;
         }
 
@@ -661,13 +655,13 @@ namespace Orbital.Simulation
         }
 
         private void Push(SimEventType type, int shell, double value, double value2 = 0, int flags = 0,
-            int id = 0, int id2 = 0, Vec3d pos = default)
+            int id = 0, int id2 = 0, Vec3d pos = default, Payload payload = Payload.Satellite)
         {
             if (!Events.Enabled) return;
             Events.Push(new SimEvent
             {
                 type = type, shell = shell, time = State.simTime, value = value, value2 = value2, flags = flags,
-                id = id, id2 = id2, x = pos.x, y = pos.y, z = pos.z
+                id = id, id2 = id2, payload = payload, x = pos.x, y = pos.y, z = pos.z
             });
         }
     }

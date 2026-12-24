@@ -29,7 +29,7 @@ namespace Orbital.Core
         /// <summary>A tracked object reentered and burned up (id, position = last position). Deliberately silent and
         /// unseen: from orbit it would not be noticed, and a flash reads as a collision.</summary>
         Reentry,
-        /// <summary>Cleanup tech pushed a tracked object into a decaying orbit (id).</summary>
+        /// <summary>A tracked object was pushed into a decaying orbit (id; id2 = the Hunter Ship that shot it, or 0).</summary>
         CleanupDeorbit,
         RunawayStarted,
         RunawayEnded,
@@ -94,6 +94,8 @@ namespace Orbital.Core
         public double value2;
         public int flags;
         public int id, id2;
+        /// <summary>Launches, arrivals, losses and ends of life: what it carried or was.</summary>
+        public Payload payload;
         public double x, y, z;
     }
 
