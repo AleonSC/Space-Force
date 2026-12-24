@@ -1,6 +1,6 @@
 # Orbital: Launch & Debris
 
-Unity 6.7 LTS incremental game (C#, built-in render pipeline). Planet, sky, icons, panels and sounds are all generated in code; the only imported assets are two open-licence fonts, the music, and the spacecraft, which are modelled in Blender by a script.
+Unity 6.7 LTS incremental game (C#, built-in render pipeline). Planet, sky, icons, panels and sounds are all generated in code; the only imported assets are two open-licence fonts, the music, and the spacecraft and buildings, which are modelled in Blender by a script.
 Launch satellites for income. Every launch leaves hardware in orbit, and debris collisions can cascade (Kessler syndrome).
 The world is 3D with real orbital mechanics: every tracked object flies its own Kepler orbit.
 
@@ -48,20 +48,20 @@ Controls:
 - **Render pipeline**: Unity 6.7 still supports the built-in pipeline but marks it deprecated. Moving to URP would mean porting the shaders and `PostFx`.
 
 ## 3D models
-The satellites, ships, rockets, Moon lander and Ground Laser are built by `Art/spacecraft.py` in Blender (`Art/kit.py` holds the shapes it uses).
+The satellites, ships, rockets, Moon lander, Ground Laser and Moon base are built by `Art/spacecraft.py` in Blender (`Art/kit.py` holds the shapes it uses).
 - **Play**: nothing to install. The finished models are in `Assets/Resources/Orbital/Models`.
 - **Change them in the script**: `pip install bpy` (Blender as a Python module), then `python Art/spacecraft.py`. It takes a few seconds and rewrites the models and `Art/spacecraft.blend`.
 - **Change them by hand**: edit `Art/spacecraft.blend`, then `blender -b Art/spacecraft.blend -P Art/spacecraft.py -- --export`. Running the script without `--export` overwrites edits made by hand.
 
 What keeps them cheap:
-- *Two versions each*: `_LOD0` (460 to 3,500 triangles) in the launch cam and the sweep window, `_LOD1` (about 90 to 580) for the map, where everything is a few pixels wide. `ObjectsView` picks by size on screen.
+- *Two versions of everything that flies*: `_LOD0` (460 to 3,500 triangles) in the launch cam and the sweep window, `_LOD1` (about 90 to 580) for the map, where everything is a few pixels wide. `ObjectsView` picks by size on screen. Buildings always show at about the same size and need only one (up to 7,600).
 - *No textures*: colour, baked corner shadows and glow (alpha) are in the vertices, so each kind of object is still one instanced draw with the game's own shader.
 
-The Moon base, the asteroids and the small junk in the sweep window are still built in code.
+Asteroids and the small junk in the sweep window are still built in code.
 
 ## Layout
 ```
-Art/           spacecraft.py (every spacecraft model), kit.py (modelling kit), spacecraft.blend. Outside Assets, so Unity ignores it.
+Art/           spacecraft.py (every spacecraft and building), kit.py (modelling kit), spacecraft.blend. Outside Assets, so Unity ignores it.
 Assets/Scripts/
   Physics/     Vec3d, OrbitalElements (+ Kepler), OrbitMath (drag, Hohmann, launch geometry, closest approach), AscentProfile (the climb to orbit), ReturnProfile (a reusable stage's flight home), Atmosphere,
                MoonOrbit, LunarPath (the last part of a flight to the Moon), BreakupModel (NASA standard breakup model), PhysicsConstants. Pure C#, doubles, no Unity.
@@ -72,7 +72,7 @@ Assets/Scripts/
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced; + ShipModels, which loads the Blender models), GroundLaserView, DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound), MusicPlayer,
                SweepCam (the sweep window's camera), SweepModels (detailed junk),
-               LaunchPreview, RecoveryPreview, AsteroidView, MoonView (+ MoonSurface, MoonBaseModels), MoonFlightView, Trajectory, WorldSpace, ViewColors
+               LaunchPreview, RecoveryPreview, AsteroidView, MoonView (+ MoonSurface), MoonFlightView, Trajectory, WorldSpace, ViewColors
   UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, Drawer (panels that slide off their edge), Tip (tooltips), PayloadPicker, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, MoonPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
                FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings), SweepWindow (the lasers up close)
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space), MusicImporter (streams files dropped into the music folder), ModelsImporter (import settings of the models)
@@ -177,5 +177,5 @@ Window > General > Test Runner > EditMode > Run All.
 - Cascade pressure matching the runaway criterion, the critical warning, the hot-band premium, near misses not changing outcomes, Salvage Contracts and Rideshare.
 - Upgrades: every level of every upgrade changes something, cards match the numbers, and retired ones convert once.
 - Cleanup ships and the Ground Laser: price, orbits, wearing out, what each one shoots or collects, only hitting what is overhead, automatic replacement, working offline, and version 4 saves getting theirs.
-- Models: every one there with its colours, facing the right way at the right size, and light enough for the map.
+- Models: every one there with its colours, facing the right way at the right size, and light enough for the map; a model for every level of the Moon base.
 - Satellite modules: lifespan drain and its offsets, fitting, switching shields, whole-fleet fitting, new launches.

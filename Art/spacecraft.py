@@ -1,5 +1,5 @@
 """
-Every spacecraft of the game, modelled in Blender. Writes Assets/Resources/Orbital/Models/*.fbx (what Unity loads) and
+Every spacecraft and building of the game, modelled in Blender. Writes Assets/Resources/Orbital/Models/*.fbx (what Unity loads) and
 Art/spacecraft.blend (to look at, or to edit by hand). See README, "3D models".
 
     blender -b -P Art/spacecraft.py                                   build everything from this script
@@ -22,13 +22,14 @@ from kit import DOWN, FORWARD, IDENTITY, Model, along, at, mix, shade  # noqa: E
 
 ART = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(ART, '..', 'Assets', 'Resources', 'Orbital', 'Models')
-SINGLE = ('Fragment', 'GroundLaser')  # never drawn in two sizes: only _LOD0
+SINGLE = ('Fragment', 'GroundLaser', 'MoonBase')  # always about the same size on screen: only _LOD0
 
 WHITE, GREY, DARK = (0.92, 0.94, 0.97), (0.55, 0.58, 0.62), (0.16, 0.17, 0.20)
 FOIL, CELL, BRIGHT_CELL = (0.86, 0.62, 0.26), (0.10, 0.20, 0.52), (0.16, 0.38, 0.86)
 ENGINE, SCORCH, STEEL = (0.30, 0.29, 0.30), (0.36, 0.33, 0.31), (0.72, 0.74, 0.78)
 PAINT, AMBER, LIME, CONCRETE = (0.90, 0.36, 0.14), (0.95, 0.45, 0.12), (0.30, 0.78, 0.50), (0.62, 0.63, 0.66)
 GLASS, PURE = (0.05, 0.07, 0.10), (1.0, 1.0, 1.0)
+ICE, LAMP, PLOT, RED = (0.54, 0.79, 0.95), (1.0, 0.86, 0.55), (0.36, 0.37, 0.40), (1.0, 0.35, 0.25)
 SIDES = (-1, 1)
 
 
@@ -525,6 +526,209 @@ def laser_barrel(m):
         m.strut((0.10 * math.cos(a), 0.10 * math.sin(a), 0.14), (0.10 * math.cos(a), 0.10 * math.sin(a), 0.54), 0.011, STEEL, 5, fine=True)
 
 
+# ---------------------------------------------------------------------------------------------- Moon base
+
+def plot(m):
+    """The levelled ground a building stands on (its top at 0.02), deep enough to reach the Moon where it curves away."""
+    n = 40
+    slabs = [(lambda t, k=k: shade(PLOT, 0.95 + 0.03 * ((int(t * n) * (5 + k) + k) % 4))) for k in range(4)]
+    m.lathe([(0.70, -0.108, AMBER), (0.70, 0.004, AMBER), (0.69, 0.012, AMBER), (0.665, 0.012, DARK), (0.66, 0.02, slabs[0]), (0.52, 0.02, slabs[1]),
+             (0.36, 0.02, slabs[2]), (0.18, 0.02, slabs[3]), (0, 0.02)], PLOT, segments=n)
+    for i in range(8):
+        m.box((0.018, 0.012, 0.030), LAMP, at(turn=(0, 45 * i + 22.5, 0)) @ at(0.680, 0.017, 0), 0, glow=1.0)
+
+
+def tower(m, x, z, height):
+    """A drill tower: four braced legs over a drill floor, with the drill running down the middle."""
+    def leg(i, t):
+        w = 0.085 + (0.026 - 0.085) * t
+        return x + w * (1 if i in (0, 3) else -1), 0.02 + (height - 0.02) * t, z + w * (1 if i < 2 else -1)
+    bays = [0.10, 0.40, 0.67, 0.92]
+    for i in range(4):
+        j = (i + 1) % 4
+        m.strut(leg(i, 0), leg(i, 1), 0.0105, WHITE, 4, 0.008)
+        for k, t in enumerate(bays):
+            m.strut(leg(i, t), leg(j, t), 0.006, GREY, 3)
+            if k:
+                m.strut(leg(i, bays[k - 1]), leg(j, t), 0.0050, GREY, 3)
+                m.strut(leg(j, bays[k - 1]), leg(i, t), 0.0050, GREY, 3)
+    m.box((0.235, 0.022, 0.235), GREY, at(x, 0.085, z), 0.005)  # drill floor
+    m.box((0.12, 0.07, 0.12), DARK, at(x, 0.05, z), 0.008)
+    m.strut((x, 0.09, z), (x, height, z), 0.012, STEEL, 6)
+    m.box((0.058, 0.075, 0.058), AMBER, at(x, height * 0.52, z), 0.010)  # the motor that turns it
+    m.box((0.085, 0.032, 0.085), AMBER, at(x, height, z), 0.008)
+    m.box((0.075, 0.075, 0.060), WHITE, at(x + 0.085, 0.13, z - 0.075), 0.010)  # the driller's cabin
+    m.box((0.056, 0.030, 0.006), LAMP, at(x + 0.085, 0.142, z - 0.107), 0, glow=1.0)
+    m.ball(0.021, RED, at(x, height + 0.035, z), 8, 1.0)
+
+
+def mast(m, x, z, height):
+    """A radio mast on three wires, with a lamp."""
+    m.strut((x, 0.02, z), (x, height, z), 0.014, WHITE, 6, 0.008)
+    for i in range(3):
+        a = math.tau * i / 3 + 0.5
+        m.strut((x, height * 0.72, z), (x + 0.085 * math.cos(a), 0.02, z + 0.085 * math.sin(a)), 0.0035, GREY, 3)
+    for k, w in ((0.80, 0.075), (0.90, 0.050)):
+        m.box((w * 2, 0.008, 0.008), STEEL, at(x, height * k, z, (0, 40, 0)), 0)
+    m.tube(0.050, 0.020, FOIL, at(x, height, z), 12)
+    m.ball(0.021, PURE, at(x, height + 0.028, z), 8, 1.0)
+
+
+def dome(m, x, z, size, door=0.0):
+    """A habitat: a panelled dome with a band of lit windows between its ribs, and an airlock (`door`: degrees round)."""
+    m.frame = at(x, 0, z, (0, door, 0), size)
+    n = 16
+    skin = (lambda t: WHITE if int(t * n) % 2 else shade(WHITE, 0.90))
+    m.lathe([(0.55, 0.0, GREY), (0.55, 0.085, GREY), (0.52, 0.11, GREY), (0.492, 0.11, skin), (0.480, 0.17, LAMP, 1.0), (0.455, 0.255, DARK), (0.448, 0.27, skin),
+             (0.375, 0.385, skin), (0.240, 0.485, skin), (0.115, 0.528, STEEL), (0.105, 0.555, STEEL), (0, 0.565)], WHITE, segments=n, sharp=30)
+    for i in range(8):
+        a = math.tau * (i + 0.5) / 8
+        points = [(0.500 * math.cos(a), 0.11, 0.500 * math.sin(a)), (0.458 * math.cos(a), 0.27, 0.458 * math.sin(a)), (0.245 * math.cos(a), 0.488, 0.245 * math.sin(a))]
+        m.strut(points[0], points[1], 0.024, GREY, 4)
+        m.strut(points[1], points[2], 0.020, GREY, 4, 0.014)
+    m.box((0.30, 0.27, 0.26), WHITE, at(0, 0.145, -0.56), 0.05)  # airlock
+    m.box((0.31, 0.06, 0.08), FOIL, at(0, 0.255, -0.58), 0.02)
+    m.box((0.17, 0.20, 0.03), DARK, at(0, 0.13, -0.69), 0.02)
+    m.box((0.09, 0.075, 0.02), LAMP, at(0, 0.165, -0.708), 0, glow=1.0)
+    m.frame = IDENTITY
+
+
+def hut(m, x, z, w, h, d, turn=0.0):
+    """A machine house: ribbed walls, a lit door, coolers on the roof."""
+    m.frame = at(x, 0.02, z, (0, turn, 0))
+    m.box((w, h, d), GREY, at(0, h / 2, 0), 0.012, top=STEEL)
+    m.box((w + 0.008, h * 0.16, d + 0.008), AMBER, at(0, h * 0.78, 0), 0.004)
+    m.box((w * 0.20, h * 0.52, 0.012), DARK, at(-w * 0.26, h * 0.27, -d / 2), 0.003)
+    m.box((w * 0.34, h * 0.24, 0.012), LAMP, at(w * 0.18, h * 0.42, -d / 2), 0, glow=1.0)
+    for i in range(3):
+        m.box((0.012, h * 0.62, d * 0.8), shade(GREY, 0.75), at(w / 2, h * 0.34, 0) @ at(0, 0, (i - 1) * d * 0.28) @ at(turn=(0, 90, 0)), 0)
+    for k in (-1, 1):
+        m.tube(min(w, d) * 0.17, 0.022, DARK, at(k * w * 0.22, h + 0.010, d * 0.08), 10)
+        m.tube(min(w, d) * 0.12, 0.026, STEEL, at(k * w * 0.22, h + 0.011, d * 0.08), 8)
+    m.frame = IDENTITY
+
+
+def tank(m, x, z):
+    """Melted ice, under a white cap."""
+    m.lathe([(0.066, 0.02, DARK), (0.066, 0.040, DARK), (0.056, 0.042, ICE), (0.056, 0.10, WHITE), (0.059, 0.10, WHITE), (0.059, 0.115, WHITE), (0.056, 0.115, ICE),
+             (0.056, 0.175, WHITE), (0.046, 0.200, WHITE), (0.026, 0.214, STEEL), (0.012, 0.216, STEEL), (0.012, 0.232, STEEL), (0, 0.234)], ICE, at(x, 0, z), 14, sharp=40)
+
+
+def pipe(m, points, radius=0.010, color=STEEL):
+    for a, b in zip(points, points[1:]):
+        m.strut(a, b, radius, color, 5)
+    for p in points[1:-1]:
+        m.box((radius * 2.6,) * 3, DARK, at(*p), 0.003)
+
+
+def ice_mine(m, level):
+    """A drill tower over the crater floor, tanks of melted ice, a habitat; more of everything with every level."""
+    plot(m)
+    tower(m, 0, 0, 0.74)
+    dome(m, -0.34, 0.10, 0.30, 25)
+    hut(m, 0.23, -0.27, 0.24, 0.13, 0.15)  # where the ice is melted
+    # Ice goes up the belt; water comes out by the pipe
+    belt = along((0.16, 0.13, -0.17), (0.055, 0.045, -0.075))
+    m.box((0.050, 0.27, 0.020), DARK, belt @ at(0, 0.115, 0), 0.004)
+    for k in (-1, 1):
+        m.box((0.008, 0.27, 0.030), AMBER, belt @ at(k * 0.028, 0.115, 0), 0)
+    for i in range(5):
+        m.box((0.028, 0.032, 0.028), ICE, belt @ at(0.006 * (-1) ** i, 0.02 + i * 0.045, 0.018, (20 * i, 35 * i, 0)), 0.006)
+    for i, (x, z, s) in enumerate(((0.13, 0.10, 0.052), (0.175, 0.055, 0.036), (0.10, 0.16, 0.034), (0.165, 0.135, 0.030))):
+        m.box((s, s * 0.8, s), ICE, at(x, 0.02 + s * 0.3, z, (15 + 25 * i, 40 * i, 10)), s * 0.22)
+    tanks = [(0.30 + (i % 3) * 0.135, -0.05 + (i // 3) * 0.155) for i in range(1 + level)]
+    for x, z in tanks:
+        tank(m, x, z)
+    for row in (tanks[:3], tanks[3:]):
+        if len(row) > 1:
+            pipe(m, [(x, 0.225, z) for x, z in (row[0], row[-1])])
+    pipe(m, [(0.30, 0.225, -0.05), (0.30, 0.225, -0.14), (0.30, 0.12, -0.20)])
+    if level >= 2:
+        tower(m, -0.08, 0.40, 0.56)
+        pipe(m, [(-0.08, 0.035, 0.32), (-0.08, 0.035, 0.12), (-0.03, 0.035, 0.08)], 0.013)
+    if level >= 3:
+        dome(m, -0.45, -0.20, 0.22, 0)
+    if level >= 4:
+        tower(m, -0.19, -0.42, 0.62)
+        hut(m, 0.02, -0.50, 0.16, 0.10, 0.11)
+        pipe(m, [(-0.10, 0.035, -0.42), (0.02, 0.035, -0.42)], 0.013)
+    if level >= 5:
+        mast(m, 0.24, 0.42, 0.62)
+        dome(m, -0.44, 0.38, 0.18, 60)
+
+
+def solar_field(m, level):
+    """Rows of panels tilted to the sun, round a mast that beams the power home. Every level adds a row and a battery."""
+    plot(m)
+    m.lathe([(0.075, 0.02, DARK), (0.075, 0.06, GREY), (0.050, 0.085, WHITE), (0.026, 0.12)], GREY, segments=12)
+    m.strut((0, 0.10, 0), (0, 0.60, 0), 0.024, WHITE, 8, 0.015)
+    for y in (0.24, 0.36, 0.48):
+        m.tube(0.034, 0.016, AMBER, at(0, y, 0), 10)
+    for i in range(3):
+        a = math.tau * i / 3 + 0.3
+        m.strut((0, 0.46, 0), (0.075 * math.cos(a), 0.02, 0.075 * math.sin(a)), 0.006, GREY, 4)
+    m.box((0.05, 0.05, 0.05), DARK, at(0, 0.60, 0), 0.008)
+    dish(m, 0.115, 0.036, at(0, 0.625, 0, (-32, 20, 0)), WHITE, GREY, 3, LAMP, 1.0)
+    m.ball(0.017, RED, at(0.045, 0.655, 0.045), 8, 1.0)
+    m.strut((0.02, 0.60, 0.02), (0.045, 0.645, 0.045), 0.005, GREY, 4)
+    m.box((1.10, 0.006, 0.05), DARK, at(0, 0.022, 0), 0)  # the cable run
+    for i in range(level):
+        side = 1 if i % 2 == 0 else -1
+        x = side * (0.165 + 0.150 * (i // 2))
+        m.box((0.105, 0.085, 0.085), WHITE, at(x, 0.062, 0), 0.010)
+        m.box((0.109, 0.016, 0.089), FOIL, at(x, 0.080, 0), 0.003)
+        for z in SIDES:
+            m.box((0.070, 0.016, 0.008), LAMP, at(x, 0.052, z * 0.043), 0, glow=1.0)
+        for k in range(4):
+            m.box((0.012, 0.014, 0.066), GREY, at(x - 0.033 + k * 0.022, 0.110, 0), 0)
+    for z, count in ((0.185, 4), (-0.185, 4), (0.360, 3), (-0.360, 3), (0.530, 2))[:level]:
+        width, tilt = 0.292, at(0, 0.120, z, (-34, 0, 0))
+        m.strut((-count * width / 2 + 0.03, 0.112, z), (count * width / 2 - 0.03, 0.112, z), 0.009, STEEL, 5)
+        for i in range(count):
+            x = (i - (count - 1) / 2) * width
+            m.frame = tilt
+            m.panel(x - 0.139, x + 0.139, -0.083, 0.083, 4, 2, CELL, FOIL, y=0.006, thick=0.012, margin=0.008)
+            m.frame = IDENTITY
+            m.strut((x, 0.02, z), (x, 0.112, z), 0.011, GREY, 5)
+            m.box((0.050, 0.014, 0.050), DARK, at(x, 0.026, z), 0.003)
+
+
+def radio_dish(m, x, z, size):
+    """A steerable dish: ribbed bowl, yoke, turntable."""
+    height = size * 0.62
+    m.lathe([(size * 0.24, 0.02, DARK), (size * 0.24, 0.036, GREY), (size * 0.20, 0.044, GREY), (size * 0.13, 0.060, WHITE), (size * 0.075, height * 0.62, GREY), (0, height * 0.64)],
+            GREY, at(x, 0, z), 14, sharp=30)
+    turn = at(x, height, z, (0, 24, 0))
+    for side in SIDES:  # the yoke
+        m.strut(turn @ _v(side * size * 0.03, -height * 0.42, 0), turn @ _v(side * size * 0.13, -size * 0.05, 0), size * 0.030, WHITE, 5)
+        m.tube(size * 0.045, size * 0.04, AMBER, turn @ at(side * size * 0.135, -size * 0.05, 0, (0, 0, 90)), 10)
+    bowl = turn @ at(turn=(-28, 0, 0))
+    m.box((size * 0.24, size * 0.10, size * 0.16), DARK, bowl @ at(0, -size * 0.055, 0), size * 0.02)
+    m.box((size * 0.10, size * 0.10, size * 0.10), AMBER, bowl @ at(0, -size * 0.13, 0), size * 0.015)
+    for i in range(12):  # ribs on its back
+        a = math.tau * i / 12
+        c, s = math.cos(a), math.sin(a)
+        m.strut(bowl @ _v(size * 0.06 * c, -size * 0.035, size * 0.06 * s), bowl @ _v(size * 0.30 * c, size * 0.042, size * 0.30 * s), size * 0.012, GREY, 3)
+        m.strut(bowl @ _v(size * 0.30 * c, size * 0.042, size * 0.30 * s), bowl @ _v(size * 0.485 * c, size * 0.150, size * 0.485 * s), size * 0.012, GREY, 3)
+    dish(m, size * 0.5, size * 0.18, bowl, WHITE, shade(WHITE, 0.75), 4, AMBER, 0.7)
+    m.lathe([(size * 0.31, size * 0.0815), (size * 0.29, size * 0.0735)], GREY, bowl @ at(0, 0.004, 0), 24)  # a seam in the bowl
+    m.ball(size * 0.030, RED, bowl @ at(0, size * 0.50, 0), 8, 1.0)
+
+
+def far_side_radar(m, level):
+    """A big dish in the quiet of the far side, joined by smaller ones."""
+    plot(m)
+    places = ((-0.44, 0.24), (0.42, -0.26), (-0.38, -0.34), (0.04, 0.50))[:level - 1]
+    for x, z in ((0, 0),) + places:  # cables to the control room
+        dx, dz = 0.38 - x, 0.22 - z
+        m.box((math.hypot(dx, dz), 0.008, 0.022), DARK, at((x + 0.38) / 2, 0.022, (z + 0.22) / 2, (0, -math.degrees(math.atan2(dz, dx)), 0)), 0)
+    radio_dish(m, 0, 0, 0.62)
+    hut(m, 0.39, 0.22, 0.20, 0.11, 0.14, 0)
+    mast(m, 0.50, 0.34, 0.34)
+    for x, z in places:
+        radio_dish(m, x, z, 0.32)
+
+
 # ---------------------------------------------------------------------------------------------- export
 
 def models():
@@ -547,6 +751,9 @@ def models():
     for level in range(1, 5):
         yield 'GroundLaser', 'GroundLaser' + str(level), lambda m, n=level: ground_laser(m, n)
     yield 'GroundLaser', 'GroundLaserBarrel', laser_barrel
+    for id, building in (('ice_mine', ice_mine), ('solar_field', solar_field), ('far_side_radar', far_side_radar)):  # as in GameConfig.moonBuildings
+        for level in range(1, 6):
+            yield 'MoonBase', id + str(level), lambda m, n=level, make=building: make(m, n)
 
 
 def build():

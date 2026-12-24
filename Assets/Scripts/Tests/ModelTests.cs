@@ -1,4 +1,5 @@
 using NUnit.Framework;
+using Orbital.Core;
 using Orbital.View;
 using UnityEngine;
 
@@ -31,6 +32,28 @@ namespace Orbital.Tests
             var mesh = ShipModels.Load(name, map); // logs an error, which fails the test, if it is missing
             Assert.AreEqual(mesh.vertexCount, mesh.colors.Length, name + ": a colour in every vertex");
             Assert.AreEqual(mesh.vertexCount, mesh.normals.Length, name + ": a normal in every vertex");
+        }
+
+        [Test]
+        public void EveryLevelOfTheMoonBaseHasAModelAndAddsToIt()
+        {
+            var config = TestConfigs.Default();
+            foreach (MoonBuildingDefinition building in config.moonBuildings)
+            {
+                int before = 0;
+                for (int level = 1; level <= building.maxLevel; level++)
+                {
+                    string name = building.id + level;
+                    Check(name, false);
+                    var mesh = ShipModels.Load(name);
+                    Assert.Greater(Triangles(mesh), before, name + ": something new to see");
+                    Assert.Less(Triangles(mesh), 8000, name);
+                    Assert.AreEqual(-0.108f, mesh.bounds.min.y, 0.01f, name + ": reaches the ground where it curves away");
+                    Assert.Less(mesh.bounds.max.x, 0.75f, name + ": stays on its plot");
+                    before = Triangles(mesh);
+                }
+            }
+            Object.DestroyImmediate(config);
         }
 
         [Test]

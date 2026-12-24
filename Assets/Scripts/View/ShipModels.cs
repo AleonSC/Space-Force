@@ -4,9 +4,9 @@ using UnityEngine;
 namespace Orbital.View
 {
     /// <summary>
-    /// The spacecraft and the Ground Laser, modelled in Blender (Art/spacecraft.py). Every model has a detailed version for
-    /// close-ups (_LOD0), and most a light one for the map (_LOD1). Ships and satellites fly towards +Z, with +Y away from
-    /// the Earth; rockets, stages and the lander point to +Y; the Ground Laser stands on y = 0.
+    /// The spacecraft, the Ground Laser and the Moon base, modelled in Blender (Art/spacecraft.py). Every model has a detailed
+    /// version (_LOD0), and what flies a light one for the map too (_LOD1). Ships and satellites fly towards +Z, with +Y away
+    /// from the Earth; rockets, stages and the lander point to +Y; buildings stand on y = 0, +Z to the north.
     /// </summary>
     public static class ShipModels
     {
