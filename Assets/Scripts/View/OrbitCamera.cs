@@ -10,9 +10,10 @@ namespace Orbital.View
     /// the continents, the day/night line and the orbital bands all show; dragging orbits it freely in any direction
     /// (no pole limit, can roll over the top). A new game opens with a short swoop into this view. Moon view: the same
     /// round the Moon, while its base is open; it travels there and back by zooming out and in again. Close-up: the pivot
-    /// is a moving target (see <see cref="LaunchCam"/>) and the camera chases it from close range. Drag (left or right
-    /// mouse, outside the UI) to rotate, scroll to zoom, R to reset. The projection is shifted so the pivot sits in
-    /// the middle of the area between the UI panels.
+    /// is a moving target (see <see cref="LaunchCam"/>) and the camera chases it from close range. Drag with the middle
+    /// mouse button to orbit freely in every view, from anywhere on the screen; the left and right buttons do the same
+    /// outside the UI, but keep the close-up's horizon level. Scroll to zoom, R to reset. The projection is shifted so
+    /// the pivot sits in the middle of the area between the UI panels.
     /// </summary>
     public sealed class OrbitCamera : MonoBehaviour
     {
@@ -21,7 +22,7 @@ namespace Orbital.View
         private const float CanvasWidth = 1920f, CanvasHeight = 1080f, CanvasAspect = CanvasWidth / CanvasHeight;
 
         private const float DefaultPitch = 30f, DefaultYaw = -90f;
-        private const float MaxPitch = 89.5f; // close-up only; the overview orbit is unlimited
+        private const float MaxPitch = 89.5f; // level drags in the close-up only; every other orbit is unlimited
         private const float MinDistance = 1.25f;
         /// <summary>Extra room around the framed band.</summary>
         private const float FrameMargin = 1.15f;
@@ -39,7 +40,7 @@ namespace Orbital.View
         private float _lastAspect = -1, _intro;
         private float _left, _right, _top, _bottom; // edges covered by the interface
         private bool _insetsChanged;
-        private bool _dragging;
+        private bool _dragging, _dragFree; // free: with the middle button
         private Vector2 _lastMouse;
         private PostFx _post;
 
@@ -49,7 +50,8 @@ namespace Orbital.View
         private float _blend; // 0 = overview, 1 = close-up
         private Quaternion _overviewRotation = DefaultRotation;
         private float _overviewDistance;
-        private float _followYaw, _followPitch, _followDistance = FollowDistance, _followTargetDistance = FollowDistance;
+        private Quaternion _followRotation = Quaternion.identity, _followHome = Quaternion.identity; // in _followFrame; home = as it started
+        private float _followDistance = FollowDistance, _followTargetDistance = FollowDistance;
         private Vector3 _switchOffset; // decays to zero after a Retarget
 
         // Moon view: its own pivot, which moves and turns under the camera, and its own angle and zoom.
@@ -63,6 +65,9 @@ namespace Orbital.View
         private bool _moonTurning;
         private int _moonFacing = -1;
         private Quaternion _followFrame = Quaternion.identity;
+
+        /// <summary>A menu covers the view: the camera ignores the mouse.</summary>
+        public bool Locked { get; set; }
 
         /// <summary>The Moon takes the Earth's place in the middle of the overview.</summary>
         public bool MoonSelected { get; set; }
@@ -146,6 +151,7 @@ namespace Orbital.View
             cam.allowHDR = true;
             cam.allowMSAA = true;
             cam.renderingPath = RenderingPath.Forward;
+            cam.cullingMask &= ~(1 << WorldSpace.StageLayer);
             if (QualitySettings.antiAliasing < 4) QualitySettings.antiAliasing = 4;
 
             var rig = cam.gameObject.GetComponent<OrbitCamera>();
@@ -212,8 +218,8 @@ namespace Orbital.View
             outward = outward.sqrMagnitude > 1e-6f ? outward.normalized : Vector3.up;
             Vector3 back = velocity.sqrMagnitude > 1e-8f ? -velocity.normalized : Vector3.Cross(outward, Vector3.up).normalized;
             Vector3 offset = Quaternion.Inverse(_followFrame) * (outward * 0.75f + back * 0.65f).normalized; // pivot -> camera
-            _followPitch = Mathf.Asin(Mathf.Clamp(offset.y, -1f, 1f)) * Mathf.Rad2Deg;
-            _followYaw = Mathf.Atan2(-offset.x, -offset.z) * Mathf.Rad2Deg;
+            float pitch = Mathf.Asin(Mathf.Clamp(offset.y, -1f, 1f)) * Mathf.Rad2Deg, yaw = Mathf.Atan2(-offset.x, -offset.z) * Mathf.Rad2Deg;
+            _followRotation = _followHome = Quaternion.Euler(pitch, yaw, 0);
             _followDistance = _followTargetDistance = FollowDistance;
         }
 
@@ -267,38 +273,30 @@ namespace Orbital.View
 
         private void HandleInput()
         {
+            if (Locked) { _dragging = false; return; }
             bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
-            bool down = GameInput.DragHeld;
-            if (!_dragging && down && !overUi && GameInput.DragStarted)
+            // The panels have no use for the middle button, so an orbit can start on top of them too.
+            bool orbit = GameInput.OrbitStarted;
+            if (orbit || !_dragging && !overUi && GameInput.DragStarted)
             {
                 _dragging = true;
+                _dragFree = orbit;
                 _lastMouse = GameInput.MousePosition;
             }
             if (_dragging)
             {
-                if (!down) _dragging = false;
+                if (!(_dragFree ? GameInput.OrbitHeld : GameInput.DragHeld)) _dragging = false;
                 else
                 {
-                    Vector2 d = GameInput.MousePosition - _lastMouse;
+                    Vector2 d = (GameInput.MousePosition - _lastMouse) / Mathf.Max(1, Screen.height); // in screen heights
                     _lastMouse = GameInput.MousePosition;
-                    float k = 180f / Mathf.Max(1, Screen.height);
-                    if (_following)
-                    {
-                        _followYaw -= d.x * k;
-                        _followPitch = Mathf.Clamp(_followPitch - d.y * k, -MaxPitch, MaxPitch);
-                    }
+                    if (_following) _followRotation = _dragFree ? Orbit(_followRotation, d * HalfTurn) : OrbitLevel(_followRotation, d * HalfTurn);
                     else if (MoonSelected)
                     {
-                        _moonTurning = false;
-                        _moonRotation = (_moonRotation * Quaternion.AngleAxis(-d.x * k, Vector3.up) * Quaternion.AngleAxis(-d.y * k, Vector3.right)).normalized;
+                        if (d != Vector2.zero) _moonTurning = false;
+                        _moonRotation = Orbit(_moonRotation, d * TurnPerScreen(_moonDistance / _moonRadius));
                     }
-                    else
-                    {
-                        // Rotate about the camera's own up and right axes: a free trackball orbit.
-                        _rotation = (_rotation
-                            * Quaternion.AngleAxis(-d.x * k, Vector3.up)
-                            * Quaternion.AngleAxis(-d.y * k, Vector3.right)).normalized;
-                    }
+                    else _rotation = Orbit(_rotation, d * TurnPerScreen(_distance));
                 }
             }
             float scroll = GameInput.Scroll;
@@ -309,16 +307,45 @@ namespace Orbital.View
                 else if (MoonSelected) _moonTargetDistance = Mathf.Clamp(_moonTargetDistance * f, _moonRadius * 1.3f, MoonMaxDistance);
                 else _targetDistance = Mathf.Clamp(_targetDistance * f, MinDistance, _maxDistance);
             }
-            if (GameInput.Down(KeyCode.R) && !_following && MoonSelected)
+            if (!GameInput.Down(KeyCode.R)) return;
+            if (_following)
+            {
+                _followRotation = _followHome;
+                _followTargetDistance = FollowDistance;
+            }
+            else if (MoonSelected)
             {
                 _moonTurning = true;
                 _moonTargetDistance = MoonFramed;
             }
-            else if (GameInput.Down(KeyCode.R) && !_following)
+            else
             {
                 _rotation = DefaultRotation;
                 _targetDistance = _defaultDistance;
             }
+        }
+
+        /// <summary>Degrees the view turns for a drag as long as the screen is high.</summary>
+        private const float HalfTurn = 180f;
+
+        /// <summary>
+        /// The same for a view of a globe from <paramref name="distance"/> of its radii: close to it the view turns more
+        /// slowly, so that the ground stays under the pointer.
+        /// </summary>
+        private float TurnPerScreen(float distance) =>
+            Mathf.Min(HalfTurn, 2f * Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * (distance - 1f) * Mathf.Rad2Deg);
+
+        /// <summary>Turns about the camera's own up and right axes: a free orbit in any direction, over the poles too.</summary>
+        private static Quaternion Orbit(Quaternion rotation, Vector2 degrees) =>
+            (rotation * Quaternion.AngleAxis(-degrees.x, Vector3.up) * Quaternion.AngleAxis(-degrees.y, Vector3.right)).normalized;
+
+        /// <summary>Turns round the vertical axis and up or down, but not over the top, so the horizon keeps its tilt.</summary>
+        private static Quaternion OrbitLevel(Quaternion rotation, Vector2 degrees)
+        {
+            float pitch = -Mathf.Asin(Mathf.Clamp((rotation * Vector3.forward).y, -1f, 1f)) * Mathf.Rad2Deg;
+            float turn = Mathf.Clamp(pitch - degrees.y, -MaxPitch, MaxPitch) - pitch;
+            if ((rotation * Vector3.up).y < 0f) turn = -degrees.y; // upside down after a free orbit
+            return (Quaternion.AngleAxis(-degrees.x, Vector3.up) * rotation * Quaternion.AngleAxis(turn, Vector3.right)).normalized;
         }
 
         private void Apply(bool snap)
@@ -338,7 +365,7 @@ namespace Orbital.View
                 overRot = Quaternion.Slerp(overRot, _moonFrame * _moonRotation, s);
                 overPos = centre + overRot * new Vector3(0, 0, -distance);
             }
-            var followRot = _followFrame * Quaternion.Euler(_followPitch, _followYaw, 0);
+            var followRot = _followFrame * _followRotation;
             Vector3 target = _target + _switchOffset;
             Vector3 followPos = target + followRot * new Vector3(0, 0, -_followDistance);
             // Never inside the Earth or the Moon.

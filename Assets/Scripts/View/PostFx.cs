@@ -5,7 +5,8 @@ namespace Orbital.View
     /// <summary>
     /// The camera's finishing touches: bloom, sun flare, filmic tone mapping, vignette and grain. It also publishes a
     /// blurred copy of the scene for the interface's glass panels, softens the view while the game is paused and
-    /// carries the red alarm tint. Uses the built-in render pipeline's image-effect hook.
+    /// carries the red alarm tint. Uses the built-in render pipeline's image-effect hook. A second camera (the sweep
+    /// window's) gets the bloom, tone mapping and vignette only.
     /// </summary>
     [RequireComponent(typeof(Camera))]
     public sealed class PostFx : MonoBehaviour
@@ -23,6 +24,7 @@ namespace Orbital.View
         private RenderTexture _glass;
         private readonly RenderTexture[] _down = new RenderTexture[MaxLevels];
         private float _fade, _defocus;
+        private bool _main;
 
         public static PostFx Current { get; private set; }
 
@@ -40,11 +42,21 @@ namespace Orbital.View
             var fx = camera.GetComponent<PostFx>();
             if (fx == null) fx = camera.gameObject.AddComponent<PostFx>();
             fx._camera = camera;
+            fx._main = true;
             fx._fade = 0f;
             fx.DefocusTarget = fx._defocus = 0f;
             fx.AlarmTint = Color.clear;
             Current = fx;
             if (fx._glass == null) Shader.SetGlobalTexture(BlurTex, Texture2D.blackTexture);
+            return fx;
+        }
+
+        /// <summary>For a camera that draws a picture inside the interface.</summary>
+        public static PostFx AttachToPicture(Camera camera)
+        {
+            var fx = camera.gameObject.AddComponent<PostFx>();
+            fx._camera = camera;
+            fx._fade = 1f;
             return fx;
         }
 
@@ -107,7 +119,7 @@ namespace Orbital.View
                 RenderTexture.ReleaseTemporary(up);
                 RenderTexture.ReleaseTemporary(_down[i]);
                 up = rt;
-                if (i == GlassLevel) PublishGlass(up, mat);
+                if (_main && i == GlassLevel) PublishGlass(up, mat);
             }
 
             mat.SetTexture(BloomTex, up);

@@ -80,6 +80,8 @@ namespace Orbital.UI
         private Drawer _topDrawer, _shellDrawer, _logDrawer, _upgradeDrawer, _trackerDrawer, _moonDrawer, _recoveryDrawer, _telemetryDrawer, _dockDrawer;
         private Drawer[] _drawers;
         private OrbitCamera _camera;
+        private SweepCam _sweepCam;
+        private SweepWindow _sweepWindow;
         private TipLayer _tips;
 
         private PauseMenu _menu;
@@ -103,12 +105,13 @@ namespace Orbital.UI
         private float _moneyPunch, _moneyGain, _moneyFlash, _launchShake, _launchGlowShown;
         private long _moneyCursor;
 
-        public static UIController Create(Transform parent, GameController controller, OrbitCamera camera)
+        public static UIController Create(Transform parent, GameController controller, OrbitCamera camera, SweepCam sweepCam)
         {
             UIFactory.EnsureEventSystem();
             var canvas = UIFactory.CreateCanvas(parent);
             var ui = canvas.gameObject.AddComponent<UIController>();
             ui._camera = camera;
+            ui._sweepCam = sweepCam;
             ui.Build(controller, (RectTransform)canvas.transform);
             return ui;
         }
@@ -840,6 +843,8 @@ namespace Orbital.UI
             float view = (left * LeftWidth - right * RightWidth) * 0.5f;
             _topDrawer.MoveAlong(view);
             _banner.CentreX = view;
+            // In the right corner of the free view, under the line that the banner takes.
+            _sweepWindow.MoveTo(right * RightWidth + Edge + 14f, _topDrawer.Open * TopBarHeight + 118f);
             // The dock keeps clear of the bottom corners too, and the telemetry sits on top of the mining planner.
             left = Mathf.Max(left, _logDrawer.Open);
             right = Mathf.Max(right, Mathf.Max(_recoveryDrawer.Open, _telemetryDrawer.Open));
@@ -888,6 +893,7 @@ namespace Orbital.UI
         private void BuildFeedback(RectTransform root, RectTransform goal)
         {
             _alerts = new CollisionAlerts(root, _controller);
+            _sweepWindow = new SweepWindow(root, _controller, _sweepCam);
             _popups = new FloatingText(root, _controller);
             _popups.MoneyAnchor = () => _topDrawer.Open < 0.5f
                 ? _topDrawer.TabCentre + new Vector2(0f, -34f) * root.lossyScale.x // canvas units -> pixels
@@ -920,6 +926,7 @@ namespace Orbital.UI
         {
             _popups.Update(dt);
             _alerts.Update(dt);
+            _sweepWindow.Update(dt);
             _banner.Update(dt);
             _milestones.Update(dt);
             _danger.Update(dt);
@@ -1005,6 +1012,7 @@ namespace Orbital.UI
         {
             bool held = _cleanHold.HeldFor > 0 || GameInput.Held(KeyCode.C);
             _controller.SetSweeping(held && !_menu.IsOpen);
+            _camera.Locked = _menu.IsOpen;
         }
 
         private void HandleKeyboard()

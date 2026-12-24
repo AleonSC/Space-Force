@@ -44,12 +44,13 @@ namespace Orbital.Core
 
             var world = new GameObject("World");
             world.transform.SetParent(root.transform, false);
-            SpaceBackdrop.Create(world.transform, camera);
+            var sky = SpaceBackdrop.Create(world.transform, camera);
             MoonView.Create(world.transform, controller, camera);
-            EarthView.Create(world.transform, controller, camera);
+            var earth = EarthView.Create(world.transform, controller, camera);
             var fx = EffectsView.Create(world.transform, controller, camera);
-            ObjectsView.Create(world.transform, controller, camera, fx);
+            var objects = ObjectsView.Create(world.transform, controller, camera, fx);
             fx.Debris = DebrisCloudView.Create(world.transform, controller, camera);
+            fx.SweepCam = SweepCam.Create(world.transform, controller, camera, sky, earth, objects, fx.Debris);
             var asteroids = AsteroidView.Create(world.transform, controller, camera);
             RecoveryPreview.Create(world.transform, controller, camera, asteroids);
             LaunchPreview.Create(world.transform, controller, camera);
@@ -59,7 +60,7 @@ namespace Orbital.Core
             TrailsView.Create(world.transform, controller, camera);
             GameAudio.Create(world.transform, controller, camera.Camera);
 
-            UIController.Create(root.transform, controller, camera);
+            UIController.Create(root.transform, controller, camera, fx.SweepCam);
         }
     }
 }

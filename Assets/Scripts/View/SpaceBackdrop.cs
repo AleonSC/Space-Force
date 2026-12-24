@@ -43,13 +43,17 @@ namespace Orbital.View
             v._sun = WorldSpace.MeshObject("Sun", go.transform, WorldSpace.Quad, new Material(WorldSpace.GetShader("Sun")));
             v._sun.localPosition = SunDirection * Far;
             v._sun.localScale = Vector3.one * (Far * 0.36f);
+            WorldSpace.SetLayer(go.transform, WorldSpace.BackdropLayer);
             v._skyTask = Task.Run(() => Panorama(SkyWidth, SkyHeight));
             return v;
         }
 
+        /// <summary>Centres the sky on the camera that is about to draw it.</summary>
+        public void ViewFrom(Vector3 eye) => transform.position = eye;
+
         private void LateUpdate()
         {
-            transform.position = _camera.transform.position;
+            ViewFrom(_camera.transform.position);
             _sun.rotation = Quaternion.LookRotation(SunDirection, Vector3.up);
             if (_skyTask != null && _skyTask.IsCompleted)
             {

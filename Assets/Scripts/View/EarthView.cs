@@ -58,6 +58,7 @@ namespace Orbital.View
             _airMaterial = new Material(WorldSpace.GetShader("Atmosphere"));
             _airMaterial.SetFloat("_Top", R * AtmosphereTop);
             WorldSpace.MeshObject("Atmosphere", transform, sphere, _airMaterial).localScale = Vector3.one * (2 * R * AtmosphereTop);
+            WorldSpace.SetLayer(transform, WorldSpace.BackdropLayer); // the markers and guide bands that follow are not part of it
 
             _surfaceTask = EarthSurface.GenerateAsync(2048, 1024, (float)cfg.LaunchLatitude, 0f);
 
@@ -121,13 +122,18 @@ namespace Orbital.View
                 _cloudMaterial.SetFloat("_Opacity", _mapFade * 0.92f);
             }
 
-            // Seen from inside the air (close-ups near the ground), draw the far side of the shell instead of the near one.
-            bool inside = _camera.transform.position.magnitude < (float)_controller.Config.earthRadius * AtmosphereTop * 1.01f;
-            _airMaterial.SetFloat(Cull, (float)(inside ? UnityEngine.Rendering.CullMode.Front : UnityEngine.Rendering.CullMode.Back));
-            _airMaterial.SetFloat(ZTest, (float)(inside ? UnityEngine.Rendering.CompareFunction.Always : UnityEngine.Rendering.CompareFunction.LessEqual));
-
+            ViewFrom(_camera.transform.position);
             UpdateBeacon(WorldSpace.ToUnity(sim.SitePosition(t)));
             UpdateBands();
+        }
+
+        /// <summary>Prepares the air for the camera that is about to draw it.</summary>
+        public void ViewFrom(Vector3 eye)
+        {
+            // Seen from inside the air (close-ups near the ground), draw the far side of the shell instead of the near one.
+            bool inside = eye.magnitude < (float)_controller.Config.earthRadius * AtmosphereTop * 1.01f;
+            _airMaterial.SetFloat(Cull, (float)(inside ? UnityEngine.Rendering.CullMode.Front : UnityEngine.Rendering.CullMode.Back));
+            _airMaterial.SetFloat(ZTest, (float)(inside ? UnityEngine.Rendering.CompareFunction.Always : UnityEngine.Rendering.CompareFunction.LessEqual));
         }
 
         /// <summary>Launch site: a steady light and a ring that spreads over the ground every couple of seconds.</summary>

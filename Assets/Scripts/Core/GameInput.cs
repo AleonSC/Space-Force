@@ -26,6 +26,11 @@ namespace Orbital.Core
         public static bool DragStarted => Mouse.current != null &&
             (Mouse.current.leftButton.wasPressedThisFrame || Mouse.current.rightButton.wasPressedThisFrame);
 
+        /// <summary>Middle mouse button (the wheel) held.</summary>
+        public static bool OrbitHeld => Mouse.current != null && Mouse.current.middleButton.isPressed;
+        /// <summary>Middle mouse button pressed this frame.</summary>
+        public static bool OrbitStarted => Mouse.current != null && Mouse.current.middleButton.wasPressedThisFrame;
+
         private static bool TryKey(KeyCode code, out UnityEngine.InputSystem.Controls.KeyControl control)
         {
             var key = Map(code);
@@ -67,6 +72,8 @@ namespace Orbital.Core
         public static float Scroll => Input.mouseScrollDelta.y;
         public static bool DragHeld => Input.GetMouseButton(0) || Input.GetMouseButton(1);
         public static bool DragStarted => Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1);
+        public static bool OrbitHeld => Input.GetMouseButton(2);
+        public static bool OrbitStarted => Input.GetMouseButtonDown(2);
 #else
         public static bool Held(KeyCode key) => false;
         public static bool Down(KeyCode key) => false;
@@ -75,6 +82,8 @@ namespace Orbital.Core
         public static float Scroll => 0f;
         public static bool DragHeld => false;
         public static bool DragStarted => false;
+        public static bool OrbitHeld => false;
+        public static bool OrbitStarted => false;
 #endif
     }
 }
