@@ -229,6 +229,9 @@ namespace Orbital.View
             return _kinds[LookIndex(o.kind, look)];
         }
 
+        /// <summary>The model an object is drawn with.</summary>
+        public Mesh ModelOf(SpaceObject o) => KindOf(o).mesh;
+
         private void AddShield(Vector3 p, float size, float distance) =>
             _shield.Add(Matrix4x4.TRS(p, Quaternion.identity, Vector3.one * Mathf.Max(size * ShieldScale, distance * _camera.PixelAngle * ShieldMinPixels)));
 

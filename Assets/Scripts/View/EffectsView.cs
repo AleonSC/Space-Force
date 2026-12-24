@@ -32,6 +32,8 @@ namespace Orbital.View
 
         /// <summary>Set by the bootstrap: lets cleanup lasers aim at the debris pieces actually removed.</summary>
         public DebrisCloudView Debris { get; set; }
+        /// <summary>Set by the bootstrap: the close-up of the sweep, which is told what the sweep hits.</summary>
+        public SweepCam SweepCam { get; set; }
         private Material _laserMaterial;
 
         // Ground-based cleanup lasers: each shot climbs from a site on the surface, burns its target, then fades.
@@ -89,7 +91,7 @@ namespace Orbital.View
             return fx;
         }
 
-        private static ParticleSystem BuildParticles(Transform parent, string name, Material material, int max)
+        internal static ParticleSystem BuildParticles(Transform parent, string name, Material material, int max)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
@@ -139,7 +141,7 @@ namespace Orbital.View
         public void Emit(Vector3 pos, Vector3 vel, float size, float life, Color color) =>
             Emit(color.a < 0.99f ? _smoke : _light, pos, vel, size, life, color);
 
-        private static void Emit(ParticleSystem system, Vector3 pos, Vector3 vel, float size, float life, Color color)
+        internal static void Emit(ParticleSystem system, Vector3 pos, Vector3 vel, float size, float life, Color color)
         {
             var p = new ParticleSystem.EmitParams
             {
@@ -361,6 +363,7 @@ namespace Orbital.View
                         break;
                     case SimEventType.CleanupDeorbit:
                         FireLaser(default, true, p, LaserStagger * 2);
+                        if (SweepCam != null) SweepCam.PushedDown(e.shell, e.id);
                         Flash(p, Green, 1.2f, 0.5f);
                         Burst(p, Vector3.zero, 6, 0.05f, Cyan, 0.2f, 0.8f);
                         break;
@@ -473,6 +476,7 @@ namespace Orbital.View
                 while (_targets.Count < want && Debris.PickVisible(shell, _rng, out var el)) _targets.Add(el);
             }
             for (int i = 0; i < _targets.Count; i++) FireLaser(_targets[i], false, Vector3.zero, i * LaserStagger);
+            if (SweepCam != null) SweepCam.Swept(shell, _targets, removed);
         }
 
         private void FireLaser(in OrbitalElements orbit, bool fixedTarget, Vector3 target, float delay)
