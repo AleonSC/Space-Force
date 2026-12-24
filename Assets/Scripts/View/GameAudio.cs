@@ -5,7 +5,7 @@ namespace Orbital.View
 {
     public enum Sfx
     {
-        Launch, Thump, Chime, Boom, Crackle, Ping, Zap, Fanfare, Cash, Denied, Alarm, Warning, Heartbeat, Milestone, Click
+        Launch, Thump, Chime, Boom, Crackle, Ping, Zap, Fanfare, Cash, Denied, Alarm, Warning, Heartbeat, Milestone, Click, Gun
     }
 
     /// <summary>
@@ -37,7 +37,7 @@ namespace Orbital.View
         /// <summary>Minimum real seconds between two plays of each sound (index = Sfx).</summary>
         private static readonly float[] MinInterval =
         {
-            0.4f, 0.15f, 0.15f, 0.25f, 0.15f, 0.15f, 0.14f, 0.5f, 0.1f, 0.15f, 1.5f, 0.6f, 0.3f, 0.5f, 0.03f
+            0.4f, 0.15f, 0.15f, 0.25f, 0.15f, 0.15f, 0.14f, 0.5f, 0.1f, 0.15f, 1.5f, 0.6f, 0.3f, 0.5f, 0.03f, 0.12f
         };
 
         public bool Muted
@@ -130,7 +130,7 @@ namespace Orbital.View
         {
             switch (sfx)
             {
-                case Sfx.Launch: case Sfx.Thump: case Sfx.Boom: case Sfx.Crackle: case Sfx.Zap: case Sfx.Heartbeat: case Sfx.Click: return false;
+                case Sfx.Launch: case Sfx.Thump: case Sfx.Boom: case Sfx.Crackle: case Sfx.Zap: case Sfx.Heartbeat: case Sfx.Click: case Sfx.Gun: return false;
                 default: return true;
             }
         }
@@ -163,8 +163,13 @@ namespace Orbital.View
                     case SimEventType.Breakup: Limited(Sfx.Boom, 0.55f * vol, 1.25f); break;
                     case SimEventType.DebrisCollision: Limited(Sfx.Crackle, 0.3f * vol); break;
                     case SimEventType.ShieldHit: Limited(Sfx.Ping, 0.45f * vol); break;
-                    case SimEventType.CleanupDeorbit: Limited(Sfx.Zap, 0.3f * vol, e.id2 > 0 ? 1.2f : 0.8f); break;
-                    case SimEventType.ManualClean: Limited(Sfx.Zap, 0.3f * vol); break;
+                    case SimEventType.CleanupDeorbit: Limited(Sfx.Zap, 0.3f * vol, 0.8f); break;
+                    case SimEventType.ManualClean: Limited(Sfx.Gun, 0.35f * vol); break;
+                    case SimEventType.GunMiss: Limited(Sfx.Gun, 0.4f * vol, e.id2 > 0 ? 1.2f : 0.75f); break;
+                    case SimEventType.GunHit:
+                        Limited(Sfx.Gun, 0.4f * vol, e.id2 > 0 ? 1.2f : 0.75f);
+                        Limited(Sfx.Crackle, 0.25f * vol, 0.8f);
+                        break;
                     case SimEventType.AsteroidCaptured: Limited(Sfx.Ping, 0.35f, 0.75f); break;
                     case SimEventType.MiningStarted: Limited(Sfx.Chime, 0.5f, 0.75f); break;
                     case SimEventType.AsteroidRecovered: Limited(Sfx.Fanfare, 1f); break;
@@ -216,6 +221,7 @@ namespace Orbital.View
                     case Sfx.Crackle: d = Finish(Crackle(), 0.35f, 0.2f); break;
                     case Sfx.Ping: d = Finish(Ping(), 0.35f, 0.3f); break;
                     case Sfx.Zap: d = Finish(Zap(), 0.3f, 0.25f); break;
+                    case Sfx.Gun: d = Finish(Gun(), 0.3f, 0.35f); break;
                     case Sfx.Fanfare: d = Finish(Notes(2.6f, 0.15f, 2.4f, A4, D5, E5, A5), 0.4f, 0.4f); break;
                     case Sfx.Milestone: d = Finish(Notes(3.2f, 0.14f, 2f, D4, A4, D5, E5, A5), 0.4f, 0.4f); break;
                     case Sfx.Cash: d = Finish(Notes(0.9f, 0.08f, 7f, E5, A5), 0.25f, 0.3f); break;
@@ -396,6 +402,24 @@ namespace Orbital.View
                     float t = i / (float)Rate;
                     phase += TwoPi * Mathf.Lerp(760f, 360f, Mathf.Sqrt(t / 0.3f)) / Rate;
                     d[i] = Mathf.Sin(phase) * Env(t, 0.02f, 13f);
+                }
+                return d;
+            }
+
+            /// <summary>A muffled shot, some way off: a puff and a low knock.</summary>
+            private static float[] Gun()
+            {
+                var d = Buffer(0.5f);
+                var rng = new System.Random(6);
+                float lp = 0, lp2 = 0, phase = 0;
+                for (int i = 0; i < d.Length; i++)
+                {
+                    float t = i / (float)Rate;
+                    float a = 1f - Mathf.Exp(-TwoPi * Mathf.Lerp(1100f, 260f, t / 0.12f) / Rate);
+                    lp += a * ((float)(rng.NextDouble() * 2 - 1) - lp);
+                    lp2 += a * (lp - lp2);
+                    phase += TwoPi * Mathf.Lerp(170f, 70f, Mathf.Sqrt(t / 0.2f)) / Rate;
+                    d[i] = lp2 * 2.2f * Env(t, 0.006f, 24f) + 0.7f * Mathf.Sin(phase) * Env(t, 0.008f, 18f);
                 }
                 return d;
             }

@@ -5,7 +5,7 @@ namespace Orbital.Core
     {
         /// <summary>Earns money.</summary>
         Satellite,
-        /// <summary>Shoots large debris that comes within range of its laser down into the atmosphere.</summary>
+        /// <summary>Shoots at large debris that comes within range of its gun, and destroys what it hits.</summary>
         HunterShip,
         /// <summary>Collects the small debris of its band.</summary>
         SweeperShip

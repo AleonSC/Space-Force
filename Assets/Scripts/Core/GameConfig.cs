@@ -149,9 +149,16 @@ namespace Orbital.Core
         public double autoDodgesPerMinute = 2;
         public double maxDodgeChance = 0.9;
 
+        [Header("Guns (the sweep by hand, and Hunter Ships)")]
+        [Tooltip("Chance that a round hits, before any Fire Control. A hit destroys debris of any size.")]
+        public double gunAccuracy = 0.5;
+        [Tooltip("No upgrade makes guns hit more often than this.")]
+        public double maxGunAccuracy = 0.85;
+
         [Header("Manual clean")]
+        [Tooltip("Rounds fired at small debris per manualCleanCooldown (how many hit depends on gunAccuracy).")]
         public double manualCleanAmount = 4;
-        [Tooltip("Clean is held to sweep: it removes manualCleanAmount pieces and costs one cleanCost per this many seconds (and deorbits one tracked object).")]
+        [Tooltip("Clean is held to sweep: it fires manualCleanAmount rounds and costs one cleanCost per this many seconds (and takes one shot at a tracked object).")]
         public double manualCleanCooldown = 2;
         [Tooltip("The Cleanup upgrades appear once a shell with satellites reaches this risk (or a satellite is lost to debris).")]
         public double cleanupRevealRisk = 0.03;
@@ -162,7 +169,7 @@ namespace Orbital.Core
         public double sweeperCost = 4;
         [Tooltip("Lifespan relative to a satellite in the same band.")]
         public double shipLifespan = 2;
-        [Tooltip("Seconds between two shots of a Hunter Ship, at upgrade level 1.")]
+        [Tooltip("Seconds between two shots of a Hunter Ship, at upgrade level 1. It reloads as long after a miss.")]
         public double hunterReload = 12;
         [Tooltip("Extra range per upgrade level after the first.")]
         public double hunterRangePerLevel = 0.15;
@@ -202,7 +209,7 @@ namespace Orbital.Core
         public double closeCallFactor = 12;
 
         [Header("Salvage")]
-        [Tooltip("Bounty per tracked object pulled down by cleanup, per Salvage Contracts level, as a multiple of the band's base launch cost. Scaled by (1 + band pressure).")]
+        [Tooltip("Bounty per tracked object that cleanup destroys or pulls down, per Salvage Contracts level, as a multiple of the band's base launch cost. Scaled by (1 + band pressure).")]
         public double salvageBountyFactor = 0.1;
 
         [Tooltip("Drag of a dead satellite with a drag sail, relative to one without.")]
@@ -415,11 +422,13 @@ namespace Orbital.Core
                     UpgradeCategory.Satellites, UpgradeEffect.DodgeChance, 180, 2, 4, 0.20),
 
                 // Cleanup
-                new UpgradeDefinition("catalog", "Debris Catalog", "Sweeping by hand removes +100% per level.",
+                new UpgradeDefinition("catalog", "Debris Catalog", "The guns you sweep with fire +100% faster per level.",
                     UpgradeCategory.Cleanup, UpgradeEffect.ManualCleanPower, 80, 4, 4, 1.0),
+                new UpgradeDefinition("gunnery", "Fire Control", "Guns hit more often: +7% per level, from 50% to 85% at best. For your own guns and Hunter Ships.",
+                    UpgradeCategory.Cleanup, UpgradeEffect.GunAccuracy, 120, 2.5, 5, 0.07),
                 // "nets" and "sweepers" were Capture Nets and Sweeper Drones, which worked in every band by themselves; the
                 // drones absorbed the retired "tugs" line (GameState.Normalize converts old saves).
-                new UpgradeDefinition("nets", "Hunter Ships", "Unlocks Hunter Ships to launch: their laser shoots large debris down. More levels: 30% faster, 15% more range.",
+                new UpgradeDefinition("nets", "Hunter Ships", "Unlocks Hunter Ships to launch: their gun destroys large debris, when it hits. More levels: 30% faster, 15% more range.",
                     UpgradeCategory.Cleanup, UpgradeEffect.HunterShips, 200, 1.8, 6, 0.30),
                 new UpgradeDefinition("sweepers", "Sweeper Ships", "Unlocks Sweeper Ships to launch: they collect their band's small debris. More levels: 30% faster.",
                     UpgradeCategory.Cleanup, UpgradeEffect.SweeperShips, 1000, 2, 6, 0.30),
@@ -427,7 +436,7 @@ namespace Orbital.Core
                     UpgradeCategory.Cleanup, UpgradeEffect.GroundLaser, 1000, 3.6, 4, 3.0),
                 new UpgradeDefinition("targeting", "Targeting Data", "Hunters, sweepers and the ground laser work 25% faster per level.",
                     UpgradeCategory.Cleanup, UpgradeEffect.CleanupEfficiency, 300, 2.3, 4, 0.25),
-                new UpgradeDefinition("salvage", "Salvage Contracts", "Cleanup refunds 25% of its cost per level, and every object pulled down pays a bounty (more in hot bands).",
+                new UpgradeDefinition("salvage", "Salvage Contracts", "Cleanup refunds 25% of its cost per level, and every large object it clears pays a bounty (more in hot bands).",
                     UpgradeCategory.Cleanup, UpgradeEffect.Salvage, 250, 2.5, 3, 0.25),
             };
         }

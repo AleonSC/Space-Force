@@ -54,6 +54,8 @@ namespace Orbital.Core
         /// <summary>Debris hits on satellites that are not dodged x (1 - v)^level.</summary>
         HitReduction,
         /// <summary>Level 1 unlocks Sweeper Ships; each extra level makes them faster by v.</summary>
-        SweeperShips
+        SweeperShips,
+        /// <summary>Chance that a gun hits + v * level (at most GameConfig.maxGunAccuracy).</summary>
+        GunAccuracy
     }
 }

@@ -14,7 +14,7 @@ namespace Orbital.View
         private static readonly Color Cell = new Color(0.10f, 0.20f, 0.52f), Engine = new Color(0.30f, 0.29f, 0.30f), Scorch = new Color(0.36f, 0.33f, 0.31f);
         private static readonly Color Amber = new Color(0.95f, 0.45f, 0.12f), Lime = new Color(0.30f, 0.78f, 0.50f), Concrete = new Color(0.62f, 0.63f, 0.66f);
 
-        /// <summary>Self light of living ships: their lamps, lens and engines glow green.</summary>
+        /// <summary>Self light of living ships: their lamps and engines glow green.</summary>
         public static readonly Color Glow = new Color(0.35f, 1.5f, 0.8f);
 
         public static Mesh Build(Payload payload, bool alive)
@@ -24,17 +24,19 @@ namespace Orbital.View
             return WorldSpace.Combine((alive ? "" : "Dead") + payload, p.ToArray());
         }
 
-        /// <summary>A lean hull with swept wings round one long laser.</summary>
+        /// <summary>A lean hull with swept wings round one long gun.</summary>
         private static void Hunter(List<WorldSpace.Part> p, bool alive)
         {
             Color hull = alive ? White : Grey, trim = alive ? Lime : Scorch, cells = alive ? Cell : Dark;
             Block(p, 0, 0, -0.10f, 0.26f, 0.20f, 0.70f, hull);
             Block(p, 0, 0.02f, 0.30f, 0.18f, 0.14f, 0.20f, Dark);
             Block(p, 0, 0.115f, -0.12f, 0.10f, 0.03f, 0.56f, trim);
-            Tube(p, 0, -0.02f, 0.58f, 0.10f, 0.32f, Grey);
-            Tube(p, 0, -0.02f, 0.66f, 0.13f, 0.03f, trim);
-            Tube(p, 0, -0.02f, 0.86f, 0.13f, 0.05f, Dark);
-            Ball(p, 0, -0.02f, 0.92f, 0.11f, White, alive ? 1f : 0f); // the lens
+            Tube(p, 0, -0.02f, 0.46f, 0.15f, 0.12f, Dark); // the breech, the barrel and its muzzle brake
+            Tube(p, 0, -0.02f, 0.66f, 0.08f, 0.32f, Grey);
+            Tube(p, 0, -0.02f, 0.60f, 0.11f, 0.02f, trim);
+            Tube(p, 0, -0.02f, 0.90f, 0.13f, 0.035f, Dark);
+            Tube(p, 0, -0.02f, 0.99f, 0.13f, 0.02f, Dark);
+            Ball(p, 0, 0.13f, 0.20f, 0.07f, White, alive ? 1f : 0f); // the sight
             for (int side = -1; side <= 1; side += 2)
             {
                 var sweep = new Vector3(0, side * 28f, side * -6f);

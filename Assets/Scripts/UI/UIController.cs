@@ -779,8 +779,9 @@ namespace Orbital.UI
         {
             var sim = Sim;
             int shell = sim.State.selectedShell;
-            return _tip.Clear().Append("<b>Sweep ").Append(sim.Config.shells[shell].name).Append("</b>  <color=#8AA0C0>[C]</color>\nHold to clear ")
-                .AppendFixed1(sim.GetSweepRate()).Append(" small debris/s for $").AppendNumber(sim.GetSweepCostRate(shell)).Append("/s").ToString();
+            return _tip.Clear().Append("<b>Sweep ").Append(sim.Config.shells[shell].name).Append("</b>  <color=#8AA0C0>[C]</color>\nHold to fire your guns: they clear ")
+                .AppendFixed1(sim.GetSweepRate()).Append(" small debris/s for $").AppendNumber(sim.GetSweepCostRate(shell)).Append("/s, and shoot at large debris.\n")
+                .AppendPercent(sim.GunAccuracy).Append(" of rounds hit").ToString();
         }
 
         private string AutoTip()

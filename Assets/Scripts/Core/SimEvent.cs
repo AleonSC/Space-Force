@@ -29,7 +29,7 @@ namespace Orbital.Core
         /// <summary>A tracked object reentered and burned up (id, position = last position). Deliberately silent and
         /// unseen: from orbit it would not be noticed, and a flash reads as a collision.</summary>
         Reentry,
-        /// <summary>A tracked object was pushed into a decaying orbit (id; id2 = the Hunter Ship that shot it, or 0).</summary>
+        /// <summary>The player paid to pull a tracked object down: it is in a decaying orbit (id).</summary>
         CleanupDeorbit,
         RunawayStarted,
         RunawayEnded,
@@ -37,7 +37,8 @@ namespace Orbital.Core
         /// <summary>Satellite modules were fitted in the tracker (value = total cost, value2 = satellites, flags = the
         /// LaunchMod, id = the satellite when it is a single one, otherwise 0).</summary>
         ModuleFitted,
-        /// <summary>Clean swept a shell (value = debris removed since the last one; pushed about twice a second while held).</summary>
+        /// <summary>Clean swept a shell (value = debris destroyed since the last one, value2 = rounds that missed; pushed about
+        /// twice a second while held).</summary>
         ManualClean,
         /// <summary>Offline catch-up (value = seconds, value2 = money earned, id unused; the bank may have moved less).</summary>
         OfflineProgress,
@@ -78,7 +79,12 @@ namespace Orbital.Core
         MoonCargoLost,
         /// <summary>A large object will hit a satellite (id = satellite, id2 = the object, flags = its ObjectKind,
         /// value = seconds left).</summary>
-        CollisionWarning
+        CollisionWarning,
+        /// <summary>A gun destroyed a tracked object (id = object, id2 = the Hunter Ship that fired, or 0 for the player's own
+        /// guns, flags = its ObjectKind). It is out of the state: see SimulationService.TryGetWreck.</summary>
+        GunHit,
+        /// <summary>A gun fired at a tracked object and missed (id, id2 and flags as for GunHit).</summary>
+        GunMiss
     }
 
     /// <summary>

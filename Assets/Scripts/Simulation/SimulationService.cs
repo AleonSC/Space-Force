@@ -373,7 +373,8 @@ namespace Orbital.Simulation
         /// <summary>The Ground Laser has debris to shoot at in <paramref name="shell"/>, but no money.</summary>
         public bool IsCleanupUnpaid(int shell) => shell == LaserBand && GetLaserRate() <= 0 && PotentialLaserRate() > 0 && GetUntrackedDebris(shell) >= 1;
 
-        public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier;
+        /// <summary>Small debris one Clean destroys: the rounds that hit.</summary>
+        public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier * GunAccuracy;
 
         /// <summary>Small debris per second a held Clean sweeps (same throughput as one Clean per cooldown).</summary>
         public double GetSweepRate() => GetManualCleanAmount() / Config.manualCleanCooldown;
@@ -415,17 +416,17 @@ namespace Orbital.Simulation
         }
 
         /// <summary>
-        /// Manual clean: costs <see cref="GetCleanCost"/>, sweeps a burst of small debris from a shell and pushes one tracked debris object into a
-        /// decaying orbit, then goes on cooldown.
+        /// Manual clean: costs <see cref="GetCleanCost"/>, fires a burst at the small debris of a shell and one shot at a tracked
+        /// debris object, then goes on cooldown.
         /// </summary>
         public bool Clean(int shell)
         {
             if (!ValidShell(shell) || !CanClean(shell)) return false;
             State.money -= GetCleanCost(shell);
             double removed = RemoveUntracked(shell, GetManualCleanAmount());
-            if (DeorbitTrackedDebris(shell)) removed += 1;
+            if (ShootLargeDebris(shell)) removed += 1;
             State.cleanCooldown = Config.manualCleanCooldown;
-            Push(SimEventType.ManualClean, shell, removed);
+            Push(SimEventType.ManualClean, shell, removed, Config.manualCleanCooldown * GetSweepRounds() * (1 - GunAccuracy));
             return true;
         }
 
@@ -556,11 +557,11 @@ namespace Orbital.Simulation
 
         // ------------------------------------------------------------------ internals
 
-        private double _sweptPending, _sweepEventTimer;
+        private double _sweptPending, _missedPending, _sweepEventTimer;
 
         /// <summary>
-        /// Held Clean: sweeps small debris from the selected shell and, every cooldown's worth of sweeping, pushes
-        /// one tracked object into reentry. Paid per second as far as the money goes; free when there is nothing to sweep.
+        /// Held Clean: the guns sweep small debris from the selected shell and, every cooldown's worth of sweeping, take
+        /// one shot at a tracked object. Paid per second as far as the money goes; free when there is nothing to sweep.
         /// </summary>
         private void TickSweep(double dt)
         {
@@ -578,17 +579,18 @@ namespace Orbital.Simulation
             if (State.sweepProgress >= 1)
             {
                 State.sweepProgress -= 1;
-                if (DeorbitTrackedDebris(s)) removed += 1;
+                if (ShootLargeDebris(s)) removed += 1;
             }
             _sweptPending += removed;
+            _missedPending += GetSweepRounds() * (1 - GunAccuracy) * dt * frac;
             _sweepEventTimer += dt;
             if (_sweepEventTimer >= 0.5) FlushSweepEvent(s);
         }
 
         private void FlushSweepEvent(int shell)
         {
-            if (_sweptPending > 0 && ValidShell(shell)) Push(SimEventType.ManualClean, shell, _sweptPending);
-            _sweptPending = 0;
+            if (_sweptPending > 0 && ValidShell(shell)) Push(SimEventType.ManualClean, shell, _sweptPending, _missedPending);
+            _sweptPending = _missedPending = 0;
             _sweepEventTimer = 0;
         }
 

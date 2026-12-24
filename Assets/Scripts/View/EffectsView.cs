@@ -9,7 +9,8 @@ namespace Orbital.View
     /// <summary>
     /// Particle effects (flashes, sparks, exhaust, smoke) and the single consumer of the simulation's event
     /// stream for world visuals: every event carries where it happened, so effects appear at the real spot.
-    /// An explosion in orbit always means that things collided: nothing else there may look like one.
+    /// An explosion in orbit always means that things collided: nothing else there may look like one. What a gun hits goes in
+    /// a spray of sparks, with no fireball and no shockwave.
     /// </summary>
     [DefaultExecutionOrder(-50)]
     public sealed class EffectsView : MonoBehaviour
@@ -30,16 +31,20 @@ namespace Orbital.View
         private static readonly Color Gold = new Color(1f, 0.85f, 0.4f);
         private static readonly Color Laser = new Color(1f, 0.28f, 0.38f);
         private static readonly Color LaserCore = new Color(1f, 0.85f, 0.9f);
+        private static readonly Color Tracer = new Color(1f, 0.66f, 0.24f);
+        private static readonly Color TracerCore = new Color(1f, 0.94f, 0.76f);
 
-        /// <summary>Set by the bootstrap: lets cleanup lasers aim at the debris pieces actually removed.</summary>
+        /// <summary>Set by the bootstrap: lets cleanup aim at the debris pieces actually removed.</summary>
         public DebrisCloudView Debris { get; set; }
         /// <summary>Set by the bootstrap: the close-up of the sweep, which is told what the sweep hits.</summary>
         public SweepCam SweepCam { get; set; }
         private Material _laserMaterial;
 
-        // Cleanup lasers: each shot climbs from its source (a Hunter or Sweeper Ship, the Ground Laser, or for the player's own
-        // sweeping a site on the surface), burns its target, then fades.
+        // Beams (the Ground Laser's, and what a Sweeper Ship draws its catch in with): each reaches out from its source, stays
+        // on its target, then fades. Guns (a Hunter Ship's, and the player's own on the ground) fire tracers instead: a short
+        // streak that flies to the target, or past it.
         private const float LaserTravel = 0.12f, LaserHold = 0.16f, LaserFade = 0.22f, LaserStagger = 0.07f;
+        private const float TracerTravel = 0.24f, TracerLength = 0.22f, TracerPast = 0.4f; // the last two: shares of the way to the target
         private const int MaxLasers = 48;
 
         private struct Zap
@@ -48,6 +53,8 @@ namespace Orbital.View
             public int targetId;           // ...or a tracked object
             public int shipId;             // fired by this ship...
             public bool station;           // ...or by the Ground Laser
+            public bool gun, miss;         // a tracer; one that goes past
+            public Vector3 aside;          // which side it goes past on
             public Vector3 target, site;   // where they were last seen
             public Color color;
             public float start;
@@ -401,12 +408,19 @@ namespace Orbital.View
                     case SimEventType.SatelliteExpired:
                         Burst(p, Vector3.zero, 4, 0.02f, Smoke, 0.25f, 1f);
                         break;
-                    case SimEventType.CleanupDeorbit:
-                        Shoot(new Zap { targetId = e.id, target = p, shipId = e.id2, color = e.id2 > 0 ? Green : Laser }, e.id2 > 0 ? 0 : LaserStagger * 2);
-                        if (SweepCam != null && e.id2 == 0) SweepCam.PushedDown(e.shell, e.id); // not what a Hunter Ship shot
-                        Flash(p, Green, 1.2f, 0.5f);
-                        Burst(p, Vector3.zero, 6, 0.05f, Cyan, 0.2f, 0.8f);
+                    case SimEventType.GunHit:
+                    case SimEventType.GunMiss:
+                    {
+                        bool hit = e.type == SimEventType.GunHit;
+                        var round = new Zap { targetId = e.id, target = p, shipId = e.id2, gun = true, miss = !hit, color = e.id2 > 0 ? Green : Tracer };
+                        if (hit && sim.TryGetWreck(e.id, out var wreck)) { round.targetId = 0; round.orbit = wreck.orbit; } // it is gone already
+                        Shoot(round, 0);
+                        if (e.id2 > 0) break;
+                        if (hit) _hitsDue -= 1; // ManualClean counts it too
+                        if (SweepCam != null) SweepCam.Fired(e.shell, e.id, hit);
                         break;
+                    }
+                    case SimEventType.CleanupDeorbit:
                     case SimEventType.SatelliteDeorbited:
                         Flash(p, e.type == SimEventType.CleanupDeorbit ? Green : Cyan, 1.2f, 0.5f);
                         Burst(p, Vector3.zero, 6, 0.05f, Cyan, 0.2f, 0.8f);
@@ -451,7 +465,7 @@ namespace Orbital.View
                         Shake(-1, 0.9f);
                         break;
                     case SimEventType.ManualClean:
-                        CleanSweep(e.shell, e.value);
+                        CleanSweep(e.shell, e.value, e.value2);
                         break;
                 }
             }
@@ -549,30 +563,37 @@ namespace Orbital.View
             return (a + d * Mathf.Clamp01(-Vector3.Dot(a, d) / Mathf.Max(d.sqrMagnitude, 1e-9f))).sqrMagnitude < 1f;
         }
 
-        // ------------------------------------------------------------------ cleanup lasers
+        // ------------------------------------------------------------------ guns and beams
+
+        private double _hitsDue, _missesDue; // small debris that the player's rounds hit and missed, not shown yet
 
         /// <summary>
-        /// Manual clean: ground lasers fire at the debris pieces the clean removed (the ones that just vanished from
-        /// the cloud), topped up with random visible pieces when rounding hid fewer than were removed.
+        /// The player's guns: a tracer for every piece they destroyed (the ones that just vanished from the cloud, topped up
+        /// with random visible pieces when rounding hid fewer), and one past some other piece for every round that missed.
         /// </summary>
-        private void CleanSweep(int shell, double removed)
+        private void CleanSweep(int shell, double removed, double missed)
         {
-            int want = Mathf.Clamp(Mathf.RoundToInt((float)removed), 1, 24);
+            const int Most = 24;
+            _hitsDue = System.Math.Min(_hitsDue + removed, Most);
+            _missesDue = System.Math.Min(_missesDue + missed, Most / 2);
+            int hits = Mathf.Max(0, (int)_hitsDue), misses = (int)_missesDue;
+            _hitsDue -= hits;
+            _missesDue -= misses;
             _targets.Clear();
-            if (Debris != null)
-            {
-                Debris.CaptureVanished(shell, _targets, want);
-                while (_targets.Count < want && Debris.PickVisible(shell, _rng, out var el)) _targets.Add(el);
-            }
-            for (int i = 0; i < _targets.Count; i++) Shoot(new Zap { orbit = _targets[i], color = Laser }, i * LaserStagger);
-            if (SweepCam != null) SweepCam.Swept(shell, _targets, removed);
+            if (Debris != null && hits > 0) Debris.CaptureVanished(shell, _targets, hits);
+            while (Debris != null && _targets.Count < hits && Debris.PickVisible(shell, _rng, out var el)) _targets.Add(el);
+            int shots = _targets.Count;
+            for (int i = 0; i < shots; i++) Shoot(new Zap { orbit = _targets[i], gun = true, color = Tracer }, i * LaserStagger);
+            for (int i = 0; i < misses && Debris != null && Debris.PickVisible(shell, _rng, out var other); i++)
+                Shoot(new Zap { orbit = other, gun = true, miss = true, color = Tracer }, (i + 0.5f) * LaserStagger * Mathf.Max(1f, shots / (float)misses));
+            if (SweepCam != null) SweepCam.Swept(shell, _targets, removed, missed);
         }
 
         private void Shoot(Zap zap, float delay)
         {
             if (_zaps.Count >= MaxLasers) return;
             zap.start = _now + delay;
-            if (zap.shipId > 0 && zap.targetId > 0) _aims[zap.shipId] = (zap.target, zap.start); // a hunter turns to fire
+            if (zap.shipId > 0 && zap.gun) _aims[zap.shipId] = (zap.target, zap.start); // a hunter turns to fire
             Follow(ref zap);
             float r = zap.target.magnitude;
             if (r < 1.001f) return;
@@ -580,7 +601,7 @@ namespace Orbital.View
             if (!own && zap.site.sqrMagnitude < 0.5f) return; // what fired it is already gone
             if (own)
             {
-                // Site on the surface near the sub-target point, well inside the target's horizon so the beam clears Earth.
+                // Site on the surface near the sub-target point, well inside the target's horizon so the shot clears Earth.
                 Vector3 up = zap.target / r;
                 float maxAngle = Mathf.Min(0.35f, 0.6f * Mathf.Acos(Mathf.Clamp(1f / r, -1f, 1f)));
                 Vector3 axis = Vector3.Cross(up, RandomDir());
@@ -588,7 +609,8 @@ namespace Orbital.View
                 float angle = maxAngle * (0.3f + 0.7f * (float)_rng.NextDouble()) * Mathf.Rad2Deg;
                 zap.site = Quaternion.AngleAxis(angle, axis.normalized) * up * 1.003f;
             }
-            zap.line = _linePool.Count > 0 ? _linePool.Pop() : WorldSpace.Line("CleanupLaser", transform, Laser, false, _laserMaterial);
+            zap.aside = RandomDir();
+            zap.line = _linePool.Count > 0 ? _linePool.Pop() : WorldSpace.Line("CleanupShot", transform, Laser, false, _laserMaterial);
             zap.line.positionCount = 2;
             zap.line.enabled = false;
             _zaps.Add(zap);
@@ -633,7 +655,7 @@ namespace Orbital.View
                 var z = _zaps[i];
                 float t = _now - z.start;
                 if (t < 0) continue;
-                if (t > LaserTravel + LaserHold + LaserFade)
+                if (t > (z.gun ? TracerTravel * (1f + (z.miss ? TracerPast : TracerLength)) : LaserTravel + LaserHold + LaserFade))
                 {
                     z.line.enabled = false;
                     _linePool.Push(z.line);
@@ -642,6 +664,12 @@ namespace Orbital.View
                 }
 
                 Follow(ref z);
+                if (z.gun)
+                {
+                    FlyRound(ref z, t / TracerTravel);
+                    _zaps[i] = z;
+                    continue;
+                }
                 Vector3 target = z.target;
                 float reach = Mathf.Clamp01(t / LaserTravel);
                 Vector3 tip = Vector3.Lerp(z.site, target, reach);
@@ -678,6 +706,31 @@ namespace Orbital.View
                 }
                 _zaps[i] = z;
             }
+        }
+
+        /// <summary>A round at <paramref name="way"/> (0..1) of its way to the target, or past it. The streak it draws runs into
+        /// what it hits.</summary>
+        private void FlyRound(ref Zap z, float way)
+        {
+            Vector3 aim = z.miss ? z.target + Vector3.ProjectOnPlane(z.aside, z.target - z.site).normalized * Pixels(z.target, 11f) : z.target;
+            Vector3 head = Vector3.LerpUnclamped(z.site, aim, z.miss ? way : Mathf.Min(way, 1f)), tail = Vector3.LerpUnclamped(z.site, aim, Mathf.Clamp(way - TracerLength, 0f, z.miss ? 2f : 1f));
+            float fade = z.miss ? 1f - Mathf.Clamp01((way - 1f) / TracerPast) : 1f;
+            var lr = z.line;
+            lr.enabled = true;
+            lr.SetPosition(0, tail);
+            lr.SetPosition(1, head);
+            lr.startWidth = Pixels(tail, 1.2f * WorldSpace.GlowWidth);
+            lr.endWidth = Pixels(head, 2.6f * WorldSpace.GlowWidth);
+            Color c = Color.Lerp(z.color, TracerCore, 0.35f);
+            lr.startColor = new Color(c.r, c.g, c.b, 0.1f * fade);
+            lr.endColor = new Color(c.r, c.g, c.b, fade);
+
+            if (way < 0.3f) Emit(z.site, Vector3.zero, Scale(z.site) * 0.6f * (1f - way / 0.3f), 0.06f, TracerCore); // muzzle flash
+            if (z.hit || z.miss) return;
+            if (way < 1f) { Emit(z.target, Vector3.zero, Scale(z.target) * 0.22f, 0.05f, TracerCore); return; } // the doomed piece
+            z.hit = true;
+            Flash(z.target, TracerCore, 1.1f, 0.18f);
+            Sparks(z.target, 9, 2.2f, Hot, 0.45f);
         }
     }
 }

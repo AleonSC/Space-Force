@@ -91,6 +91,7 @@ namespace Orbital.UI
                 case "formation_flying": return Icon.Formation;
                 case "avoidance": return Icon.Radar;
                 case "catalog": return Icon.List;
+                case "gunnery": return Icon.Gun;
                 case "targeting": return Icon.Target;
                 case "nets": return Icon.Hunter;
                 case "laser": return Icon.Laser;

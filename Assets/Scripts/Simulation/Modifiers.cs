@@ -31,6 +31,8 @@ namespace Orbital.Simulation
         /// <summary>Large objects satellites dodge by themselves, per minute (Collision Avoidance).</summary>
         public double autoDodgesPerMinute;
         public double manualCleanMultiplier = 1;
+        /// <summary>Chance that a round of the player's guns or a Hunter Ship's hits (Fire Control).</summary>
+        public double gunAccuracy = 1;
         public double cleanupEfficiency = 1;
         /// <summary>Share of cleanup spending refunded (Salvage Contracts).</summary>
         public double salvageRefund;
@@ -63,6 +65,7 @@ namespace Orbital.Simulation
             huntersUnlocked = sweepersUnlocked = false;
             hunterSpeed = sweeperSpeed = hunterRange = 1;
             laserRate = 0;
+            gunAccuracy = config.gunAccuracy;
 
             var defs = config.upgrades;
             for (int i = 0; i < defs.Length; i++)
@@ -81,6 +84,7 @@ namespace Orbital.Simulation
             deorbitChance = Math.Min(1, deorbitChance);
             salvageRefund = Math.Min(0.9, salvageRefund); // cleaning stays a cost, never a money printer
             dodgeChance = Math.Min(config.maxDodgeChance, dodgeChance);
+            gunAccuracy = Math.Min(config.maxGunAccuracy, gunAccuracy);
         }
 
         private void Apply(GameConfig config, UpgradeEffect effect, double v, int level)
@@ -105,6 +109,7 @@ namespace Orbital.Simulation
                     autoDodgesPerMinute += config.autoDodgesPerMinute * level;
                     break;
                 case UpgradeEffect.ManualCleanPower: manualCleanMultiplier *= 1 + v * level; break;
+                case UpgradeEffect.GunAccuracy: gunAccuracy += v * level; break;
                 case UpgradeEffect.CleanupEfficiency: cleanupEfficiency *= 1 + v * level; break;
                 case UpgradeEffect.Salvage: salvageRefund += v * level; salvageLevel += level; break;
                 case UpgradeEffect.AsteroidIncome: asteroidMultiplier *= 1 + v * level; break;

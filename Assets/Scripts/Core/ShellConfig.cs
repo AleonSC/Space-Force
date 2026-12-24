@@ -45,7 +45,7 @@ namespace Orbital.Core
         public double trafficThickness;
 
         // ---- Cleanup ships ----
-        /// <summary>How far the laser of a Hunter Ship reaches (Upgrades add to it).</summary>
+        /// <summary>How far the gun of a Hunter Ship reaches (Upgrades add to it).</summary>
         public double hunterRange = 0.4;
         /// <summary>Cleanup ships fly this much above or below the ring. High up, everything keeps pace with the ring, so
         /// a ship on it would never meet anything new; this one drifts right round it.</summary>
