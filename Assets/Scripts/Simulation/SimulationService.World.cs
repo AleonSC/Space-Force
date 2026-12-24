@@ -1012,50 +1012,29 @@ namespace Orbital.Simulation
         /// <summary>False for debris already on its way into the atmosphere: cleanup leaves it alone.</summary>
         private bool Capturable(SpaceObject o) => o.orbit.Periapsis > Config.reentryRadius;
 
-        /// <summary>Pushes one tracked debris object of the shell into a reentry orbit (cleanup): one that is about to hit a
-        /// satellite, or else any. False if none.</summary>
-        private bool DeorbitTrackedDebris(int shell)
-        {
-            var list = State.objects;
-            int n = list.Count;
-            if (n == 0) return false;
-            foreach (var hit in _hits)
-            {
-                int i = hit.threat.shell == shell && CanPullDown(hit.threat) ? IndexOf(hit.threat.id) : -1;
-                if (i < 0 || i < _dead.Length && _dead[i]) continue;
-                Deorbit(i);
-                return true;
-            }
-            int start = (int)(_rand() * n);
-            for (int k = 0; k < n; k++)
-            {
-                int i = (start + k) % n;
-                var o = list[i];
-                if (i < _dead.Length && _dead[i]) continue;
-                if (!o.IsDebris || o.shell != shell || !Capturable(o)) continue;
-                Deorbit(i);
-                return true;
-            }
-            return false;
-        }
-
-        /// <summary>Sends object i down into the atmosphere, and collects its bounty. <paramref name="shipId"/> is the Hunter
-        /// Ship that shot it, if one did.</summary>
-        private void Deorbit(int i, int shipId = 0)
+        /// <summary>Sends object i down into the atmosphere, and collects its bounty.</summary>
+        private void Deorbit(int i)
         {
             var o = State.objects[i];
-            int shell = o.shell;
-            Vec3d where = i < _pos.Length ? _pos[i] : o.orbit.PositionAt(State.simTime, _k);
+            Vec3d where = PlaceOf(i);
             o.orbit = OrbitMath.RetroBurn(o.orbit, State.simTime, DeorbitPeriapsis, _k);
             o.ballistic = Math.Max(o.ballistic, 2);
             o.clearUntil = State.simTime + Config.warningTime;
-            Push(SimEventType.CleanupDeorbit, shell, 0, 0, 0, o.id, shipId, where);
+            Push(SimEventType.CleanupDeorbit, o.shell, 0, 0, 0, o.id, 0, where);
+            PayBounty(o, where);
+        }
+
+        private Vec3d PlaceOf(int i) => i < _pos.Length ? _pos[i] : State.objects[i].orbit.PositionAt(State.simTime, _k);
+
+        /// <summary>What Salvage Contracts pay for a large object that cleanup got rid of.</summary>
+        private void PayBounty(SpaceObject o, Vec3d where)
+        {
             if (Mods.salvageLevel <= 0) return;
-            double bounty = GetSalvageBounty(shell);
+            double bounty = GetSalvageBounty(o.shell);
             State.money += bounty;
             State.totalEarned += bounty;
-            State.shells[shell].salvageEarned += bounty;
-            Push(SimEventType.Salvage, shell, bounty, 0, 0, o.id, 0, where);
+            State.shells[o.shell].salvageEarned += bounty;
+            Push(SimEventType.Salvage, o.shell, bounty, 0, 0, o.id, 0, where);
         }
 
         // ------------------------------------------------------------------ object bookkeeping

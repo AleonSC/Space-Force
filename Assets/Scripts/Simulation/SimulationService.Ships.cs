@@ -6,8 +6,8 @@ namespace Orbital.Simulation
 {
     /// <summary>
     /// The cleanup tools. Hunter Ships and Sweeper Ships are launched into a band and plane like satellites: they earn
-    /// nothing, crowd the band, wear out and can be hit, but cost nothing to run. A hunter's laser sends large debris that
-    /// comes within its range down into the atmosphere; a sweeper collects the small debris of its band. The Ground Laser is a
+    /// nothing, crowd the band, wear out and can be hit, but cost nothing to run. A hunter's gun destroys large debris that
+    /// comes within its range, when it hits (SimulationService.Guns.cs); a sweeper collects the small debris of its band. The Ground Laser is a
     /// station on the turning Earth that shoots down small debris of the lowest band while it passes overhead.
     /// </summary>
     public sealed partial class SimulationService
@@ -36,7 +36,7 @@ namespace Orbital.Simulation
         /// <summary>Seconds between two shots of a Hunter Ship.</summary>
         public double GetHunterReload() => Config.hunterReload / Mods.hunterSpeed;
 
-        /// <summary>How far the laser of a Hunter Ship in <paramref name="shell"/> reaches (Earth radii).</summary>
+        /// <summary>How far the gun of a Hunter Ship in <paramref name="shell"/> reaches (Earth radii).</summary>
         public double GetHunterRange(int shell) => Config.shells[shell].hunterRange * Mods.hunterRange;
 
         /// <summary>Small debris one Sweeper Ship collects per second.</summary>
@@ -144,7 +144,7 @@ namespace Orbital.Simulation
                 {
                     int target = FindTarget(i);
                     if (target < 0) continue;
-                    Deorbit(target, ship.id);
+                    FireGun(target, ship.id);
                     ship.readyAt = now + GetHunterReload();
                 }
             }

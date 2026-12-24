@@ -7,7 +7,7 @@ namespace Orbital.UI
     {
         Rocket, Satellite, Debris, Orbit, Camera, Asteroid, Menu, Coin, Shield, Sweep, Auto, Target, Radar, Warning,
         Lost, Booster, Disposal, Parachute, Rideshare, Clock, Thruster, Formation, List, Laser, Hunter, Tug, Recycle, Gauge, Star, Check, Solar, Chevron,
-        Moon, Ice, Pause, Sweeper
+        Moon, Ice, Pause, Sweeper, Gun
     }
 
     /// <summary>The interface's line icons, drawn once at runtime from distance fields (no image files).</summary>
@@ -112,6 +112,13 @@ namespace Orbital.UI
                 case Icon.Sweeper: // a ship with an open scoop, and what flies into it
                     return Min(Box(p, -0.6f, 0f, 0.24f, 0.26f), Line(p, -0.4f, 0f, -0.02f, 0f), Arc(p, 0.42f, 0f, 0.46f, 95f, 265f),
                         Min(Disc(p, 0.4f, 0.1f, 0.1f), Disc(p, 0.66f, -0.2f, 0.09f), Disc(p, 0.84f, 0.18f, 0.08f)));
+                case Icon.Gun: // a cannon on its mount, and the round it has fired
+                {
+                    var q = Turn(p, -40f);
+                    float barrel = Min(Box(q, -0.36f, 0f, 0.26f, 0.2f), Box(q, 0.12f, 0f, 0.3f, 0.12f), Box(q, 0.4f, 0f, 0.06f, 0.19f));
+                    return Min(Mathf.Max(barrel, -Disc(p, -0.3f, -0.26f, 0.09f)), Line(p, -0.3f, -0.42f, -0.62f, -0.82f), Line(p, -0.3f, -0.42f, 0.06f, -0.82f),
+                        Min(Line(p, -0.78f, -0.84f, 0.24f, -0.84f), Line(q, 0.7f, 0f, 0.98f, 0f, 0.1f)));
+                }
                 case Icon.Tug:
                     return Min(Frame(p, -0.4f, 0f, 0.36f, 0.3f), Line(p, 0.04f, 0f, 0.3f, 0f), Arc(p, 0.62f, 0f, 0.32f, 60f, 300f), Line(p, -0.5f, -0.55f, -0.3f, -0.55f, 0.05f));
                 case Icon.Recycle:

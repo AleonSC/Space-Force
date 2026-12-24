@@ -170,6 +170,9 @@ namespace Orbital.UI
                     case SimEventType.RecoveryMissed:
                         SpawnWorld(e, "SHIP LOST", UIFactory.Red, 1.1f);
                         break;
+                    case SimEventType.GunMiss:
+                        if (e.id2 == 0) SpawnWorld(e, "MISSED", UIFactory.Amber, 0.75f); // the player's own
+                        break;
                     case SimEventType.ManualClean:
                         _sweptPending += e.value;
                         break;

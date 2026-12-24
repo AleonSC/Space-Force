@@ -128,7 +128,8 @@ namespace Orbital.UI
                 foreach (var card in _cards)
                 {
                     if (!card.Open) continue;
-                    if (e.type == SimEventType.CleanupDeorbit && e.id == card.Threat) card.Say(e.id2 > 0 ? "Shot down by a Hunter" : "Debris pulled down", UIFactory.Green);
+                    if (e.type == SimEventType.CleanupDeorbit && e.id == card.Threat) card.Say("Debris pulled down", UIFactory.Green);
+                    else if (e.type == SimEventType.GunHit && e.id == card.Threat) card.Say(e.id2 > 0 ? "Shot down by a Hunter" : "Debris shot down", UIFactory.Green);
                     if (e.id != card.Satellite) continue;
                     if (e.type == SimEventType.SatelliteDestroyed) card.Say(Payloads.IsShip(e.payload) ? "Ship lost" : "Satellite lost", UIFactory.Red);
                     else if (e.type == SimEventType.Dodge && e.value > 0) card.Say("Dodged", UIFactory.Green);

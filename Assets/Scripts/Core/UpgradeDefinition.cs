@@ -17,6 +17,9 @@ namespace Orbital.Core
         public int maxLevel = 4;
         /// <summary>Effect strength per level; meaning depends on <see cref="effect"/>.</summary>
         public double valuePerLevel;
+        /// <summary>Id of the upgrade that has to be at <see cref="requiredLevel"/> before this one can be bought; empty if none.</summary>
+        public string requires = "";
+        public int requiredLevel;
 
         public UpgradeDefinition() { }
 
@@ -32,6 +35,14 @@ namespace Orbital.Core
             this.costGrowth = costGrowth;
             this.maxLevel = maxLevel;
             this.valuePerLevel = valuePerLevel;
+        }
+
+        /// <summary>Locks it until the upgrade <paramref name="id"/> has reached <paramref name="level"/>.</summary>
+        public UpgradeDefinition After(string id, int level)
+        {
+            requires = id;
+            requiredLevel = level;
+            return this;
         }
 
         public double CostForLevel(int currentLevel) => baseCost * Math.Pow(costGrowth, currentLevel);

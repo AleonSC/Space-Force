@@ -27,6 +27,13 @@ namespace Orbital.Tests
             return new SimulationService(config, state);
         }
 
+        /// <summary>Guns that never miss, for tests about something else.</summary>
+        private static GameConfig SureShot(GameConfig config)
+        {
+            config.gunAccuracy = config.maxGunAccuracy = 1;
+            return config;
+        }
+
         private static int Count(SimulationService sim, ObjectKind kind)
         {
             int n = 0;
@@ -484,7 +491,7 @@ namespace Orbital.Tests
             sim.SetSweeping(true);
             sim.Advance(cfg.manualCleanCooldown * 2);
             sim.SetSweeping(false);
-            Assert.AreEqual(200 - 2 * cfg.manualCleanAmount, sim.GetUntrackedDebris(1), 0.5, "two Cleans' worth of debris");
+            Assert.AreEqual(200 - 2 * cfg.manualCleanAmount * cfg.gunAccuracy, sim.GetUntrackedDebris(1), 1e-6, "two Cleans' worth of rounds, less those that missed");
             Assert.AreEqual(10000 - 2 * cfg.shells[1].cleanCost, sim.State.money, 1e-6, "paid by the second");
             double left = sim.GetUntrackedDebris(1);
             sim.Advance(1);
@@ -748,6 +755,179 @@ namespace Orbital.Tests
             }
         }
 
+        /// <summary>Large debris spread over MEO, clear of each other. Ids from 1.</summary>
+        private static void AddWrecks(GameState s, int count)
+        {
+            for (int i = 0; i < count; i++)
+                s.objects.Add(new SpaceObject { id = 1 + i, kind = ObjectKind.DeadSatellite, shell = 1, mass = 500, radius = 0.003, born = -100,
+                    orbit = new OrbitalElements { a = 4.1 + 0.0005 * i, i = 0.5, m0 = i * 2 * Math.PI / count } });
+            s.nextId = 1000;
+        }
+
+        [Test]
+        public void Guns_Miss_FireControlHelps_ButTheyAreNeverPerfect()
+        {
+            Assert.AreEqual(0.5, WithUpgrade("gunnery", 0).HitChance, 1e-12);
+            int top = _config.upgrades[_config.FindUpgradeIndex("gunnery")].maxLevel;
+            for (int level = 1; level <= top; level++) Assert.AreEqual(0.5 + 0.07 * level, WithUpgrade("gunnery", level).HitChance, 1e-9);
+            Assert.AreEqual(0.85, WithUpgrade("gunnery", top).HitChance, 1e-9, "the best they get");
+            var keen = WithUpgrade("gunnery", top, s => _config.upgrades[_config.FindUpgradeIndex("gunnery")].valuePerLevel = 1);
+            Assert.AreEqual(_config.maxGunAccuracy, keen.HitChance, 1e-12, "however good the upgrade");
+        }
+
+        [Test]
+        public void Sweep_CostsTheSame_HitOrMiss_AndClearsMoreWithFireControl()
+        {
+            foreach (int level in new[] { 0, 5 })
+            {
+                var sim = WithUpgrade("gunnery", level, s =>
+                {
+                    s.money = 10000;
+                    s.shells[1].untracked[0] = 200;
+                    _config.fragmentsPerDebrisHit = 2; // pieces that hit each other do not change the count
+                });
+                sim.SelectShell(1);
+                sim.SetSweeping(true);
+                long cursor = sim.Events.Head;
+                sim.Advance(10);
+                sim.SetSweeping(false);
+                sim.Tick();
+                double rounds = 10 * sim.GetSweepRounds(), hit = 0, missed = 0;
+                for (long e = cursor; e < sim.Events.Head; e++)
+                    if (sim.Events.Get(e).type == SimEventType.ManualClean) { hit += sim.Events.Get(e).value; missed += sim.Events.Get(e).value2; }
+                Assert.AreEqual(rounds * sim.HitChance, 200 - sim.GetUntrackedDebris(1), 1e-6);
+                Assert.AreEqual(rounds, hit + missed, 1e-6, "every round is accounted for");
+                Assert.AreEqual(10000 - 5 * _config.shells[1].cleanCost, sim.State.money, 1e-6, "misses are paid for too");
+            }
+        }
+
+        [Test]
+        public void GunHits_DestroyLargeDebris_AndLeaveNothingBehind()
+        {
+            foreach (int level in new[] { 0, 5 })
+            {
+                const int Wrecks = 300;
+                var sim = WithUpgrade("gunnery", level, s => AddWrecks(s, Wrecks));
+                long cursor = sim.Events.Head;
+                int hits = 0, shots = 200;
+                for (int k = 0; k < shots; k++)
+                {
+                    sim.State.cleanCooldown = 0;
+                    Assert.IsTrue(sim.Clean(1));
+                    var e = sim.Events.Get(sim.Events.Head - 2); // the shot, then what the Clean cleared
+                    Assert.AreEqual(e.type == SimEventType.GunHit, !sim.TryGetObject(e.id, out _), "only a hit removes it");
+                    if (e.type != SimEventType.GunHit) { Assert.AreEqual(SimEventType.GunMiss, e.type); continue; }
+                    hits++;
+                    Assert.IsTrue(sim.TryGetWreck(e.id, out var wreck) && wreck.id == e.id, "views can still find it");
+                }
+                Assert.AreEqual(sim.HitChance, hits / (double)shots, 0.1, "level " + level);
+                Assert.AreEqual(Wrecks - hits, sim.State.objects.Count, "no fragments");
+                Assert.AreEqual(Wrecks - hits, sim.GetLargeDebris(1));
+                Assert.AreEqual(0, sim.GetUntrackedDebris(1), "and no small debris");
+                sim.Advance(5);
+                Assert.AreEqual(Wrecks - hits, sim.State.objects.Count);
+            }
+        }
+
+        [Test]
+        public void Lasers_AlmostAlwaysHit_FireFaster_AndSweepForFree()
+        {
+            var guns = WithUpgrade("gunnery", 5);
+            double rounds = guns.GetSweepRounds(), reload = guns.GetHunterReload();
+            Assert.IsFalse(guns.HasLasers);
+            Assert.Greater(guns.GetSweepCostRate(1), 0);
+            var sim = WithUpgrade("lasers", 1, s =>
+            {
+                s.money = 0;
+                s.shells[1].untracked[0] = 200;
+                _config.fragmentsPerDebrisHit = 2; // pieces that hit each other do not change the count
+            });
+            Assert.IsTrue(sim.HasLasers);
+            Assert.AreEqual(0.98, sim.HitChance, 1e-12);
+            Assert.AreEqual(rounds * 1.5, sim.GetSweepRounds(), 1e-9);
+            Assert.AreEqual(reload / 1.5, sim.GetHunterReload(), 1e-9);
+            for (int s = 0; s < sim.ShellCount; s++) Assert.AreEqual(0, sim.GetSweepCostRate(s), "no ammunition to pay for");
+            Assert.IsTrue(sim.CanSweep(1), "even without money");
+            sim.SelectShell(1);
+            sim.SetSweeping(true);
+            sim.Advance(10);
+            Assert.AreEqual(200 - 10 * rounds * 1.5 * 0.98, sim.GetUntrackedDebris(1), 1e-6);
+            Assert.AreEqual(0, sim.State.money, 1e-9);
+            sim.SetSweeping(false);
+            sim.State.cleanCooldown = 0;
+            Assert.IsTrue(sim.Clean(1));
+            Assert.AreEqual(0, sim.State.money, 1e-9);
+        }
+
+        [Test]
+        public void Lasers_NeedTheBestGuns_AndTheGroundLaserNeedsLasers()
+        {
+            var sim = WithUpgrade("gunnery", 4, s => s.money = 1e9);
+            int guns = _config.FindUpgradeIndex("gunnery"), lasers = _config.FindUpgradeIndex("lasers"), ground = _config.FindUpgradeIndex("laser");
+            foreach (int locked in new[] { lasers, ground })
+            {
+                Assert.IsFalse(sim.IsUpgradeUnlocked(locked));
+                Assert.IsFalse(sim.CanAffordUpgrade(locked));
+                Assert.IsFalse(sim.BuyUpgrade(locked), "however rich");
+            }
+            Assert.AreEqual(1e9, sim.State.money);
+            Assert.IsTrue(sim.BuyUpgrade(guns));
+            Assert.IsFalse(sim.BuyUpgrade(ground));
+            Assert.IsTrue(sim.BuyUpgrade(lasers));
+            Assert.IsTrue(sim.HasLasers);
+            Assert.IsTrue(sim.BuyUpgrade(ground));
+
+            // From before lasers had to be unlocked: the station stays, and can still be improved.
+            var old = WithUpgrade("laser", 1, s => { s.money = 1e9; s.shells[0].untracked[1] = 500; });
+            Assert.IsFalse(old.HasLasers);
+            Assert.Greater(old.GetLaserRate(), 0);
+            Assert.IsTrue(old.BuyUpgrade(ground));
+        }
+
+        [Test]
+        public void WhatAnUpgradeNeeds_ExistsAndComesBeforeIt()
+        {
+            var defs = TestConfigs.Default().upgrades;
+            for (int i = 0; i < defs.Length; i++)
+            {
+                if (string.IsNullOrEmpty(defs[i].requires)) continue;
+                int needed = Array.FindIndex(defs, d => d.id == defs[i].requires);
+                Assert.IsTrue(needed >= 0 && needed < i, defs[i].id);
+                Assert.AreEqual(defs[i].category, defs[needed].category, defs[i].id + ": on the same tab");
+                Assert.That(defs[i].requiredLevel, Is.InRange(1, defs[needed].maxLevel), defs[i].id);
+            }
+        }
+
+        [Test]
+        public void HunterShip_Misses_ReloadsAndTriesAgain()
+        {
+            var sim = WithUpgrade("nets", 1, s =>
+            {
+                AddWrecks(s, 200);
+                Ship(s, Payload.HunterShip, 1, 4.1644);
+                _config.shells[1].hunterRange = 20; // everything
+            });
+            int ship = sim.State.objects.Find(o => o.IsHunter).id, shots = 100;
+            long cursor = sim.Events.Head;
+            sim.Tick();
+            int hits = CountEvents(sim, cursor, SimEventType.GunHit), misses = CountEvents(sim, cursor, SimEventType.GunMiss);
+            Assert.AreEqual(1, hits + misses, "one shot");
+            cursor = sim.Events.Head;
+            sim.Advance(sim.GetHunterReload() - 0.5);
+            Assert.AreEqual(0, CountEvents(sim, cursor, SimEventType.GunHit) + CountEvents(sim, cursor, SimEventType.GunMiss), "hit or miss, it reloads");
+            for (int k = 1; k < shots; k++)
+            {
+                cursor = sim.Events.Head;
+                sim.State.objects.Find(o => o.id == ship).readyAt = 0;
+                sim.Tick();
+                hits += CountEvents(sim, cursor, SimEventType.GunHit);
+                misses += CountEvents(sim, cursor, SimEventType.GunMiss);
+            }
+            Assert.AreEqual(shots, hits + misses);
+            Assert.AreEqual(0.5, hits / (double)shots, 0.15);
+            Assert.AreEqual(200 - hits, sim.GetLargeDebris(1));
+        }
+
         [Test]
         public void HunterShip_ShootsLargeDebrisInRange_ForFree_AndLeavesTheRest()
         {
@@ -761,22 +941,23 @@ namespace Orbital.Tests
                     s.objects.Add(new SpaceObject { id = 1 + i, kind = ObjectKind.DeadSatellite, shell = 1, mass = 500, radius = 0.003, born = -100,
                         orbit = new OrbitalElements { a = Ring, i = 0.5, m0 = i == 0 ? 0.3 : i == 1 ? 0.15 : Math.PI } });
                 s.shells[1].untracked[0] = 20;
+                SureShot(_config);
             }
             var sim = WithUpgrade("nets", 1, Setup);
-            bool Falling(int id) => !sim.CanPullDown(sim.State.objects.Find(o => o.id == id));
+            bool Destroyed(int id) => !sim.TryGetObject(id, out _);
             long cursor = sim.Events.Head;
             sim.Tick();
-            Assert.IsTrue(Falling(2), "the nearest first");
-            Assert.IsFalse(Falling(1), "one shot, then it reloads");
-            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.CleanupDeorbit));
+            Assert.IsTrue(Destroyed(2), "the nearest first");
+            Assert.IsFalse(Destroyed(1), "one shot, then it reloads");
+            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.GunHit));
             for (long e = cursor; e < sim.Events.Head; e++)
-                if (sim.Events.Get(e).type == SimEventType.CleanupDeorbit) Assert.AreEqual(500, sim.Events.Get(e).id2, "says which ship fired");
+                if (sim.Events.Get(e).type == SimEventType.GunHit) Assert.AreEqual(500, sim.Events.Get(e).id2, "says which ship fired");
             sim.Advance(sim.GetHunterReload() - 0.5);
-            Assert.IsFalse(Falling(1));
+            Assert.IsFalse(Destroyed(1));
             sim.Advance(1);
-            Assert.IsTrue(Falling(1));
+            Assert.IsTrue(Destroyed(1));
             sim.Advance(60);
-            Assert.IsFalse(Falling(3), "out of range");
+            Assert.IsFalse(Destroyed(3), "out of range");
             Assert.AreEqual(1000, sim.State.money, 1e-6, "running a ship is free");
             Assert.AreEqual(20, sim.GetUntrackedDebris(1), 0.5, "small debris is for the other tools");
 
@@ -798,12 +979,13 @@ namespace Orbital.Tests
                 s.objects.Add(new SpaceObject { id = 300, kind = ObjectKind.Fragment, shell = 1, mass = 100, radius = 0.003, born = -100, orbit = ship.orbit });
                 s.objects[s.objects.Count - 1].orbit.m0 -= 0.05; // closer to the ship than the threat is
                 _config.shells[1].hunterRange = 20;
+                SureShot(_config);
             });
             sim.Advance(14);
             Assert.AreEqual(1, sim.Warnings.Count);
             sim.Advance(1.5);
-            Assert.IsFalse(sim.CanPullDown(sim.State.objects.Find(o => o.id == 101)), "the threat");
-            Assert.IsTrue(sim.CanPullDown(sim.State.objects.Find(o => o.id == 300)), "not the nearest");
+            Assert.IsFalse(sim.TryGetObject(101, out _), "the threat");
+            Assert.IsTrue(sim.TryGetObject(300, out _), "not the nearest");
             Assert.AreEqual(0, sim.Warnings.Count);
         }
 
@@ -926,9 +1108,9 @@ namespace Orbital.Tests
         }
 
         [Test]
-        public void DeadSatellite_SinksToDrag_FasterWithASail_AndCleanupCollectsIt()
+        public void DeadSatellite_SinksToDrag_FasterWithASail_AndCleanupDestroysIt()
         {
-            var cfg = TestConfigs.Default();
+            var cfg = SureShot(TestConfigs.Default());
             // Sails come with Onboard Deorbit; without its chance to deorbit, every satellite here dies in orbit.
             int sails = cfg.FindUpgradeIndex("sat_deorbit");
             cfg.upgrades[sails].valuePerLevel = 0;
@@ -949,10 +1131,8 @@ namespace Orbital.Tests
             Assert.IsTrue(plain.TryGetObject(1, out dead));
             double sunk = 1.12 - dead.orbit.a;
             Assert.Greater(sunk, 0, "nothing holds it up any more");
-            Assert.IsTrue(plain.Clean(0), "cleanup can collect it");
-            Assert.Less(dead.orbit.Periapsis, cfg.reentryRadius);
-            plain.Advance(30);
-            Assert.IsFalse(plain.TryGetObject(1, out _), "collected dead satellite reentered");
+            Assert.IsTrue(plain.Clean(0), "cleanup can destroy it");
+            Assert.IsFalse(plain.TryGetObject(1, out _), "the dead satellite is gone");
 
             var withSail = Make(true);
             withSail.Advance(1.2);
@@ -1584,16 +1764,15 @@ namespace Orbital.Tests
         public void BalanceTargets_AreMet()
         {
             _config = TestConfigs.Default();
-            var dirty = BalanceSimulator.Run(_config, BalanceStrategy.IgnoreCleanup, BalanceSimulator.DefaultCheckpoints);
-            var clean = BalanceSimulator.Run(_config, BalanceStrategy.CleanupEarly, BalanceSimulator.DefaultCheckpoints);
-            var edge = BalanceSimulator.Run(_config, BalanceStrategy.RideTheEdge, BalanceSimulator.DefaultCheckpoints);
-            string report = BalanceSimulator.FormatReport(_config, new[] { dirty, clean, edge }) + BalanceTargets.Evaluate(dirty, clean, edge);
+            var (dirty, cleans, edges) = BalanceTargets.Run(_config);
+            var clean = cleans[0];
+            string report = BalanceSimulator.FormatReport(_config, new[] { dirty, clean, edges[0] }) + BalanceTargets.Evaluate(dirty, cleans, edges);
             Assert.IsTrue(BalanceTargets.EarlyLaunchesRewarding(dirty), report);
             Assert.IsTrue(BalanceTargets.CrowdingVisibleAt5Min(dirty, clean), report);
             Assert.IsTrue(BalanceTargets.DirtyRunawayNear15Min(dirty), report);
             Assert.IsTrue(BalanceTargets.CleanAvoidsRunaway(clean), report);
             Assert.IsTrue(BalanceTargets.CleanOutEarnsLongTerm(dirty, clean), report);
-            Assert.IsTrue(BalanceTargets.EdgeRidingViable(dirty, clean, edge), report);
+            Assert.IsTrue(BalanceTargets.EdgeRidingViable(dirty, cleans, edges), report);
         }
 
         // ------------------------------------------------------------------ pressure, premium, close calls, salvage, rideshare
@@ -1721,7 +1900,7 @@ namespace Orbital.Tests
         [Test]
         public void SalvageContracts_RefundCleanup_AndPayBounties()
         {
-            var cfg = TestConfigs.Default();
+            var cfg = SureShot(TestConfigs.Default());
             int salvage = cfg.FindUpgradeIndex("salvage");
             Assert.GreaterOrEqual(salvage, 0);
             var sim = NewSim(cfg, s =>
@@ -2054,7 +2233,7 @@ namespace Orbital.Tests
         [Test]
         public void Cleanup_TakesWhatIsAboutToHitFirst()
         {
-            var sim = NewSim(TestConfigs.Default(), s =>
+            var sim = NewSim(SureShot(TestConfigs.Default()), s =>
             {
                 for (int i = 0; i < 40; i++)
                     s.objects.Add(new SpaceObject { id = 200 + i, kind = ObjectKind.Fragment, orbit = new OrbitalElements { a = 4.3 + i * 0.01, i = 1, m0 = i }, shell = 1, mass = 100, radius = 0.003, born = -100 });
@@ -2064,7 +2243,7 @@ namespace Orbital.Tests
             Assert.AreEqual(1, sim.Warnings.Count);
             Assert.IsTrue(sim.Clean(1));
             sim.Tick();
-            Assert.IsFalse(sim.CanPullDown(sim.State.objects.Find(o => o.id == 101)), "the one on its way to the satellite, out of 41");
+            Assert.IsFalse(sim.TryGetObject(101, out _), "the one on its way to the satellite, out of 41");
             Assert.AreEqual(0, sim.Warnings.Count);
         }
 

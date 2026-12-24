@@ -61,6 +61,7 @@ namespace Orbital.View
         private OrbitCamera _camera;
         private EffectsView _fx;
         private Kind[] _kinds, _flights;
+        private Kind _gunHunter, _deadGunHunter; // what Hunter Ships look like before Laser Weapons
         private Kind _ascent, _stack, _sideBooster, _returning, _gliding, _shield, _lander;
         private Material _shieldMaterial;
         private Mesh _quad;
@@ -100,6 +101,8 @@ namespace Orbital.View
                 _kinds[ShipIndex((Payload)i, true)] = new Kind(((Payload)i).ToString()) { scale = 1.35f, material = ship, glint = light, glintPixels = 14f };
                 _kinds[ShipIndex((Payload)i, false)] = new Kind("Dead" + (Payload)i) { scale = 1.35f, material = dead };
             }
+            _gunHunter = new Kind("GunHunterShip") { scale = 1.35f, material = ship, glint = light, glintPixels = 14f };
+            _deadGunHunter = new Kind("DeadGunHunterShip") { scale = 1.35f, material = dead };
             _kinds[(int)ObjectKind.Booster] = new Kind("Booster") { scale = 1.1f, material = WorldSpace.Lit(Color.white, 0.4f) };
             _kinds[(int)ObjectKind.UpperStage] = new Kind("UpperStage") { scale = 0.9f, material = WorldSpace.Lit(Color.white, 0.5f) };
             _kinds[(int)ObjectKind.Fairing] = new Kind("Fairing") { scale = 1.2f, material = WorldSpace.Lit(Color.white, 0.35f) };
@@ -116,7 +119,7 @@ namespace Orbital.View
             _gliding = new Kind("BoosterWings") { scale = 1.1f, material = _returning.material };
             _lander = new Kind("CargoLander") { scale = 1.25f,
                 material = WorldSpace.Lit(Color.white, 0.55f, new Color(0.9f, 1.6f, 2.2f)), glint = Glint(new Color(1f, 0.86f, 0.62f), 0.9f), glintPixels = 17f };
-            _flights = new[] { _ascent, _stack, _sideBooster, _returning, _gliding, _lander };
+            _flights = new[] { _ascent, _stack, _sideBooster, _returning, _gliding, _lander, _gunHunter, _deadGunHunter };
             _shieldMaterial = WorldSpace.Bubble(ShieldColor, 0.10f, 2.2f);
             _shield = new Kind(WorldSpace.Sphere) { scale = 1f, material = _shieldMaterial };
         }
@@ -148,6 +151,7 @@ namespace Orbital.View
         private Kind KindOf(SpaceObject o)
         {
             if (o.kind != ObjectKind.Satellite && o.kind != ObjectKind.DeadSatellite) return _kinds[(int)o.kind];
+            if (o.payload == Payload.HunterShip && !_controller.Sim.HasLasers) return o.kind == ObjectKind.Satellite ? _gunHunter : _deadGunHunter;
             if (Payloads.IsShip(o.payload)) return _kinds[ShipIndex(o.payload, o.kind == ObjectKind.Satellite)];
             int look = (LaunchMods.Has(o.mods, LaunchMod.SolarPanels) ? 1 : 0) | (LaunchMods.Has(o.mods, LaunchMod.IonDrive) ? 2 : 0);
             return _kinds[LookIndex(o.kind, look)];

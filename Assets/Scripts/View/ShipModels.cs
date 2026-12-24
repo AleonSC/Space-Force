@@ -13,7 +13,7 @@ namespace Orbital.View
         /// <summary>Where the models are, inside a Resources folder. They are found by name, whatever file they are in.</summary>
         public const string Folder = "Orbital/Models";
 
-        /// <summary>Self light of living ships: their lamps, lens and engines glow green.</summary>
+        /// <summary>Self light of living ships: their lamps and engines glow green.</summary>
         public static readonly Color Glow = new Color(0.35f, 1.5f, 0.8f);
 
         /// <summary>Where the Ground Laser's barrel turns, above the ground, and how far its lens is from there.</summary>

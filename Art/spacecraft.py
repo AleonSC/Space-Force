@@ -148,25 +148,8 @@ def satellite(m, alive, solar, ion):
 
 # ---------------------------------------------------------------------------------------------- cleanup ships
 
-def hunter(m, alive):
-    """A lean hull with swept wings, built round one long laser."""
-    hull, trim, cell, lamp = (WHITE, LIME, CELL, 1.0) if alive else (GREY, SCORCH, DARK, 0.0)
-    seam = shade(hull, 0.35)
-    m.loft([(-0.47, 0.18, 0.13, 0.04), (-0.36, 0.27, 0.20, 0.06), (-0.20, 0.29, 0.22, 0.07, seam), (-0.19, 0.29, 0.22, 0.07),
-            (0.03, 0.27, 0.21, 0.07, trim), (0.055, 0.265, 0.205, 0.07), (0.24, 0.20, 0.16, 0.055, seam), (0.25, 0.195, 0.155, 0.055),
-            (0.40, 0.115, 0.10, 0.035)], hull, sharp=28)
-    # Spine, sensor window, belly radiator
-    m.loft([(-0.44, 0.05, 0.05, 0.012, None, 0.095), (-0.36, 0.085, 0.06, 0.02, None, 0.110), (-0.05, 0.085, 0.05, 0.02, None, 0.115),
-            (0.02, 0.05, 0.02, 0.008, None, 0.105)], trim)
-    m.loft([(0.06, 0.10, 0.035, 0.012, None, 0.095), (0.13, 0.115, 0.035, 0.014, None, 0.086), (0.23, 0.07, 0.02, 0.008, None, 0.074)],
-           GLASS, fine=True)
-    for x in SIDES:
-        m.box((0.022, 0.012, 0.05), PURE, at(x * 0.028, 0.106, 0.135, (8, 0, 0)), 0, glow=0.8 * lamp, fine=True)
-    m.box((0.13, 0.02, 0.26), DARK, at(0, -0.112, -0.18), fine=True)
-    for i in range(6):
-        m.box((0.12, 0.014, 0.010), STEEL, at(0, -0.126, -0.28 + i * 0.04), bevel=0, fine=True)
-
-    # The laser: barrel, cooling rings, muzzle, lens
+def _laser(m, trim, hull, lamp):
+    """The laser of a Hunter Ship: barrel, cooling rings, muzzle, lens."""
     y = -0.015
     barrel = [(0.052, 0.36), (0.052, 0.44)]
     for i in range(4):
@@ -187,6 +170,47 @@ def hunter(m, alive):
                 place, 10, fine=True)
         m.strut((side * 0.105, -0.045, 0.34), (side * 0.04, y, 0.45), 0.012, DARK, 5, fine=True)
 
+
+def _gun(m, trim, hull, lamp):
+    """What it has before Laser Weapons: six barrels that turn, fed from a drum under the nose."""
+    y = -0.015
+    m.lathe([(0, 0.30), (0.075, 0.31), (0.085, 0.34), (0.085, 0.44, trim), (0.085, 0.46), (0.062, 0.49)], DARK, at(0, y, 0) @ FORWARD, 14)
+    if m.far:
+        m.lathe([(0.052, 0.48), (0.052, 0.96), (0, 0.96)], GREY, at(0, y, 0) @ FORWARD, 8)
+    else:
+        for i in range(6):
+            a = math.tau * i / 6
+            m.lathe([(0.0165, 0.47), (0.0165, 0.90), (0.0205, 0.91), (0.0205, 0.96), (0.012, 0.96), (0.012, 0.90)], STEEL,
+                    at(0.038 * math.cos(a), y + 0.038 * math.sin(a), 0) @ FORWARD, 8)
+        m.lathe([(0.014, 0.47), (0.014, 0.88), (0, 0.89)], DARK, at(0, y, 0) @ FORWARD, 6)
+        for z in (0.60, 0.84):  # the clamps that hold them together
+            m.lathe([(0.030, z), (0.064, z + 0.004), (0.064, z + 0.026), (0.030, z + 0.030)], DARK, at(0, y, 0) @ FORWARD, 14)
+    m.tube(0.066, 0.17, GREY, at(0, -0.125, 0.20, (0, 0, 90)), 14, bevel=0.010)  # the drum, its painted band, and the belt to the breech
+    m.tube(0.069, 0.030, trim, at(0, -0.125, 0.20, (0, 0, 90)), 14, fine=True)
+    m.box((0.050, 0.030, 0.17), DARK, at(0, -0.105, 0.31, (-24, 0, 0)), 0.006)
+    m.box((0.036, 0.036, 0.09), DARK, at(0, 0.088, 0.38), 0.008)  # the sight
+    m.ball(0.017, PURE, at(0, 0.090, 0.428), 8, lamp)
+
+
+def hunter(m, alive, gun=False):
+    """A lean hull with swept wings, built round one long laser or gun."""
+    hull, trim, cell, lamp = (WHITE, LIME, CELL, 1.0) if alive else (GREY, SCORCH, DARK, 0.0)
+    seam = shade(hull, 0.35)
+    m.loft([(-0.47, 0.18, 0.13, 0.04), (-0.36, 0.27, 0.20, 0.06), (-0.20, 0.29, 0.22, 0.07, seam), (-0.19, 0.29, 0.22, 0.07),
+            (0.03, 0.27, 0.21, 0.07, trim), (0.055, 0.265, 0.205, 0.07), (0.24, 0.20, 0.16, 0.055, seam), (0.25, 0.195, 0.155, 0.055),
+            (0.40, 0.115, 0.10, 0.035)], hull, sharp=28)
+    # Spine, sensor window, belly radiator
+    m.loft([(-0.44, 0.05, 0.05, 0.012, None, 0.095), (-0.36, 0.085, 0.06, 0.02, None, 0.110), (-0.05, 0.085, 0.05, 0.02, None, 0.115),
+            (0.02, 0.05, 0.02, 0.008, None, 0.105)], trim)
+    m.loft([(0.06, 0.10, 0.035, 0.012, None, 0.095), (0.13, 0.115, 0.035, 0.014, None, 0.086), (0.23, 0.07, 0.02, 0.008, None, 0.074)],
+           GLASS, fine=True)
+    for x in SIDES:
+        m.box((0.022, 0.012, 0.05), PURE, at(x * 0.028, 0.106, 0.135, (8, 0, 0)), 0, glow=0.8 * lamp, fine=True)
+    m.box((0.13, 0.02, 0.26), DARK, at(0, -0.112, -0.18), fine=True)
+    for i in range(6):
+        m.box((0.12, 0.014, 0.010), STEEL, at(0, -0.126, -0.28 + i * 0.04), bevel=0, fine=True)
+
+    (_gun if gun else _laser)(m, trim, hull, lamp)
     for side in SIDES:
         # Swept wing: two rows of cells between a painted front edge and a flap
         short = 0.62 if not alive and side > 0 else 1.0
@@ -738,6 +762,7 @@ def models():
             yield 'Satellite', ('' if alive else 'Dead') + 'Satellite' + str(look), lambda m, a=alive, k=look: satellite(m, a, k & 1, k & 2)
     for alive in (True, False):
         yield 'HunterShip', ('' if alive else 'Dead') + 'HunterShip', lambda m, a=alive: hunter(m, a)
+        yield 'GunHunterShip', ('' if alive else 'Dead') + 'GunHunterShip', lambda m, a=alive: hunter(m, a, True)
         yield 'SweeperShip', ('' if alive else 'Dead') + 'SweeperShip', lambda m, a=alive: sweeper(m, a)
     yield 'Rocket', 'Rocket', rocket
     yield 'Rocket', 'RocketWithBoosters', lambda m: rocket(m, True)

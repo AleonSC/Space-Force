@@ -275,6 +275,8 @@ namespace Orbital.Simulation
                 case UpgradeEffect.SweeperShips:
                 case UpgradeEffect.CleanupEfficiency:
                 case UpgradeEffect.ManualCleanPower:
+                case UpgradeEffect.GunAccuracy:
+                case UpgradeEffect.LaserWeapons:
                 case UpgradeEffect.DodgeChance:
                 case UpgradeEffect.DeorbitChance:
                 case UpgradeEffect.LaunchDebrisReduction:

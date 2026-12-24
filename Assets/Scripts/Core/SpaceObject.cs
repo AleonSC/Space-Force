@@ -37,7 +37,7 @@ namespace Orbital.Core
         public int mods;
         /// <summary>What it is, or was: a satellite, or a cleanup ship. Ships fly, wear out and get hit like satellites.</summary>
         public Payload payload;
-        /// <summary>Hunter Ships: when the laser can fire again.</summary>
+        /// <summary>Hunter Ships: when the gun can fire again.</summary>
         public double readyAt;
         /// <summary>Ships: the auto-launcher has sent a new one to take its place.</summary>
         public bool replaced;

@@ -352,15 +352,25 @@ namespace Orbital.Simulation
 
         public bool IsUpgradeMaxed(int index) => State.upgrades[index].level >= Config.upgrades[index].maxLevel;
 
-        public bool CanAffordUpgrade(int index) => !IsUpgradeMaxed(index) && State.money >= GetUpgradeCost(index);
+        /// <summary>False until the upgrade it builds on is far enough. What a save already owns stays unlocked.</summary>
+        public bool IsUpgradeUnlocked(int index)
+        {
+            var def = Config.upgrades[index];
+            if (string.IsNullOrEmpty(def.requires) || State.upgrades[index].level > 0) return true;
+            int needed = Config.FindUpgradeIndex(def.requires);
+            return needed < 0 || State.upgrades[needed].level >= def.requiredLevel;
+        }
+
+        public bool CanAffordUpgrade(int index) => !IsUpgradeMaxed(index) && IsUpgradeUnlocked(index) && State.money >= GetUpgradeCost(index);
 
         public bool CanLaunch(int shell) => State.launchCooldown <= 0 && State.money >= GetLaunchCost(shell);
 
         public bool CanClean(int shell) =>
             ValidShell(shell) && State.cleanCooldown <= 0 && GetDebris(shell) >= 1 && State.money >= GetCleanCost(shell);
 
-        /// <summary>Money spent per manual Clean of <paramref name="shell"/> (after the Salvage Contracts refund).</summary>
-        public double GetCleanCost(int shell) => Config.shells[shell].cleanCost * (1 - Mods.salvageRefund);
+        /// <summary>Money spent on ammunition per manual Clean of <paramref name="shell"/> (after the Salvage Contracts refund).
+        /// Lasers need none.</summary>
+        public double GetCleanCost(int shell) => HasLasers ? 0 : Config.shells[shell].cleanCost * (1 - Mods.salvageRefund);
 
         /// <summary>Small debris per second that Sweeper Ships and the Ground Laser remove in <paramref name="shell"/> now (no
         /// more than there is).</summary>
@@ -373,7 +383,8 @@ namespace Orbital.Simulation
         /// <summary>The Ground Laser has debris to shoot at in <paramref name="shell"/>, but no money.</summary>
         public bool IsCleanupUnpaid(int shell) => shell == LaserBand && GetLaserRate() <= 0 && PotentialLaserRate() > 0 && GetUntrackedDebris(shell) >= 1;
 
-        public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier;
+        /// <summary>Small debris one Clean destroys: the rounds that hit.</summary>
+        public double GetManualCleanAmount() => Config.manualCleanAmount * Mods.manualCleanMultiplier * HitChance;
 
         /// <summary>Small debris per second a held Clean sweeps (same throughput as one Clean per cooldown).</summary>
         public double GetSweepRate() => GetManualCleanAmount() / Config.manualCleanCooldown;
@@ -381,7 +392,7 @@ namespace Orbital.Simulation
         /// <summary>Money per second a held Clean costs in <paramref name="shell"/> while there is debris to sweep.</summary>
         public double GetSweepCostRate(int shell) => GetCleanCost(shell) / Config.manualCleanCooldown;
 
-        public bool CanSweep(int shell) => ValidShell(shell) && GetDebris(shell) >= 1 && State.money > 0;
+        public bool CanSweep(int shell) => ValidShell(shell) && GetDebris(shell) >= 1 && (HasLasers || State.money > 0);
 
         /// <summary>Cleanup upgrades stay hidden until debris has become a problem once.</summary>
         public bool IsUpgradeRevealed(int index) =>
@@ -415,17 +426,17 @@ namespace Orbital.Simulation
         }
 
         /// <summary>
-        /// Manual clean: costs <see cref="GetCleanCost"/>, sweeps a burst of small debris from a shell and pushes one tracked debris object into a
-        /// decaying orbit, then goes on cooldown.
+        /// Manual clean: costs <see cref="GetCleanCost"/>, fires a burst at the small debris of a shell and one shot at a tracked
+        /// debris object, then goes on cooldown.
         /// </summary>
         public bool Clean(int shell)
         {
             if (!ValidShell(shell) || !CanClean(shell)) return false;
             State.money -= GetCleanCost(shell);
             double removed = RemoveUntracked(shell, GetManualCleanAmount());
-            if (DeorbitTrackedDebris(shell)) removed += 1;
+            if (ShootLargeDebris(shell)) removed += 1;
             State.cleanCooldown = Config.manualCleanCooldown;
-            Push(SimEventType.ManualClean, shell, removed);
+            Push(SimEventType.ManualClean, shell, removed, Config.manualCleanCooldown * GetSweepRounds() * (1 - HitChance));
             return true;
         }
 
@@ -556,16 +567,16 @@ namespace Orbital.Simulation
 
         // ------------------------------------------------------------------ internals
 
-        private double _sweptPending, _sweepEventTimer;
+        private double _sweptPending, _missedPending, _sweepEventTimer;
 
         /// <summary>
-        /// Held Clean: sweeps small debris from the selected shell and, every cooldown's worth of sweeping, pushes
-        /// one tracked object into reentry. Paid per second as far as the money goes; free when there is nothing to sweep.
+        /// Held Clean: the guns sweep small debris from the selected shell and, every cooldown's worth of sweeping, take
+        /// one shot at a tracked object. Paid per second as far as the money goes; free when there is nothing to sweep.
         /// </summary>
         private void TickSweep(double dt)
         {
             int s = State.selectedShell;
-            if (!State.sweeping || !ValidShell(s) || GetDebris(s) < 1 || State.money <= 0)
+            if (!State.sweeping || !CanSweep(s))
             {
                 FlushSweepEvent(s);
                 return;
@@ -578,17 +589,18 @@ namespace Orbital.Simulation
             if (State.sweepProgress >= 1)
             {
                 State.sweepProgress -= 1;
-                if (DeorbitTrackedDebris(s)) removed += 1;
+                if (ShootLargeDebris(s)) removed += 1;
             }
             _sweptPending += removed;
+            _missedPending += GetSweepRounds() * (1 - HitChance) * dt * frac;
             _sweepEventTimer += dt;
             if (_sweepEventTimer >= 0.5) FlushSweepEvent(s);
         }
 
         private void FlushSweepEvent(int shell)
         {
-            if (_sweptPending > 0 && ValidShell(shell)) Push(SimEventType.ManualClean, shell, _sweptPending);
-            _sweptPending = 0;
+            if (_sweptPending > 0 && ValidShell(shell)) Push(SimEventType.ManualClean, shell, _sweptPending, _missedPending);
+            _sweptPending = _missedPending = 0;
             _sweepEventTimer = 0;
         }
 
