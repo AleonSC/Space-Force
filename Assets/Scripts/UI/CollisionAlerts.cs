@@ -16,7 +16,8 @@ namespace Orbital.UI
     public sealed class CollisionAlerts
     {
         private const int MaxCards = 3, MaxMarks = 6;
-        private const float Width = 600f, Height = 52f, Step = Height + 6f;
+        private const float Height = 52f, Step = Height + 6f;
+        private static float Width => ScreenLayout.Compact ? 508f : 600f;
         private const float RefreshInterval = 0.1f, OutcomeTime = 1.6f;
         /// <summary>Seconds left from which it is urgent.</summary>
         private const float Urgent = 6f;
@@ -197,7 +198,8 @@ namespace Orbital.UI
 
         private sealed class Card
         {
-            private const float ButtonWidth = 104f, ButtonGap = 5f;
+            private const float ButtonGap = 5f;
+            private static float ButtonWidth => ScreenLayout.Compact ? 86f : 104f;
 
             /// <summary>Ids of the two objects.</summary>
             public int Satellite { get; private set; }
@@ -302,7 +304,7 @@ namespace Orbital.UI
                 var about = _about.Begin().Append(HoverInfo.KindName(w.threat));
                 // Collision Avoidance takes them in this order, one each time it is ready.
                 double rate = sim.Mods.autoDodgesPerMinute, wait = rate > 0 ? sim.AutoDodgeWait + place * 60 / rate : double.MaxValue;
-                if (wait < left && sim.CanDodge(o)) about.Append("  <color=#4FD8FF>auto-dodge ").AppendInt((long)System.Math.Ceiling(wait)).Append("s</color>");
+                if (wait < left && sim.CanDodge(o)) about.Append("  <color=#4FD8FF>").Append(ScreenLayout.Compact ? "auto " : "auto-dodge ").AppendInt((long)System.Math.Ceiling(wait)).Append("s</color>");
                 _about.Commit();
 
                 bool canDodge = sim.CanDodge(o);

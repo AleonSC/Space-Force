@@ -21,6 +21,8 @@ namespace Orbital.UI
         private readonly Meter _progress;
         private readonly RectTransform _strip;
         private float _timer, _punch;
+        private int _named = -1; // the goal that _name is of
+        private string _name;
 
         /// <summary>Fills <paramref name="strip"/>: a line of text over a progress bar.</summary>
         public MilestoneTracker(RectTransform strip, GameController controller, Banner banner)
@@ -56,7 +58,7 @@ namespace Orbital.UI
                 {
                     if (Milestones.IsMarked(sim.State.milestones, i) || !Milestones.IsReached(sim, i)) continue;
                     sim.State.milestones |= 1 << i;
-                    _banner.Show("MILESTONE", Milestones.All[i].title, UIFactory.Gold, Icon.Star, Sfx.Milestone);
+                    _banner.Show("MILESTONE", Wording.For(Milestones.All[i].title), UIFactory.Gold, Icon.Star, Sfx.Milestone);
                     _punch = 1f;
                 }
                 Refresh();
@@ -79,7 +81,8 @@ namespace Orbital.UI
             {
                 var m = Milestones.All[next];
                 double p = System.Math.Min(m.progress(sim), m.target);
-                g.Append(m.goal).Append("  <color=#FFD27A>");
+                if (_named != next) { _named = next; _name = Wording.For(m.goal); }
+                g.Append(_name).Append("  <color=#FFD27A>");
                 if (m.target >= 1000) g.AppendNumber(p).Append('/').AppendNumber(m.target);
                 else g.AppendInt((long)p).Append('/').AppendInt((long)m.target);
                 g.Append("</color>");

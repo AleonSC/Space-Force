@@ -237,7 +237,8 @@ namespace Orbital.UI
                     _scratch.Add(o.id);
                 }
 
-            bool hold = _ids.Count > 0 && RectTransformUtility.RectangleContainsScreenPoint(_viewport, GameInput.MousePosition, null);
+            bool pointed = TouchInput.Active ? TouchInput.Down : RectTransformUtility.RectangleContainsScreenPoint(_viewport, GameInput.MousePosition, null);
+            bool hold = _ids.Count > 0 && pointed;
             if (hold)
             {
                 // New ones go on top, and the scroll moves with them so the rows under the pointer stay put.

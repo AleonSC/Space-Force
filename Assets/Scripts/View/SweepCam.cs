@@ -199,7 +199,7 @@ namespace Orbital.View
             ReleasePicture();
             // The camera only works in HDR (which bloom needs) if its target does.
             var format = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf) ? RenderTextureFormat.ARGBHalf : RenderTextureFormat.Default;
-            _picture = new RenderTexture(width, height, 24, format) { name = "SweepPicture", antiAliasing = 4, filterMode = FilterMode.Bilinear };
+            _picture = new RenderTexture(width, height, 24, format) { name = "SweepPicture", antiAliasing = QualitySettings.antiAliasing >= 4 ? 4 : 2, filterMode = FilterMode.Bilinear };
             _camera.targetTexture = _picture;
         }
 

@@ -14,7 +14,9 @@ namespace Orbital.UI
     /// </summary>
     public sealed class ShellStatsRow
     {
-        public const float Height = 222f, Gap = 12f;
+        /// <summary>Phones get a tighter card, so that nearly two show at once.</summary>
+        public static float Height => ScreenLayout.Compact ? 184f : 222f;
+        public static float Gap => ScreenLayout.Compact ? 8f : 12f;
 
         private readonly int _shell;
         private readonly Image _background, _statusBg, _accent, _wash, _border, _glow, _targetIcon, _autoIcon;
@@ -38,44 +40,45 @@ namespace Orbital.UI
             UIFactory.Place(_accent.rectTransform, 0, 16, 4, Height - 24);
             _border = UIFactory.Border(_background, UIFactory.LineColor);
 
+            bool small = ScreenLayout.Compact;
             const float left = 18;
             float inner = width - left - 14;
             _name = new BufferedText(UIFactory.Display("Name", t, 27, Color.white, TextAlignmentOptions.MidlineLeft));
-            UIFactory.Place(_name.Target.rectTransform, left, 8, 140, 36);
+            UIFactory.Place(_name.Target.rectTransform, left, small ? 3 : 8, 140, 36);
             _targetIcon = UIFactory.Glyph("Target", t, Icon.Target, UIFactory.Cyan);
-            UIFactory.Place(_targetIcon.rectTransform, left + 104, 16, 20, 20);
+            UIFactory.Place(_targetIcon.rectTransform, left + 104, small ? 11 : 16, 20, 20);
             _autoIcon = UIFactory.Glyph("AutoTarget", t, Icon.Auto, UIFactory.Green);
-            UIFactory.Place(_autoIcon.rectTransform, left + 127, 18, 16, 16);
+            UIFactory.Place(_autoIcon.rectTransform, left + 127, small ? 13 : 18, 16, 16);
 
             _statusBg = UIFactory.Panel("StatusChip", t, UIFactory.Clear, UITheme.Pill);
-            UIFactory.Place(_statusBg.rectTransform, width - 14 - 100, 16, 100, 21);
+            UIFactory.Place(_statusBg.rectTransform, width - 14 - 100, small ? 11 : 16, 100, 21);
             _status = new BufferedText(UIFactory.Display("Status", _statusBg.transform, 11.5f, UIFactory.Green, TextAlignmentOptions.Center));
             UIFactory.Stretch(_status.Target.rectTransform);
 
-            _sats = Stat(t, Icon.Satellite, "Satellites", left, 52, UIFactory.TextColor);
-            _income = Stat(t, Icon.Coin, "Income", left, 78, UIFactory.Green);
-            _debris = Stat(t, Icon.Debris, "Debris", left, 104, UIFactory.TextColor);
+            _sats = Stat(t, Icon.Satellite, "Satellites", left, small ? 40 : 52, UIFactory.TextColor);
+            _income = Stat(t, Icon.Coin, "Income", left, small ? 62 : 78, UIFactory.Green);
+            _debris = Stat(t, Icon.Debris, "Debris", left, small ? 84 : 104, UIFactory.TextColor);
 
             _pressure = new Gauge("Pressure", t, 17);
-            UIFactory.Place(_pressure.Root, width - 14 - 66, 48, 66, 66);
+            UIFactory.Place(_pressure.Root, width - 14 - (small ? 61 : 66), small ? 36 : 48, small ? 56 : 66, small ? 56 : 66);
             var pl = UIFactory.Text("PressureLabel", t, 11.5f, UIFactory.LabelColor, TextAlignmentOptions.Top, "Cascade");
-            UIFactory.Place(pl.rectTransform, width - 14 - 74, 116, 82, 16);
+            UIFactory.Place(pl.rectTransform, width - 14 - 74, small ? 92 : 116, 82, 16);
 
             var riskLabel = UIFactory.Text("RiskLabel", t, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.TopLeft, "Satellite risk");
-            UIFactory.Place(riskLabel.rectTransform, left, 137, 100, 16);
+            UIFactory.Place(riskLabel.rectTransform, left, small ? 111 : 137, 100, 16);
             _riskText = new BufferedText(UIFactory.Text("Risk", t, 12.5f, UIFactory.LabelColor, TextAlignmentOptions.TopRight));
-            UIFactory.Place(_riskText.Target.rectTransform, width - 14 - 206, 137, 206, 16);
+            UIFactory.Place(_riskText.Target.rectTransform, width - 14 - 206, small ? 111 : 137, 206, 16);
             _risk = new Meter("RiskBar", t, UIFactory.Green);
-            UIFactory.Place(_risk.Track, left, 157, inner, 7);
+            UIFactory.Place(_risk.Track, left, small ? 130 : 157, inner, 7);
             // Hot zone: from the gold line the band pays a premium, rising to the full premium at the red line.
             var cfg = controller.Config;
             Marker(_risk.Track, "HotLine", (float)cfg.hotRiskStart, UIFactory.Gold);
             Marker(_risk.Track, "DangerLine", (float)cfg.hotRiskFull, UIFactory.Red);
 
             _launch = new BufferedText(UIFactory.Text("Launch", t, 14, UIFactory.DimTextColor));
-            UIFactory.Place(_launch.Target.rectTransform, left, 173, inner, 20);
+            UIFactory.Place(_launch.Target.rectTransform, left, small ? 141 : 173, inner, 20);
             _calls = new BufferedText(UIFactory.Text("NearMisses", t, 12.5f, UIFactory.LabelColor));
-            UIFactory.Place(_calls.Target.rectTransform, left, 194, inner, 18);
+            UIFactory.Place(_calls.Target.rectTransform, left, small ? 160 : 194, inner, 18);
         }
 
         private static void Marker(RectTransform bar, string name, float at, Color color)
@@ -103,7 +106,8 @@ namespace Orbital.UI
             double risk = sim.GetRisk(_shell);
             bool selected = sim.State.selectedShell == _shell;
 
-            _name.Begin().Append("<b>").Append(cfg.name).Append("</b> <size=13><color=#8AA0C0>[").AppendInt(_shell + 1).Append("]</color></size>");
+            var name = _name.Begin().Append("<b>").Append(cfg.name).Append("</b>");
+            if (!ScreenLayout.Touch) name.Append(" <size=13><color=#8AA0C0>[").AppendInt(_shell + 1).Append("]</color></size>");
             _name.Commit();
             if (_targetIcon.enabled != selected) _targetIcon.enabled = selected;
             bool auto = sim.AutoLaunchActive && sim.State.autoLaunchShell == _shell;

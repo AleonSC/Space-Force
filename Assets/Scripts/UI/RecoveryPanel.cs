@@ -191,7 +191,7 @@ namespace Orbital.UI
             }
             var pick = _controller.RecoveryPlan;
             var s = _sendLabel.Begin();
-            if (state.money >= pick.cost) s.Append("<b>SEND SHIP</b>  <size=14>[Enter]</size>");
+            if (state.money >= pick.cost) s.Append("<b>SEND SHIP</b>").Append(ScreenLayout.Touch ? "" : "  <size=14>[Enter]</size>");
             else s.Append("<b>SEND SHIP</b>  <size=14><color=#FFE3D6>needs $").AppendNumber(pick.cost).Append("</color></size>");
             _sendLabel.Commit();
         }
