@@ -1,6 +1,6 @@
 # Orbital: Launch & Debris
 
-Unity 6.7 LTS incremental game (C#, built-in render pipeline). Planet, sky, icons, panels and sounds are all generated in code; the only imported assets are two open-licence fonts.
+Unity 6.7 LTS incremental game (C#, built-in render pipeline). Planet, sky, icons, panels and sounds are all generated in code; the only imported assets are two open-licence fonts and the music.
 Launch satellites for income. Every launch leaves hardware in orbit, and debris collisions can cascade (Kessler syndrome).
 The world is 3D with real orbital mechanics: every tracked object flies its own Kepler orbit.
 
@@ -21,13 +21,14 @@ Controls:
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
 - **M** (or MINING): asteroid mining. Shows the asteroid (**Tab** for the next one) and two ready-made flights to it, the cheapest and the fastest (**N** swaps). **Enter** (or SEND SHIP) sends the ship. It waits for its launch window, flies there, loads ore and lands with the money; the panel follows it all the way.
 - **B** (or MOON): the Moon base. Pick a building (**Tab** for the next one) and a flight, the cheapest or the fastest (**N** swaps). **Enter** (or BUILD) sends the cargo ship; **W** follows it down to its landing. Zoom out to see the whole way there.
-- **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
+- **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save), Quit and the music volume. The game is paused while it is open.
 - **Date** (top bar): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
-- **V**: mute or unmute sound (remembered).
+- **V**: mute or unmute all sound, music included (remembered).
 - **Middle-drag**: orbit the camera freely, in any direction and over the poles, in every view (planet, Moon, close-up). It can start anywhere, even on top of a panel. A left or right drag beside the panels does the same, but keeps the close-up's horizon level. **Scroll**: zoom. **R**: reset the view.
 
 ### Feedback
-- **Sound**: every sound is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites and ships chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
+- **Music**: the files in `Assets/Resources/Orbital/Music` are the playlist (`MusicPlayer`). To use your own, delete the three there and drop yours in (.mp3, .ogg or .wav); there is nothing else to change. They play in order of file name; a single file loops. Three original ambient tracks are included.
+- **Sound**: every sound effect is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites and ships chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
 - **Popups**: `+$x/s` where a satellite starts earning, `-$x/s` where one is lost, `+$x` for an asteroid, `-N debris` while sweeping, and `-$cost` beside the money counter for each spend.
 - **Sweep window** (`SweepCam`, `SweepWindow`): opens while you sweep, with a second camera beside the debris being hit, at its real place in orbit. The beam locks on, burns through and breaks the piece up; then it cuts to the next one, in slow motion at every game speed. Smaller pieces around it are shot as fast as the sweep removes them (at most a few at once), and large objects are pushed down instead of destroyed. The models are stand-ins: the simulation only counts small debris. Below the picture: pieces cleared, rate, price, and progress to the next large object.
 - **Money counter**: rolls towards the real figure, punches on income, flashes red on spends. A launch you can't afford shakes the button.
@@ -56,12 +57,12 @@ Assets/Scripts/
   Simulation/  Milestones, SimulationService (+ .World: objects, launches, conjunctions, flux, breakups; + .Ascent: the climb in slow motion, the booster's return; + .Recovery: asteroids,
                mining missions; + .Moon: cargo flights and the Moon base; + .Modules: satellite modules, lifespan drain; + .Ships: Hunter and Sweeper Ships, Ground Laser), Modifiers,
                BalanceSimulator, BalanceTargets
-  View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced; + ShipModels), GroundLaserView, DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
+  View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced; + ShipModels), GroundLaserView, DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound), MusicPlayer,
                SweepCam (the sweep window's camera), SweepModels (detailed junk),
                LaunchPreview, RecoveryPreview, AsteroidView, MoonView (+ MoonSurface, MoonBaseModels), MoonFlightView, Trajectory, WorldSpace, ViewColors
   UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, Drawer (panels that slide off their edge), Tip (tooltips), PayloadPicker, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, MoonPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
                FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings), SweepWindow (the lasers up close)
-  Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space)
+  Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space), MusicImporter (streams files dropped into the music folder)
   Tests/       PhysicsTests, SimulationTests, SaveSystemTests, GameCalendarTests (EditMode)
 ```
 The simulation is authoritative and deterministic. Views only read `State.objects`, `State.launches` and events, and propagate orbits to a smooth render time. Commands go through `GameController`.

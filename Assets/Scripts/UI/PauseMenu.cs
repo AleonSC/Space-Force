@@ -7,7 +7,7 @@ using UnityEngine.UI;
 namespace Orbital.UI
 {
     /// <summary>
-    /// Esc / menu overlay: Resume, New Game (asks for a second click, since it wipes the save) and Quit.
+    /// Esc / menu overlay: Resume, New Game (asks for a second click, since it wipes the save), Quit and the music volume.
     /// The simulation is paused and the scene goes out of focus while it is open.
     /// </summary>
     public sealed class PauseMenu
@@ -37,7 +37,7 @@ namespace Orbital.UI
 
             var glass = UIFactory.Glass("Panel", dim.transform);
             UIFactory.Glow(glass, UIFactory.Alpha(UIFactory.Cyan, 0.35f), UITheme.Cut.Large);
-            _panel = UIFactory.Pin(glass.rectTransform, new Vector2(0.5f, 0.5f), 0, 0, Width, 404);
+            _panel = UIFactory.Pin(glass.rectTransform, new Vector2(0.5f, 0.5f), 0, 0, Width, 448);
 
             var kicker = UIFactory.Label("Kicker", _panel, "ORBITAL", 13);
             kicker.alignment = TextAlignmentOptions.Top;
@@ -54,8 +54,10 @@ namespace Orbital.UI
             _newGameLabel = AddButton("New Game", 208, NewGameColor, UIFactory.Red, OnNewGame, out _newGameBg);
             AddButton("Quit", 280, UIFactory.RowColor, UIFactory.StrongLineColor, Quit, out _);
 
+            AddMusicSlider(350);
+
             var hint = UIFactory.Text("Hint", _panel, 14, UIFactory.LabelColor, TextAlignmentOptions.Center, "[Esc] to resume  ·  [H] hides the panels  ·  saves by itself");
-            UIFactory.Place(hint.rectTransform, 0, 354, Width, 26);
+            UIFactory.Place(hint.rectTransform, 0, 398, Width, 26);
 
             _root.SetActive(false);
         }
@@ -68,6 +70,35 @@ namespace Orbital.UI
             var t = UIFactory.Display("Label", bg.transform, 20, Color.white, TextAlignmentOptions.Center, label);
             UIFactory.Stretch(t.rectTransform, 4, 4, 4, 4);
             return t;
+        }
+
+        private void AddMusicSlider(float y)
+        {
+            const float height = 32f, left = 130f, width = 200f;
+            var label = UIFactory.Label("Music", _panel, "MUSIC", 13);
+            label.alignment = TextAlignmentOptions.Left;
+            UIFactory.Place(label.rectTransform, 60, y, left - 60, height);
+            var percent = UIFactory.Text("Percent", _panel, 15, UIFactory.DimTextColor, TextAlignmentOptions.Right);
+            UIFactory.Place(percent.rectTransform, left + width, y, Width - 60 - left - width, height);
+
+            // The whole row takes clicks, not just the thin bar.
+            var area = UIFactory.Panel("Volume", _panel, UIFactory.Clear, null, true);
+            UIFactory.Place(area.rectTransform, left, y, width, height);
+            var track = UIFactory.Panel("Track", area.transform, UIFactory.TrackColor, UITheme.Pill);
+            UIFactory.Stretch(track.rectTransform, 0, 12, 0, 12);
+            var fill = UIFactory.Panel("Fill", track.transform, UIFactory.Cyan, UITheme.Pill);
+            UIFactory.Stretch(fill.rectTransform);
+
+            var slider = area.gameObject.AddComponent<Slider>();
+            slider.transition = Selectable.Transition.None;
+            var nav = slider.navigation;
+            nav.mode = Navigation.Mode.None; // as for the buttons: keys belong to the game
+            slider.navigation = nav;
+            slider.fillRect = fill.rectTransform;
+            void Show(float v) => percent.text = Mathf.RoundToInt(v * 100f) + "%";
+            slider.value = MusicPlayer.Volume;
+            Show(slider.value);
+            slider.onValueChanged.AddListener(v => { MusicPlayer.Volume = v; Show(v); });
         }
 
         public void Open()

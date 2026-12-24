@@ -60,6 +60,7 @@ namespace Orbital.Core
             OrbitTracks.Create(world.transform, controller, camera);
             TrailsView.Create(world.transform, controller, camera);
             GameAudio.Create(world.transform, controller, camera.Camera);
+            MusicPlayer.Create();
 
             UIController.Create(root.transform, controller, camera, fx.SweepCam);
         }
