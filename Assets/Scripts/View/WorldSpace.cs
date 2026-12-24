@@ -13,6 +13,10 @@ namespace Orbital.View
         /// <summary>Simulation frame (x, y, z-north) to Unity (x, y-up, z). Earth radius = 1 world unit.</summary>
         public static Vector3 ToUnity(in Vec3d p) => new Vector3((float)p.x, (float)p.z, (float)p.y);
 
+        /// <summary>Layers (by number: the project names none) of what the sweep window's camera shows besides its own stage
+        /// (the globe and the sky), and of that stage, which the main camera must not show.</summary>
+        public const int BackdropLayer = 29, StageLayer = 30;
+
         private static readonly System.Collections.Generic.Dictionary<string, Shader> Shaders = new System.Collections.Generic.Dictionary<string, Shader>();
         private static Mesh _cube, _sphere, _cylinder, _quad;
         private static Material _line;
@@ -154,6 +158,13 @@ namespace Orbital.View
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = false;
             return go.transform;
+        }
+
+        /// <summary>Puts an object and all its children on a layer.</summary>
+        public static void SetLayer(Transform root, int layer)
+        {
+            root.gameObject.layer = layer;
+            foreach (Transform child in root) SetLayer(child, layer);
         }
 
         /// <summary>Stable pseudo-random [0,1) from an integer (for per-object spin, colour jitter).</summary>

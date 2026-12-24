@@ -176,7 +176,7 @@ namespace Orbital.View
         private void Heartbeat(Orbital.Simulation.SimulationService sim)
         {
             float danger = ViewColors.MaxDangerLevel(sim, out _);
-            if (danger < 0.5f || _controller.Paused) { _heartTimer = 0f; return; }
+            if (danger < 0.5f || _controller.TimeScale <= 0f) { _heartTimer = 0f; return; }
             _heartTimer -= Time.unscaledDeltaTime;
             if (_heartTimer > 0f) return;
             float k = Mathf.InverseLerp(0.5f, 1f, danger);

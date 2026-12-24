@@ -7,7 +7,7 @@ namespace Orbital.UI
     {
         Rocket, Satellite, Debris, Orbit, Camera, Asteroid, Menu, Coin, Shield, Sweep, Auto, Target, Radar, Warning,
         Lost, Booster, Disposal, Parachute, Rideshare, Clock, Thruster, Formation, List, Laser, Hunter, Tug, Recycle, Gauge, Star, Check, Solar, Chevron,
-        Moon, Ice, Sweeper
+        Moon, Ice, Pause, Sweeper
     }
 
     /// <summary>The interface's line icons, drawn once at runtime from distance fields (no image files).</summary>
@@ -64,6 +64,7 @@ namespace Orbital.UI
                 }
                 case Icon.Chevron: return Min(Line(p, -0.3f, 0.68f, 0.38f, 0f, 0.13f), Line(p, 0.38f, 0f, -0.3f, -0.68f, 0.13f));
                 case Icon.Menu: return Min(Line(p, -0.6f, 0.45f, 0.6f, 0.45f), Line(p, -0.6f, 0f, 0.6f, 0f), Line(p, -0.6f, -0.45f, 0.6f, -0.45f));
+                case Icon.Pause: return Min(Line(p, -0.34f, 0.5f, -0.34f, -0.5f, 0.17f), Line(p, 0.34f, 0.5f, 0.34f, -0.5f, 0.17f));
                 case Icon.Coin:
                     return Min(Circle(p, 0f, 0f, 0.8f), Arc(p, 0f, 0.17f, 0.2f, -20f, 270f), Arc(p, 0f, -0.17f, 0.2f, 160f, 450f), Line(p, 0f, 0.36f, 0f, 0.55f), Line(p, 0f, -0.36f, 0f, -0.55f));
                 case Icon.Shield:

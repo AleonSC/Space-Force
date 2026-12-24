@@ -239,6 +239,9 @@ namespace Orbital.View
             return _kinds[LookIndex(o.kind, look)];
         }
 
+        /// <summary>The model an object is drawn with.</summary>
+        public Mesh ModelOf(SpaceObject o) => KindOf(o).mesh;
+
         private void AddShield(Vector3 p, float size, float distance) =>
             _shield.Add(Matrix4x4.TRS(p, Quaternion.identity, Vector3.one * Mathf.Max(size * ShieldScale, distance * _camera.PixelAngle * ShieldMinPixels)));
 
@@ -315,7 +318,7 @@ namespace Orbital.View
             foreach (var kind in _kinds) if (kind != null) kind.count = 0;
             _ascent.count = _stack.count = _sideBooster.count = _returning.count = _gliding.count = _shield.count = _lander.count = 0;
 
-            _exhaustTimer += Time.deltaTime;
+            _exhaustTimer += Time.deltaTime * _controller.EffectSpeed;
             bool emit = _exhaustTimer >= 0.03f;
             if (emit) _exhaustTimer = 0;
 
@@ -411,7 +414,7 @@ namespace Orbital.View
             p += up * Mathf.Max(0f, feet - height);
             _lander.Add(Matrix4x4.TRS(p, Quaternion.FromToRotation(Vector3.up, nose), Vector3.one * (size * _lander.scale)));
             if (!emit || !path.IsBurning(t)) return;
-            Vector3 along = WorldSpace.ToUnity(drift) * _controller.TimeScale; // the Moon takes its dust along
+            Vector3 along = WorldSpace.ToUnity(drift) * EffectsView.WorldSpeed(_controller); // the Moon takes its dust along
             _fx.Exhaust(p - nose * (size * 0.45f), -nose, size * 0.55f, along, false);
             if (height < feet * 1.5f) _fx.MoonDust(p - up * feet, up, size, along);
         }

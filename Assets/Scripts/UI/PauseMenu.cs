@@ -74,7 +74,7 @@ namespace Orbital.UI
         {
             _root.SetActive(true);
             _root.transform.SetAsLastSibling(); // above the HUD
-            _controller.Paused = true;
+            _controller.MenuOpen = true;
             _shown = 0f;
             Animate();
             if (PostFx.Current != null) PostFx.Current.DefocusTarget = 1f;
@@ -84,7 +84,7 @@ namespace Orbital.UI
         public void Close()
         {
             _root.SetActive(false);
-            _controller.Paused = false;
+            _controller.MenuOpen = false;
             if (PostFx.Current != null) PostFx.Current.DefocusTarget = 0f;
         }
 
@@ -121,7 +121,7 @@ namespace Orbital.UI
                 _newGameBg.color = UIFactory.Hex(0xB83434);
                 return;
             }
-            _controller.Paused = false;
+            _controller.MenuOpen = false;
             _controller.NewGame(); // destroys this UI and builds a new one
         }
 

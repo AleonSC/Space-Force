@@ -11,10 +11,11 @@ The world is 3D with real orbital mechanics: every tracked object flies its own 
 Controls:
 - **H**: slide every panel off its edge for a clear view, or bring them all back. Click a panel's tab to move just that one. Remembered between sessions.
 - **Space**: Launch. Hold it (or hold the button) to preview the flight; release to launch, Esc or drag off to cancel.
-- **C** (hold, or hold the SWEEP button): sweep small debris from the selected band, paid per second; every 2 s of sweeping also pushes one tracked object into reentry. **1–3**: select the band. **P**: cycle the orbit plane. **A** (or the AUTO button): switch the auto-launcher on/off once unlocked. **Shift+A** (or the band button beside it): choose the band it launches to.
+- **C** (hold, or hold the SWEEP button): sweep small debris from the selected band, paid per second; every 2 s of sweeping also pushes one tracked object into reentry. A window shows the lasers at work up close (see *Feedback*). **1–3**: select the band. **P**: cycle the orbit plane. **A** (or the AUTO button): switch the auto-launcher on/off once unlocked. **Shift+A** (or the band button beside it): choose the band it launches to.
 - **L** (or the strip above LAUNCH, once a ship is unlocked): what the next launch carries, a satellite, a Hunter Ship or a Sweeper Ship (see *Cleanup ships*).
-- **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, scroll to zoom, F or Esc to go back. During the climb a telemetry panel (bottom right) shows time, altitude, speed and g-force; after it, the orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
-- **T** (or the speed button): game speed x1, x2, x4, x8.
+- **F** (or the LAUNCH CAM button): close-up camera that chases the newest launch from the pad to orbit, then stays on the new satellite. Drag to circle it, or middle-drag to orbit it freely; scroll to zoom, F or Esc to go back. During the climb a telemetry panel (bottom right) shows time, altitude, speed and g-force; after it, the orbit and live checks: vis-viva energy match, energy drift (zero unless drag), and an independent RK4 integration compared against the Kepler propagation.
+- **Z** (or the pause button in the top bar): stop the clock, and go on. While it is stopped you can still look around, plan, buy, launch and dodge; what you order plays out when time runs again. Only sweeping has to wait.
+- **T** (or the speed buttons): game speed ½x, 1x, 2x, 4x, 8x. **Shift+T** goes back a step. Picking a speed also ends a pause.
 - **S** (or TRACKER): satellite tracker, in place of the upgrades panel. Lists every cleanup ship and working satellite with the lifespan it has left, and fits or switches its modules (see *Satellite modules*). Click a satellite to watch it up close; click it again (or Esc) to go back.
 - **D**: dodge the collision that comes first (see *Collision warnings*). Click a warning to watch its satellite.
 - **O** (or ORBITS): draw the orbit path of every satellite in the selected band. The launch cam always shows its target's orbit.
@@ -23,11 +24,12 @@ Controls:
 - **Esc** (or MENU): pause menu with Resume, New Game (click twice; it deletes the save) and Quit. The game is paused while it is open.
 - **Date** (top bar): an in-game calendar from Sputnik 1 (4 Oct 1957), running fast (20 days per game second, `GameConfig.calendarDaysPerSecond`). It stops for good the moment any band goes into Kessler runaway.
 - **V**: mute or unmute sound (remembered).
-- **Drag**: orbit the camera freely around the planet (any direction, over the poles). **Scroll**: zoom. **R**: reset the view.
+- **Middle-drag**: orbit the camera freely, in any direction and over the poles, in every view (planet, Moon, close-up). It can start anywhere, even on top of a panel. A left or right drag beside the panels does the same, but keeps the close-up's horizon level. **Scroll**: zoom. **R**: reset the view.
 
 ### Feedback
 - **Sound**: every sound is synthesised at startup (`GameAudio`), with no audio files. Launches rumble, new satellites and ships chime, collisions boom, lasers zap, purchases ring, and a refused launch buzzes. Busy events are rate-limited, and events outside the selected band play quieter.
 - **Popups**: `+$x/s` where a satellite starts earning, `-$x/s` where one is lost, `+$x` for an asteroid, `-N debris` while sweeping, and `-$cost` beside the money counter for each spend.
+- **Sweep window** (`SweepCam`, `SweepWindow`): opens while you sweep, with a second camera beside the debris being hit, at its real place in orbit. The beam locks on, burns through and breaks the piece up; then it cuts to the next one, in slow motion at every game speed. Smaller pieces around it are shot as fast as the sweep removes them (at most a few at once), and large objects are pushed down instead of destroyed. The models are stand-ins: the simulation only counts small debris. Below the picture: pieces cleared, rate, price, and progress to the next large object.
 - **Money counter**: rolls towards the real figure, punches on income, flashes red on spends. A launch you can't afford shakes the button.
 - **Impacts**: screen-sized shockwave rings and camera shake for launches, losses, breakups, ore landings and runaway. In orbit, an explosion always means a collision; reentering debris vanishes without a flash or a sound.
 - **Danger**: as a band nears runaway, its ring throbs, the edges of the view pulse red and a heartbeat speeds up. Banners warn when a band becomes crowded and again when it nears a cascade.
@@ -55,9 +57,10 @@ Assets/Scripts/
                mining missions; + .Moon: cargo flights and the Moon base; + .Modules: satellite modules, lifespan drain; + .Ships: Hunter and Sweeper Ships, Ground Laser), Modifiers,
                BalanceSimulator, BalanceTargets
   View/        OrbitCamera, LaunchCam, SpaceBackdrop (sun, stars, Milky Way), EarthView (+ EarthSurface, Noise3D, SphereMesh), PostFx (bloom, tone mapping), TrailsView, OrbitTracks, ObjectsView (GPU instanced; + ShipModels), GroundLaserView, DebrisCloudView, EffectsView (event FX, shockwaves, shake), GameAudio (synthesised sound),
+               SweepCam (the sweep window's camera), SweepModels (detailed junk),
                LaunchPreview, RecoveryPreview, AsteroidView, MoonView (+ MoonSurface, MoonBaseModels), MoonFlightView, Trajectory, WorldSpace, ViewColors
   UI/          UIFactory, UITheme (generated panel sprites, glass), UIIcons, UIFonts, UIEffects, UIController, Drawer (panels that slide off their edge), Tip (tooltips), PayloadPicker, PauseMenu, HoverInfo, FollowDebugPanel, RecoveryPanel, MoonPanel, SatelliteTracker, BufferedText, ShellStatsRow, UpgradeRow, EventLogView, HoldButton,
-               FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings)
+               FloatingText (popups), Banner, MilestoneTracker, DangerOverlay (red alarm tint + warnings), SweepWindow (the lasers up close)
   Editor/      BalanceSimMenu (Tools > Orbital > ...), TmpEssentialsImporter, ProjectSetup (linear colour space)
   Tests/       PhysicsTests, SimulationTests, SaveSystemTests, GameCalendarTests (EditMode)
 ```

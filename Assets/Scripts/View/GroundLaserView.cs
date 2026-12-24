@@ -18,7 +18,7 @@ namespace Orbital.View
         private MeshFilter _mesh;
         private int _index, _level;
         private Vector3 _aim;
-        private float _aimUntil;
+        private float _aimUntil, _now;
 
         public static GroundLaserView Create(Transform parent, GameController controller, OrbitCamera camera)
         {
@@ -56,7 +56,7 @@ namespace Orbital.View
         public void AimAt(Vector3 target)
         {
             _aim = target;
-            _aimUntil = Time.unscaledTime + 1.2f;
+            _aimUntil = _now + 1.2f;
             Point(1f);
         }
 
@@ -70,21 +70,23 @@ namespace Orbital.View
                 if (level > 0) _mesh.sharedMesh = ShipModels.Station(level);
             }
             if (level == 0) return;
+            float dt = Time.unscaledDeltaTime * _controller.EffectSpeed; // stands still while the game does
+            _now += dt;
 
             Vector3 at = WorldSpace.ToUnity(_controller.Sim.LaserPosition(_controller.RenderTime)), up = at.normalized;
             float distance = (_camera.transform.position - at).magnitude;
             float size = Mathf.Min(MaxSize, _camera.PixelsAt(at, Pixels * OrbitCamera.SizeDistance(at, distance) / Mathf.Max(distance, 1e-4f)));
             _station.SetPositionAndRotation(at * 1.001f, Quaternion.LookRotation(Vector3.Cross(up, Vector3.up), up));
             _station.localScale = Vector3.one * size;
-            Point(1f - Mathf.Exp(-Time.unscaledDeltaTime * 3f));
+            Point(1f - Mathf.Exp(-dt * 3f));
         }
 
         private void Point(float share)
         {
             Vector3 up = _station.up, dir = _aim - _barrel.position;
             // Nothing to shoot at: look round the sky.
-            if (Time.unscaledTime > _aimUntil || Vector3.Dot(dir, up) <= 0)
-                dir = Quaternion.AngleAxis(Time.unscaledTime * 14f, up) * (up + _station.forward * 0.8f);
+            if (_now > _aimUntil || Vector3.Dot(dir, up) <= 0)
+                dir = Quaternion.AngleAxis(_now * 14f, up) * (up + _station.forward * 0.8f);
             _barrel.rotation = Quaternion.Slerp(_barrel.rotation, Quaternion.LookRotation(dir, _station.forward), share);
         }
     }

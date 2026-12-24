@@ -33,6 +33,8 @@ namespace Orbital.View
 
         /// <summary>Set by the bootstrap: lets cleanup lasers aim at the debris pieces actually removed.</summary>
         public DebrisCloudView Debris { get; set; }
+        /// <summary>Set by the bootstrap: the close-up of the sweep, which is told what the sweep hits.</summary>
+        public SweepCam SweepCam { get; set; }
         private Material _laserMaterial;
 
         // Cleanup lasers: each shot climbs from its source (a Hunter or Sweeper Ship, the Ground Laser, or for the player's own
@@ -76,6 +78,9 @@ namespace Orbital.View
         private float[] _autoBudget = System.Array.Empty<float>();
         private double _lastSimTime = double.NaN;
 
+        // The effects' own clock: it slows down and stops with the game, but never runs faster than real time.
+        private float _now, _dt, _speed = 1f;
+
         public static EffectsView Create(Transform parent, GameController controller, OrbitCamera camera)
         {
             var go = new GameObject("Effects");
@@ -95,7 +100,7 @@ namespace Orbital.View
             return fx;
         }
 
-        private static ParticleSystem BuildParticles(Transform parent, string name, Material material, int max)
+        internal static ParticleSystem BuildParticles(Transform parent, string name, Material material, int max)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
@@ -141,11 +146,13 @@ namespace Orbital.View
         /// <summary>Effect size unit at a point: ~18 px on screen, so blasts read at any zoom.</summary>
         private float Scale(Vector3 at) => Pixels(at, 18f);
 
-        /// <summary>One particle: light, or drifting smoke if <paramref name="color"/> is translucent.</summary>
-        public void Emit(Vector3 pos, Vector3 vel, float size, float life, Color color) =>
-            Emit(color.a < 0.99f ? _smoke : _light, pos, vel, size, life, color);
+        /// <summary>One particle: light, or drifting smoke if <paramref name="color"/> is translucent. None while time stands still: they would pile up.</summary>
+        public void Emit(Vector3 pos, Vector3 vel, float size, float life, Color color)
+        {
+            if (_speed > 0f) Emit(color.a < 0.99f ? _smoke : _light, pos, vel, size, life, color);
+        }
 
-        private static void Emit(ParticleSystem system, Vector3 pos, Vector3 vel, float size, float life, Color color)
+        internal static void Emit(ParticleSystem system, Vector3 pos, Vector3 vel, float size, float life, Color color)
         {
             var p = new ParticleSystem.EmitParams
             {
@@ -225,20 +232,19 @@ namespace Orbital.View
             var lr = _ringPool.Count > 0 ? _ringPool.Pop() : WorldSpace.Line("Shockwave", transform, color, true);
             lr.positionCount = RingSegments;
             lr.enabled = false;
-            _rings.Add(new Wave { center = pos, color = color, start = Time.unscaledTime + delay, life = life, pixels = pixels, drift = drift, line = lr });
+            _rings.Add(new Wave { center = pos, color = color, start = _now + delay, life = life, pixels = pixels, drift = drift, line = lr });
         }
 
         private void UpdateShockwaves()
         {
-            float now = Time.unscaledTime;
             var camT = _camera.transform;
             Vector3 right = camT.right, up = camT.up;
             for (int i = _rings.Count - 1; i >= 0; i--)
             {
                 var w = _rings[i];
-                w.center += w.drift * Time.unscaledDeltaTime;
+                w.center += w.drift * _dt;
                 _rings[i] = w;
-                float t = (now - w.start) / w.life;
+                float t = (_now - w.start) / w.life;
                 if (t < 0f) continue;
                 if (t >= 1f)
                 {
@@ -262,11 +268,14 @@ namespace Orbital.View
             }
         }
 
-        /// <summary>How fast the Moon moves in the picture (world units per real second).</summary>
+        /// <summary>Game seconds per second of the effects' clock, for whatever drifts along with the world.</summary>
+        public static float WorldSpeed(GameController controller) => Mathf.Max(1f, controller.TimeScale);
+
+        /// <summary>How fast the Moon moves in the picture (world units per second of the effects' clock).</summary>
         private Vector3 MoonDrift()
         {
             _controller.Sim.Moon.StateAt(_controller.RenderTime, out _, out Vec3d v);
-            return WorldSpace.ToUnity(v) * _controller.TimeScale;
+            return WorldSpace.ToUnity(v) * WorldSpeed(_controller);
         }
 
         /// <summary>Screen shake, softer for events outside the band being played.</summary>
@@ -285,6 +294,33 @@ namespace Orbital.View
         // ------------------------------------------------------------------ events
 
         private void Update()
+        {
+            RunClock();
+            if (_speed > 0f) ShowEvents(); // what is ordered while time stands still shows when it runs again
+            AutoCleanupLasers();
+            UpdateLasers();
+            UpdateShockwaves();
+        }
+
+        private void RunClock()
+        {
+            float speed = _controller.EffectSpeed;
+            _dt = Time.unscaledDeltaTime * speed;
+            _now += _dt;
+            if (speed == _speed) return;
+            _speed = speed;
+            SetSpeed(_light);
+            SetSpeed(_smoke);
+            SetSpeed(_sparks);
+        }
+
+        private void SetSpeed(ParticleSystem system)
+        {
+            var main = system.main;
+            main.simulationSpeed = _speed;
+        }
+
+        private void ShowEvents()
         {
             var sim = _controller.Sim;
             var events = sim.Events;
@@ -367,6 +403,7 @@ namespace Orbital.View
                         break;
                     case SimEventType.CleanupDeorbit:
                         Shoot(new Zap { targetId = e.id, target = p, shipId = e.id2, color = e.id2 > 0 ? Green : Laser }, e.id2 > 0 ? 0 : LaserStagger * 2);
+                        if (SweepCam != null && e.id2 == 0) SweepCam.PushedDown(e.shell, e.id); // not what a Hunter Ship shot
                         Flash(p, Green, 1.2f, 0.5f);
                         Burst(p, Vector3.zero, 6, 0.05f, Cyan, 0.2f, 0.8f);
                         break;
@@ -418,9 +455,6 @@ namespace Orbital.View
                         break;
                 }
             }
-            AutoCleanupLasers();
-            UpdateLasers();
-            UpdateShockwaves();
         }
 
         /// <summary>
@@ -450,7 +484,7 @@ namespace Orbital.View
         {
             if (rate <= 0 || _controller.Sim.GetUntrackedDebris(shell) < 1) { _autoPending[slot] = 0; return 0; }
             // Real-time shot budget; removals beyond it (fast-forward, big rates) are not shown.
-            _autoBudget[slot] = Mathf.Min(2f, _autoBudget[slot] + MaxAutoShotsPerSecond * Time.unscaledDeltaTime);
+            _autoBudget[slot] = Mathf.Min(2f, _autoBudget[slot] + MaxAutoShotsPerSecond * _dt);
             _autoPending[slot] = System.Math.Min(_autoPending[slot] + rate * dt, 2);
             int shots = Mathf.Min((int)_autoPending[slot], (int)_autoBudget[slot]);
             _autoPending[slot] -= shots;
@@ -531,12 +565,13 @@ namespace Orbital.View
                 while (_targets.Count < want && Debris.PickVisible(shell, _rng, out var el)) _targets.Add(el);
             }
             for (int i = 0; i < _targets.Count; i++) Shoot(new Zap { orbit = _targets[i], color = Laser }, i * LaserStagger);
+            if (SweepCam != null) SweepCam.Swept(shell, _targets, removed);
         }
 
         private void Shoot(Zap zap, float delay)
         {
             if (_zaps.Count >= MaxLasers) return;
-            zap.start = Time.unscaledTime + delay;
+            zap.start = _now + delay;
             if (zap.shipId > 0 && zap.targetId > 0) _aims[zap.shipId] = (zap.target, zap.start); // a hunter turns to fire
             Follow(ref zap);
             float r = zap.target.magnitude;
@@ -581,9 +616,9 @@ namespace Orbital.View
         public Quaternion Aimed(int shipId, Vector3 position, Quaternion rot)
         {
             if (!_aims.TryGetValue(shipId, out var aim)) return rot;
-            float t = Time.unscaledTime - aim.start - LaserTravel - LaserHold - LaserFade;
+            float t = _now - aim.start - LaserTravel - LaserHold - LaserFade;
             if (t > TurnBack) { _aims.Remove(shipId); return rot; }
-            float share = Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - aim.start) / LaserTravel) * (1f - Mathf.SmoothStep(0f, 1f, t / TurnBack));
+            float share = Mathf.SmoothStep(0f, 1f, (_now - aim.start) / LaserTravel) * (1f - Mathf.SmoothStep(0f, 1f, t / TurnBack));
             Vector3 to = aim.target - position;
             return to.sqrMagnitude < 1e-10f ? rot : Quaternion.Slerp(rot, Quaternion.LookRotation(to, position), share);
         }
@@ -593,11 +628,10 @@ namespace Orbital.View
 
         private void UpdateLasers()
         {
-            float now = Time.unscaledTime;
             for (int i = _zaps.Count - 1; i >= 0; i--)
             {
                 var z = _zaps[i];
-                float t = now - z.start;
+                float t = _now - z.start;
                 if (t < 0) continue;
                 if (t > LaserTravel + LaserHold + LaserFade)
                 {

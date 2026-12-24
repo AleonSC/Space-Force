@@ -44,6 +44,8 @@ namespace Orbital.UI
         private Gauge _health;
         private ToggleChip _cam, _orbits, _recoveryToggle, _trackerToggle, _moonToggle;
         private Image[] _speedBgs;
+        private Image _pauseBg, _pauseIcon;
+        private RectTransform _pausedSign;
 
         // Panels
         private ShellStatsRow[] _shellRows;
@@ -81,6 +83,8 @@ namespace Orbital.UI
         private Drawer _topDrawer, _shellDrawer, _logDrawer, _upgradeDrawer, _trackerDrawer, _moonDrawer, _recoveryDrawer, _telemetryDrawer, _dockDrawer;
         private Drawer[] _drawers;
         private OrbitCamera _camera;
+        private SweepCam _sweepCam;
+        private SweepWindow _sweepWindow;
         private TipLayer _tips;
 
         private PauseMenu _menu;
@@ -104,12 +108,13 @@ namespace Orbital.UI
         private float _moneyPunch, _moneyGain, _moneyFlash, _launchShake, _launchGlowShown;
         private long _moneyCursor;
 
-        public static UIController Create(Transform parent, GameController controller, OrbitCamera camera)
+        public static UIController Create(Transform parent, GameController controller, OrbitCamera camera, SweepCam sweepCam)
         {
             UIFactory.EnsureEventSystem();
             var canvas = UIFactory.CreateCanvas(parent);
             var ui = canvas.gameObject.AddComponent<UIController>();
             ui._camera = camera;
+            ui._sweepCam = sweepCam;
             ui.Build(controller, (RectTransform)canvas.transform);
             return ui;
         }
@@ -183,7 +188,7 @@ namespace Orbital.UI
             // Calendar: flashes red once control is lost.
             VerticalLine(bar, 1008);
             _dateBg = UIFactory.Plate("Date", bar, UIFactory.Clear, UITheme.Cut.Small, true);
-            UIFactory.Place(_dateBg.rectTransform, 1012, 4, 136, height - 8);
+            UIFactory.Place(_dateBg.rectTransform, 1012, 4, 112, height - 8);
             var date = UIFactory.Display("Label", _dateBg.transform, 17, UIFactory.TextColor, TextAlignmentOptions.Center);
             date.textWrappingMode = TextWrappingModes.NoWrap;
             UIFactory.Stretch(date.rectTransform);
@@ -192,7 +197,7 @@ namespace Orbital.UI
                 ? "<b>Control lost</b>\nThe calendar stopped when the Kessler cascade began." : "Today, counted from Sputnik 1 in October 1957.");
 
             // Right-hand controls, laid out from the right edge.
-            const float h = 40, gap = 6;
+            const float h = 40, gap = 5;
             float right = 16;
             UIFactory.Button("Menu", bar, UIFactory.SegmentColor, () => _menu.Open(), out var menuBg);
             UIFactory.Border(menuBg, UIFactory.StrongLineColor);
@@ -217,19 +222,27 @@ namespace Orbital.UI
             PlaceRight(_trackerToggle.Root, right, 110, h);
             right += 110 + gap;
 
-            // Time scale: a segmented control, one segment per speed ([T] cycles).
-            int speeds = GameController.TimeScales.Length;
-            const float segW = 38f;
+            // Time: a segmented control with pause, then one segment per speed ([T] cycles).
+            int speeds = GameController.Speeds.Length;
+            const float segW = 28f;
             var seg = UIFactory.Plate("Speed", bar, UIFactory.SegmentColor);
             UIFactory.Border(seg, UIFactory.LineColor);
-            PlaceRight(seg.rectTransform, right, segW * speeds + 6, h);
+            PlaceRight(seg.rectTransform, right, segW * (speeds + 1) + 6, h);
+            UIFactory.Button("Pause", seg.transform, UIFactory.Clear, ToggleClock, out _pauseBg);
+            UIFactory.Place(_pauseBg.rectTransform, 3, 3, segW, h - 6);
+            _pauseIcon = UIFactory.Glyph("Icon", _pauseBg.transform, Icon.Pause, UIFactory.TextColor);
+            UIFactory.Pin(_pauseIcon.rectTransform, new Vector2(0.5f, 0.5f), 0, 0, 17, 17);
+            Tip.Attach(_pauseBg, Tip.Side.Below, () => _controller.ClockStopped ? "<b>Paused</b> [Z]\nClick to go on."
+                : "<b>Pause</b> [Z]\nStops the clock. You can still look around, plan, buy and launch.");
             _speedBgs = new Image[speeds];
             for (int i = 0; i < speeds; i++)
             {
-                int scale = GameController.TimeScales[i];
-                UIFactory.Button("x" + scale, seg.transform, UIFactory.Clear, () => _controller.SetTimeScale(scale), out var bg);
-                UIFactory.Place(bg.rectTransform, 3 + i * segW, 3, segW, h - 6);
-                var t = UIFactory.Display("Label", bg.transform, 14.5f, UIFactory.TextColor, TextAlignmentOptions.Center, scale + "x");
+                float speed = GameController.Speeds[i];
+                string label = speed < 1f ? "\u00bdx" : (int)speed + "x";
+                UIFactory.Button(label, seg.transform, UIFactory.Clear, () => _controller.SetSpeed(speed), out var bg);
+                UIFactory.Place(bg.rectTransform, 3 + (i + 1) * segW, 3, segW, h - 6);
+                Tip.Attach(bg, Tip.Side.Below, () => "<b>Game speed " + label + "</b>\n[T] next, [Shift+T] back.");
+                var t = UIFactory.Display("Label", bg.transform, 14.5f, UIFactory.TextColor, TextAlignmentOptions.Center, label);
                 UIFactory.Stretch(t.rectTransform);
                 _speedBgs[i] = bg;
             }
@@ -863,6 +876,10 @@ namespace Orbital.UI
             float view = (left * LeftWidth - right * RightWidth) * 0.5f;
             _topDrawer.MoveAlong(view);
             _banner.CentreX = view;
+            // Between the top bar (or its tab) and the banner.
+            _pausedSign.anchoredPosition = new Vector2(view, -Mathf.Lerp(44f, TopBarHeight + 2f, _topDrawer.Open));
+            // In the right corner of the free view, under the line that the banner takes.
+            _sweepWindow.MoveTo(right * RightWidth + Edge + 14f, _topDrawer.Open * TopBarHeight + 118f);
             // The dock keeps clear of the bottom corners too, and the telemetry sits on top of the mining planner.
             left = Mathf.Max(left, _logDrawer.Open);
             right = Mathf.Max(right, Mathf.Max(_recoveryDrawer.Open, _telemetryDrawer.Open));
@@ -912,6 +929,7 @@ namespace Orbital.UI
         private void BuildFeedback(RectTransform root, RectTransform goal)
         {
             _alerts = new CollisionAlerts(root, _controller);
+            _sweepWindow = new SweepWindow(root, _controller, _sweepCam);
             _popups = new FloatingText(root, _controller);
             _popups.MoneyAnchor = () => _topDrawer.Open < 0.5f
                 ? _topDrawer.TabCentre + new Vector2(0f, -34f) * root.lossyScale.x // canvas units -> pixels
@@ -921,6 +939,11 @@ namespace Orbital.UI
                 ? _dockDrawer.TabCentre + new Vector2(0f, 34f) * root.lossyScale.x
                 : (Vector2)clean.TransformPoint(new Vector3(clean.rect.center.x, clean.rect.yMax + 12f, 0f));
             _banner = new Banner(root, (LeftWidth - RightWidth) * 0.5f, TopBarHeight + 30);
+            var sign = UIFactory.Panel("Paused", root, UIFactory.Hex(0x050A14, 0.8f), UITheme.Pill);
+            _pausedSign = UIFactory.Pin(sign.rectTransform, new Vector2(0.5f, 1), 0, 0, 150, 24);
+            UIFactory.Stretch(UIFactory.Display("Label", _pausedSign, 14, UIFactory.Amber, TextAlignmentOptions.Center,
+                "PAUSED <size=12><color=#8AA0C0>[Z]</color></size>").rectTransform);
+            sign.gameObject.SetActive(false);
             _milestones = new MilestoneTracker(goal, _controller, _banner);
             _danger.Banner = _banner;
         }
@@ -944,6 +967,7 @@ namespace Orbital.UI
         {
             _popups.Update(dt);
             _alerts.Update(dt);
+            _sweepWindow.Update(dt);
             _banner.Update(dt);
             _milestones.Update(dt);
             _danger.Update(dt);
@@ -1024,11 +1048,19 @@ namespace Orbital.UI
             SetColor(_money.Target, c);
         }
 
+        /// <summary>Stops the clock, or lets it run again.</summary>
+        private void ToggleClock()
+        {
+            _controller.ToggleClock();
+            GameAudio.Play(Sfx.Click, 0.5f);
+        }
+
         /// <summary>Clean is held (button or C key) to sweep the selected band.</summary>
         private void UpdateSweep()
         {
             bool held = _cleanHold.HeldFor > 0 || GameInput.Held(KeyCode.C);
-            _controller.SetSweeping(held && !_menu.IsOpen);
+            _controller.SetSweeping(held && _controller.TimeScale > 0f); // not while the game stands still
+            _camera.Locked = _menu.IsOpen;
         }
 
         private void HandleKeyboard()
@@ -1062,12 +1094,14 @@ namespace Orbital.UI
             if (GameInput.Down(KeyCode.H)) ToggleAllDrawers();
             if (GameInput.Down(KeyCode.L)) _payloads.Cycle();
             if (GameInput.Down(KeyCode.P)) { _controller.CycleFamily(); GameAudio.Play(Sfx.Click, 0.5f); }
+            bool shift = GameInput.Held(KeyCode.LeftShift) || GameInput.Held(KeyCode.RightShift);
             if (GameInput.Down(KeyCode.A))
             {
-                if (GameInput.Held(KeyCode.LeftShift) || GameInput.Held(KeyCode.RightShift)) CycleAutoTarget();
+                if (shift) CycleAutoTarget();
                 else _controller.ToggleAutoLaunch();
             }
-            if (GameInput.Down(KeyCode.T)) _controller.CycleTimeScale();
+            if (GameInput.Down(KeyCode.T)) _controller.CycleSpeed(shift ? -1 : 1);
+            if (GameInput.Down(KeyCode.Z)) ToggleClock();
             if (GameInput.Down(KeyCode.O)) _controller.ShowOrbits = !_controller.ShowOrbits;
             if (GameInput.Down(KeyCode.F)) _controller.LaunchCamOn = !_controller.LaunchCamOn;
             if (GameInput.Down(KeyCode.S)) ToggleTracker();
@@ -1132,8 +1166,13 @@ namespace Orbital.UI
             float knobX = Mathf.MoveTowards(knob.x, autoOn ? KnobOn : KnobOff, Time.unscaledDeltaTime * 180f);
             if (knob.x != knobX) _autoKnob.anchoredPosition = new Vector2(knobX, 0);
 
+            bool stopped = _controller.ClockStopped;
+            SetColor(_pauseBg, stopped ? UIFactory.Alpha(UIFactory.Amber, 0.25f) : UIFactory.Clear);
+            SetColor(_pauseIcon, stopped ? UIFactory.Amber : UIFactory.TextColor);
+            if (_pausedSign.gameObject.activeSelf != stopped) _pausedSign.gameObject.SetActive(stopped);
             for (int i = 0; i < _speedBgs.Length; i++)
-                SetColor(_speedBgs[i], GameController.TimeScales[i] == _controller.TimeScale ? UIFactory.SegmentOnColor : UIFactory.Clear);
+                SetColor(_speedBgs[i], GameController.Speeds[i] != _controller.Speed ? UIFactory.Clear
+                    : stopped ? UIFactory.Alpha(UIFactory.SegmentOnColor, 0.35f) : UIFactory.SegmentOnColor); // dim: the speed it goes on at
 
             _orbits.Set(_controller.ShowOrbits);
             _cam.Set(_controller.LaunchCamOn);
