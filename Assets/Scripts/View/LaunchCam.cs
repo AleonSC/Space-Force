@@ -57,7 +57,7 @@ namespace Orbital.View
             if (_landedTimer >= 0)
             {
                 // The ship is down: look at what it has built, then go back.
-                _landedTimer += Time.unscaledDeltaTime;
+                _landedTimer += Time.unscaledDeltaTime * _controller.EffectSpeed;
                 bool other = _controller.WatchedLaunch >= 0 && _controller.WatchedLaunch != _launchId;
                 if (_landedTimer < LandedHoldTime && !other)
                 {
@@ -73,7 +73,7 @@ namespace Orbital.View
             if (_lostTimer >= 0)
             {
                 // Watching a breakup: keep the last point, then give up.
-                _lostTimer += Time.unscaledDeltaTime;
+                _lostTimer += Time.unscaledDeltaTime * _controller.EffectSpeed;
                 if (_lostTimer < LostHoldTime && !NewerLaunchExists()) return;
                 _lostTimer = -1;
                 _objectId = _launchId = -1;

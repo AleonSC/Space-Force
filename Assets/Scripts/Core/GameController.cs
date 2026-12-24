@@ -69,22 +69,43 @@ namespace Orbital.Core
         public int FollowedObjectId { get; set; } = -1;
         public int FollowedLaunchId { get; set; } = -1;
 
-        /// <summary>Game-speed multipliers the speed button cycles through.</summary>
-        public static readonly int[] TimeScales = { 1, 2, 4, 8 };
+        /// <summary>Game speeds to choose from.</summary>
+        public static readonly float[] Speeds = { 0.5f, 1f, 2f, 4f, 8f };
 
-        /// <summary>Simulation seconds per real second (the sim still ticks at its fixed 10 Hz step, just more often).</summary>
-        public int TimeScale { get; private set; } = 1;
+        /// <summary>The game speed chosen; it is kept while the game is paused.</summary>
+        public float Speed { get; private set; } = 1f;
 
-        public void SetTimeScale(int scale)
+        /// <summary>
+        /// The player has stopped the clock. Unlike with the menu open, one can look around, plan and give orders:
+        /// they are carried out at once, and play out when time runs again.
+        /// </summary>
+        public bool ClockStopped { get; private set; }
+
+        /// <summary>
+        /// Simulation seconds per real second, now; 0 while the game stands still. (The sim still ticks at its fixed 10 Hz
+        /// step, just more or less often.)
+        /// </summary>
+        public float TimeScale => MenuOpen || ClockStopped ? 0f : Speed;
+
+        /// <summary>How fast blasts, flames and the like play: real time from x1 up, slower at half speed, frozen when the game is.</summary>
+        public float EffectSpeed => Mathf.Min(1f, TimeScale);
+
+        /// <summary>Picks one of <see cref="Speeds"/>, and lets time run if it was stopped.</summary>
+        public void SetSpeed(float speed)
         {
-            if (System.Array.IndexOf(TimeScales, scale) >= 0) TimeScale = scale;
+            if (System.Array.IndexOf(Speeds, speed) < 0) return;
+            Speed = speed;
+            ClockStopped = false;
         }
 
-        public void CycleTimeScale()
+        /// <summary>The next speed up (+1) or down (-1), round from one end to the other.</summary>
+        public void CycleSpeed(int dir)
         {
-            int i = System.Array.IndexOf(TimeScales, TimeScale);
-            TimeScale = TimeScales[(i + 1) % TimeScales.Length];
+            int n = Speeds.Length;
+            SetSpeed(Speeds[(System.Array.IndexOf(Speeds, Speed) + dir + n) % n]);
         }
+
+        public void ToggleClock() => ClockStopped = !ClockStopped;
 
         /// <summary>UI intent: draw the orbit path of every satellite in the selected band.</summary>
         public bool ShowOrbits { get; set; }
@@ -216,8 +237,8 @@ namespace Orbital.Core
             if (changed || State.simTime >= _moonRetryAt) _moonRetryAt = State.simTime + 1;
         }
 
-        /// <summary>Pause menu open: no ticks, no autosave.</summary>
-        public bool Paused { get; set; }
+        /// <summary>The menu is open: no ticks, no autosave.</summary>
+        public bool MenuOpen { get; set; }
 
         /// <summary>
         /// Smooth time for rendering: sim time plus the part of a tick already elapsed. Views propagate orbits
@@ -246,8 +267,9 @@ namespace Orbital.Core
         private void Update()
         {
             if (Sim == null) return;
+            // The world stands still. The part of a tick already gone by is kept, so nothing jumps back.
+            if (MenuOpen) return;
             // Fixed-timestep accumulator, independent of frame rate and Time.timeScale.
-            if (Paused) { _accumulator = 0; return; } // pause menu open: the world stands still
             _accumulator += Time.unscaledDeltaTime * TimeScale;
             double dt = Sim.TickInterval;
             int ticks = 0;
