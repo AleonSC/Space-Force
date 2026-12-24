@@ -59,7 +59,7 @@ namespace Orbital.Editor
         private static void Configure()
         {
             PlayerSettings.colorSpace = ColorSpace.Linear;
-            ProjectSetup.KeepInstancing();
+            ProjectSetup.KeepWhatBuildsDrop();
 
             // 64-bit, which new phones and Google Play require. Settings made by hand are kept: package name, version, icon, signing.
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);

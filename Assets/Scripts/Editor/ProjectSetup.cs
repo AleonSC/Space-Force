@@ -22,15 +22,18 @@ namespace Orbital.Editor
                 Debug.Log("[Orbital] Setting the project's colour space to Linear.");
                 PlayerSettings.colorSpace = ColorSpace.Linear;
             }
-            KeepInstancing();
+            KeepWhatBuildsDrop();
         }
 
         /// <summary>
-        /// Builds leave out the instanced versions of shaders that no material asset uses. All materials here are made at
-        /// runtime, so without this a built game would not draw satellites and debris.
+        /// Builds leave out what no material asset uses: the models' vertex colours, and the instanced versions of
+        /// shaders. All materials here are made at runtime, so without this a built game would show satellites and debris
+        /// without colours, or not at all.
         /// </summary>
-        internal static void KeepInstancing()
+        internal static void KeepWhatBuildsDrop()
         {
+            if (PlayerSettings.stripUnusedMeshComponents) PlayerSettings.stripUnusedMeshComponents = false;
+
             const int keepAll = 2;
             var settings = new SerializedObject(GraphicsSettings.GetGraphicsSettings());
             var stripping = settings.FindProperty("m_InstancingStripping");

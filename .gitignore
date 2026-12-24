@@ -12,3 +12,5 @@
 *.user
 .vs/
 .idea/
+__pycache__/
+*.blend1

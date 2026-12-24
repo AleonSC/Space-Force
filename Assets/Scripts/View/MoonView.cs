@@ -17,6 +17,8 @@ namespace Orbital.View
         /// <summary>A building's size: this many pixels, but never more than this in the world.</summary>
         private const float BuildingPixels = 92f, BuildingMax = 0.076f;
         private const int MarkerSegments = 40;
+        /// <summary>Levels of a building that have a model of their own; higher ones look like the last.</summary>
+        private const int ModelLevels = 5;
 
         private static readonly int MapBlend = Shader.PropertyToID("_MapBlend"), Sun = Shader.PropertyToID("_Sun");
 
@@ -127,7 +129,7 @@ namespace Orbital.View
         private void SetLevel(int i, int level)
         {
             var site = _sites[i];
-            if (level > 0) site.mesh.sharedMesh = MoonBaseModels.Build(_controller.Config.moonBuildings[i].id, level);
+            if (level > 0) site.mesh.sharedMesh = ShipModels.Load(_controller.Config.moonBuildings[i].id + Mathf.Min(level, ModelLevels));
             site.level = level;
             site.pop = 0f;
             site.root.gameObject.SetActive(level > 0);
