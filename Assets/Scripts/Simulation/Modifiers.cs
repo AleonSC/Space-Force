@@ -38,10 +38,13 @@ namespace Orbital.Simulation
         public int salvageLevel;
         /// <summary>Multiplier on the ore asteroid missions bring home.</summary>
         public double asteroidMultiplier = 1;
-        /// <summary>Small debris removed per second per shell by cleanup tech (already includes efficiency).</summary>
-        public double[] cleanupRate = Array.Empty<double>();
-        /// <summary>Large objects pulled down per second per shell by cleanup tech (already includes efficiency).</summary>
-        public double[] captureRate = Array.Empty<double>();
+        /// <summary>Hunter Ships and Sweeper Ships can be launched.</summary>
+        public bool huntersUnlocked, sweepersUnlocked;
+        /// <summary>How fast ships work relative to upgrade level 1, Targeting Data included.</summary>
+        public double hunterSpeed = 1, sweeperSpeed = 1;
+        public double hunterRange = 1;
+        /// <summary>Small debris the Ground Laser removes per second at most, Targeting Data included.</summary>
+        public double laserRate;
         /// <summary>Hits that still get through to satellites (far-side radar on the Moon).</summary>
         public double hitMultiplier = 1;
 
@@ -57,13 +60,11 @@ namespace Orbital.Simulation
             dragSails = false;
             autoLauncherUnlocked = false;
             autoLaunchInterval = config.autoLaunchBaseInterval;
-            if (cleanupRate.Length != config.shells.Length) cleanupRate = new double[config.shells.Length];
-            Array.Clear(cleanupRate, 0, cleanupRate.Length);
-            if (captureRate.Length != config.shells.Length) captureRate = new double[config.shells.Length];
-            Array.Clear(captureRate, 0, captureRate.Length);
+            huntersUnlocked = sweepersUnlocked = false;
+            hunterSpeed = sweeperSpeed = hunterRange = 1;
+            laserRate = 0;
 
             var defs = config.upgrades;
-            // Pass 1: everything except per-shell cleanup rates (which need the final efficiency).
             for (int i = 0; i < defs.Length; i++)
             {
                 int level = state.GetUpgradeLevel(i);
@@ -72,17 +73,9 @@ namespace Orbital.Simulation
             }
             for (int i = 0; i < config.moonBuildings.Length; i++)
                 if (state.moonBase[i].level > 0) Apply(config, config.moonBuildings[i].effect, config.moonBuildings[i].valuePerLevel, state.moonBase[i].level);
-            // Pass 2: cleanup rates scaled by efficiency.
-            for (int i = 0; i < defs.Length; i++)
-            {
-                int level = state.GetUpgradeLevel(i);
-                bool capture = defs[i].effect == UpgradeEffect.CaptureRate;
-                if (level <= 0 || !capture && defs[i].effect != UpgradeEffect.CleanupRate) continue;
-                double rate = defs[i].valuePerLevel * level * cleanupEfficiency;
-                var rates = capture ? captureRate : cleanupRate;
-                for (int s = 0; s < rates.Length; s++)
-                    if (defs[i].AffectsShell(s)) rates[s] += rate;
-            }
+            hunterSpeed *= cleanupEfficiency;
+            sweeperSpeed *= cleanupEfficiency;
+            laserRate *= cleanupEfficiency;
 
             autoLaunchInterval *= launchCooldownMultiplier; // a faster pad serves the auto-launcher too
             deorbitChance = Math.Min(1, deorbitChance);
@@ -116,8 +109,16 @@ namespace Orbital.Simulation
                 case UpgradeEffect.Salvage: salvageRefund += v * level; salvageLevel += level; break;
                 case UpgradeEffect.AsteroidIncome: asteroidMultiplier *= 1 + v * level; break;
                 case UpgradeEffect.HitReduction: hitMultiplier *= Math.Pow(1 - v, level); break;
-                case UpgradeEffect.CleanupRate:
-                case UpgradeEffect.CaptureRate: break; // pass 2
+                case UpgradeEffect.GroundLaser: laserRate += v * level; break;
+                case UpgradeEffect.HunterShips:
+                    huntersUnlocked = true;
+                    hunterSpeed += v * (level - 1);
+                    hunterRange += config.hunterRangePerLevel * (level - 1);
+                    break;
+                case UpgradeEffect.SweeperShips:
+                    sweepersUnlocked = true;
+                    sweeperSpeed += v * (level - 1);
+                    break;
             }
         }
     }

@@ -20,8 +20,6 @@ namespace Orbital.Core
         public double incomePerSatellite = 1;
         /// <summary>Money spent per manual Clean of this shell (cleanup missions are not free).</summary>
         public double cleanCost = 15;
-        /// <summary>Money spent per small debris piece removed by cleanup tech (auto cleanup stops when broke).</summary>
-        public double autoCleanCostPerPiece = 1;
         /// <summary>Base satellite lifespan in seconds.</summary>
         public double satelliteLifespan = 180;
 
@@ -45,6 +43,13 @@ namespace Orbital.Core
         public double debrisDecayTime;
         /// <summary>Thickness of the layer around the ring that holds the band's debris; 0 = it fills the whole band.</summary>
         public double trafficThickness;
+
+        // ---- Cleanup ships ----
+        /// <summary>How far the laser of a Hunter Ship reaches (Upgrades add to it).</summary>
+        public double hunterRange = 0.4;
+        /// <summary>Cleanup ships fly this much above or below the ring. High up, everything keeps pace with the ring, so
+        /// a ship on it would never meet anything new; this one drifts right round it.</summary>
+        public double shipOffset;
 
         public double Thickness => outerRadius - innerRadius;
 

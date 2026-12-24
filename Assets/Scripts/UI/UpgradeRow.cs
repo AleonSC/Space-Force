@@ -92,11 +92,10 @@ namespace Orbital.UI
                 case "avoidance": return Icon.Radar;
                 case "catalog": return Icon.List;
                 case "targeting": return Icon.Target;
-                case "nets": return Icon.Net;
-                case "tugs": return Icon.Tug;
+                case "nets": return Icon.Hunter;
                 case "laser": return Icon.Laser;
                 case "salvage": return Icon.Recycle;
-                case "sweepers": return Icon.Sweep;
+                case "sweepers": return Icon.Sweeper;
                 default: return Icon.Star;
             }
         }

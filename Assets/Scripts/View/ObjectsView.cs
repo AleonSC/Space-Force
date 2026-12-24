@@ -108,8 +108,9 @@ namespace Orbital.View
             _quad = WorldSpace.Quad;
             var count = System.Enum.GetValues(typeof(ObjectKind)).Length;
             // The plain satellites sit at their ObjectKind; the looks with modules follow at the end (see KindOf).
-            _kinds = new Kind[count + 2 * (Looks - 1)];
             _lookBase = count;
+            _shipBase = count + 2 * (Looks - 1);
+            _kinds = new Kind[_shipBase + 2 * (Payloads.Count - 1)];
             Material live = WorldSpace.Lit(Color.white, 0.7f, new Color(0.10f, 0.9f, 1.4f)), dead = WorldSpace.Lit(Color.white, 0.25f);
             Material sparkle = Glint(new Color(0.35f, 0.85f, 1f), 0.95f);
             for (int look = 0; look < Looks; look++)
@@ -119,6 +120,12 @@ namespace Orbital.View
                     mesh = WorldSpace.Combine("Satellite" + look, SatelliteParts(cube, cyl, sph, foil, white, cell, grey, true, solar, ion)) };
                 _kinds[LookIndex(ObjectKind.DeadSatellite, look)] = new Kind { scale = 1f, material = dead,
                     mesh = WorldSpace.Combine("DeadSatellite" + look, SatelliteParts(cube, cyl, sph, scorch, grey, dark, engine, false, solar, ion)) };
+            }
+            Material ship = WorldSpace.Lit(Color.white, 0.65f, ShipModels.Glow), light = Glint(new Color(0.35f, 1f, 0.6f), 1.05f);
+            for (int i = 1; i < Payloads.Count; i++)
+            {
+                _kinds[ShipIndex((Payload)i, true)] = new Kind { scale = 1.35f, material = ship, glint = light, glintPixels = 14f, mesh = ShipModels.Build((Payload)i, true) };
+                _kinds[ShipIndex((Payload)i, false)] = new Kind { scale = 1.35f, material = dead, mesh = ShipModels.Build((Payload)i, false) };
             }
             _kinds[(int)ObjectKind.Booster] = new Kind { mesh = booster, scale = 1.1f, material = WorldSpace.Lit(Color.white, 0.4f) };
             _kinds[(int)ObjectKind.UpperStage] = new Kind { mesh = stage, scale = 0.9f, material = WorldSpace.Lit(Color.white, 0.5f) };
@@ -216,7 +223,9 @@ namespace Orbital.View
             return false;
         }
 
-        private int _lookBase;
+        private int _lookBase, _shipBase;
+
+        private int ShipIndex(Payload payload, bool alive) => _shipBase + ((int)payload - 1) * 2 + (alive ? 0 : 1);
 
         private int LookIndex(ObjectKind kind, int look) =>
             look == 0 ? (int)kind : _lookBase + (kind == ObjectKind.Satellite ? 0 : Looks - 1) + look - 1;
@@ -225,6 +234,7 @@ namespace Orbital.View
         private Kind KindOf(SpaceObject o)
         {
             if (o.kind != ObjectKind.Satellite && o.kind != ObjectKind.DeadSatellite) return _kinds[(int)o.kind];
+            if (Payloads.IsShip(o.payload)) return _kinds[ShipIndex(o.payload, o.kind == ObjectKind.Satellite)];
             int look = (LaunchMods.Has(o.mods, LaunchMod.SolarPanels) ? 1 : 0) | (LaunchMods.Has(o.mods, LaunchMod.IonDrive) ? 2 : 0);
             return _kinds[LookIndex(o.kind, look)];
         }
@@ -327,6 +337,7 @@ namespace Orbital.View
                 {
                     case ObjectKind.Satellite:
                         rot = Quaternion.LookRotation(v, p); // panels along the orbit normal, dish to nadir
+                        if (o.IsHunter) rot = _fx.Aimed(o.id, p, rot);
                         if (o.ShieldOn) AddShield(p, size, distance);
                         break;
                     case ObjectKind.Rocket:

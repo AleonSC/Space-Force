@@ -70,15 +70,21 @@ namespace Orbital.Simulation
             _closeCallRate = new double[n];
             _smallLossRate = new double[n];
             _inFlight = new int[n];
+            _shipsInFlight = new int[n];
+            _hunters = new int[n];
+            _sweepers = new int[n];
             _trackedDebris = new int[n];
             _capturable = new int[n];
             _shellSpeed = new double[n];
             _fluxPerArea = new double[n, _familyCount];
             for (int s = 0; s < n; s++) _shellSpeed[s] = OrbitMath.CircularSpeed(Config.shells[s].ringRadius, _k);
 
+            InitLaser();
+
             if (State.version < 2) MigrateFromVersion1();
             else if (State.version < 3) MigrateFromVersion2();
             else if (State.version < 4) MigrateFromVersion3();
+            State.version = GameState.CurrentVersion; // 5: cleanup ships (GrantShips)
 
             int maxId = 0;
             foreach (var o in State.objects) maxId = Math.Max(maxId, o.id);
@@ -105,7 +111,6 @@ namespace Orbital.Simulation
             foreach (var o in State.objects)
                 if (o.kind == ObjectKind.DeadSatellite && o.ballistic <= 0) o.ballistic = 1; // dead satellites used to ignore drag
             DropAsteroids();
-            State.version = GameState.CurrentVersion;
         }
 
         private void DropAsteroids()
@@ -137,7 +142,6 @@ namespace Orbital.Simulation
             State.launches.Clear();
             State.homebound.Clear();
             DropAsteroids();
-            State.version = GameState.CurrentVersion;
         }
 
         private static double MapRadius(double r, double[] from, double[] to)
@@ -172,7 +176,6 @@ namespace Orbital.Simulation
                 sh.satelliteMods.Clear();
             }
             DropAsteroids();
-            State.version = GameState.CurrentVersion;
         }
 
         // ------------------------------------------------------------------ queries used by views
@@ -212,17 +215,17 @@ namespace Orbital.Simulation
         /// The flight a launch into <paramref name="shell"/> / <paramref name="family"/> starting at
         /// <paramref name="t0"/> will take (the preview and the launch itself use this, so they match exactly).
         /// </summary>
-        public LaunchRecord PlanLaunch(int shell, int family, double t0)
+        public LaunchRecord PlanLaunch(int shell, int family, double t0, Payload payload = Payload.Satellite)
         {
             var sc = Config.shells[shell];
             double inc = Config.LaunchInclination(family);
             OrbitMath.LaunchPlane(Config.LaunchLatitude, OrbitMath.SiteLongitude(0, t0 + AscentLag, _k), inc, out double raan, out double u0);
             var l = new LaunchRecord
             {
-                shell = shell, family = family, mods = State.launchMods, t0 = t0, raan = raan, inclination = inc,
+                shell = shell, family = family, mods = Payloads.Mods(payload, State.launchMods), payload = payload, t0 = t0, raan = raan, inclination = inc,
                 perigeeU = u0 + AscentDownrange(inc), equatorial = Config.IsEquatorial(shell, family),
                 // Each satellite gets its own altitude slot; the next launch's is known in advance.
-                apogeeRadius = sc.ringRadius + (Slot(State.nextId, 1) - 0.5) * sc.slotSpread
+                apogeeRadius = Payloads.IsShip(payload) ? ShipRadius(shell) : sc.ringRadius + (Slot(State.nextId, 1) - 0.5) * sc.slotSpread
             };
             if (l.equatorial)
             {
@@ -234,7 +237,7 @@ namespace Orbital.Simulation
                 double node = Math.PI * Math.Ceiling((l.perigeeU + lead) / Math.PI);
                 if (Slot(State.nextId, 2) < 0.5) node += Math.PI;
                 CoastTo(l, node - lead);
-                l.drift = (Slot(State.nextId, 3) * 2 - 1) * MaxGeoDrift;
+                if (!Payloads.IsShip(payload)) l.drift = (Slot(State.nextId, 3) * 2 - 1) * MaxGeoDrift; // ships keep drifting
             }
             Schedule(l);
             return l;
@@ -358,6 +361,8 @@ namespace Orbital.Simulation
             UpdateFlux();
             if (conjunctions) Conjunctions(now, dt);
             FluxHits(now, dt);
+            RunShips(now, dt);
+            FireGroundLaser(dt);
             for (int s = 0; s < State.shells.Length; s++) UntrackedDynamics(s, now, dt);
             Compact();
             RefreshCounts();
@@ -368,19 +373,20 @@ namespace Orbital.Simulation
 
         // ------------------------------------------------------------------ launches
 
-        private void DoLaunch(int shell, SimEventType type)
+        private void DoLaunch(int shell, SimEventType type, int family, Payload payload)
         {
             var s = State.shells[shell];
-            double cost = GetLaunchCost(shell);
+            double cost = GetLaunchCost(shell, family, State.launchMods, payload);
             State.money -= cost;
-            var l = PlanLaunch(shell, State.selectedFamily, State.simTime);
+            var l = PlanLaunch(shell, family, State.simTime, payload);
             l.id = State.nextId++;
             State.launches.Add(l);
-            _inFlight[shell] += SatellitesPerLaunch(l.mods);
+            if (Payloads.IsShip(payload)) _shipsInFlight[shell]++;
+            else _inFlight[shell] += SatellitesPerLaunch(l.mods);
             s.totalLaunches++;
             // Separation hardware: small untracked pieces in the low shell the ascent passes through.
             AddUntracked(BandOf(Config.parkingRadius), l.family, Config.shells[shell].launchDebris * Mods.launchDebrisMultiplier);
-            Push(type, shell, l.family, cost, l.mods, l.id, 0, SitePosition(l.t0));
+            Push(type, shell, l.family, cost, l.mods, l.id, 0, SitePosition(l.t0), payload);
         }
 
         private void AdvanceLaunches(double now, double dt)
@@ -471,12 +477,13 @@ namespace Orbital.Simulation
         {
             var r = State.objects[ri];
             r.kind = ObjectKind.Satellite;
+            r.payload = l.payload;
             r.orbit = InsertionOrbit(l, out r.stationAt);
             r.mass = Config.satelliteMass;
             r.radius = Config.satelliteRadius;
             r.ballistic = 1;
             r.shell = l.shell;
-            r.lifespan = GetSatelliteLifespan(l.shell, l.mods);
+            r.lifespan = GetLifespan(l.shell, l.mods, l.payload);
             r.expiry = now + r.lifespan;
             r.born = now;
             r.clearUntil = now + Config.warningTime;
@@ -511,7 +518,7 @@ namespace Orbital.Simulation
                 AddObject(upper, now);
                 upperId = upper.id;
             }
-            Push(SimEventType.OrbitInsertion, l.shell, 0, 0, l.mods, r.id, upperId, pos);
+            Push(SimEventType.OrbitInsertion, l.shell, 0, 0, l.mods, r.id, upperId, pos, l.payload);
         }
 
         // ------------------------------------------------------------------ drag, reentry, lifetimes
@@ -559,9 +566,9 @@ namespace Orbital.Simulation
         private void Expire(int i, SpaceObject o)
         {
             o.clearUntil = State.simTime + Config.warningTime;
-            if (LaunchMods.Has(o.mods, LaunchMod.DeorbitKit) || Mods.deorbitChance > 0 && _rand() < Mods.deorbitChance)
+            if (o.IsShip || LaunchMods.Has(o.mods, LaunchMod.DeorbitKit) || Mods.deorbitChance > 0 && _rand() < Mods.deorbitChance)
             {
-                Push(SimEventType.SatelliteDeorbited, o.shell, 0, 0, 0, o.id, 0, _pos[i]);
+                Push(SimEventType.SatelliteDeorbited, o.shell, 0, 0, 0, o.id, 0, _pos[i], o.payload);
                 // Retro-burn: the periapsis drops into the atmosphere and it reenters (visibly) instead of lingering.
                 o.kind = ObjectKind.DeadSatellite;
                 o.orbit = OrbitMath.RetroBurn(o.orbit, State.simTime, DeorbitPeriapsis, _k);
@@ -801,7 +808,7 @@ namespace Orbital.Simulation
             {
                 case ObjectKind.Satellite:
                     State.shells[o.shell].satellitesLost++;
-                    Push(SimEventType.SatelliteDestroyed, o.shell, fragments, o.family, o.mods, o.id, otherId, where);
+                    Push(SimEventType.SatelliteDestroyed, o.shell, fragments, o.family, o.mods, o.id, otherId, where, o.payload);
                     if (intact)
                     {
                         o.kind = ObjectKind.DeadSatellite;
@@ -826,7 +833,7 @@ namespace Orbital.Simulation
                         break;
                     }
                     State.shells[o.shell].launchFailures++;
-                    Push(SimEventType.LaunchLost, o.shell, fragments, 0, o.mods, o.launchId, o.id, where);
+                    Push(SimEventType.LaunchLost, o.shell, fragments, 0, o.mods, o.launchId, o.id, where, flight != null ? flight.payload : Payload.Satellite);
                     break;
                 default:
                     Push(SimEventType.Breakup, o.shell, fragments, 0, (int)o.kind, o.id, otherId, where);
@@ -909,27 +916,6 @@ namespace Orbital.Simulation
             // Drag: residence time in the band.
             double drag = DragRemovalRate(s) * dt;
             if (drag > 0) for (int f = 0; f < u.Length; f++) u[f] -= u[f] * Math.Min(1, drag);
-
-            // Cleanup tech sweeps small debris, paid per piece, only as far as the money goes.
-            double cleanup = Mods.cleanupRate[s];
-            if (cleanup > 0)
-            {
-                double perPiece = GetAutoCleanCostPerPiece(s);
-                double want = cleanup * dt;
-                if (perPiece > 0) want = Math.Min(want, Math.Max(0, State.money) / perPiece);
-                double removed = RemoveUntracked(s, want);
-                State.money -= removed * perPiece;
-            }
-
-            // Capture Nets pull large objects into the atmosphere, paid per object.
-            double capture = Mods.captureRate[s] * dt;
-            if (capture > 0 && _capturable[s] > 0)
-            {
-                int catches = (int)capture;
-                if (_rand() < capture - catches) catches++;
-                double price = GetCaptureCost(s);
-                for (int c = 0; c < catches && State.money >= price && DeorbitTrackedDebris(s); c++) State.money -= price;
-            }
 
             // Collisions among untracked pieces: integer part + Bernoulli remainder of the expected count.
             double expected = DebrisCollisionRate(s) * dt;
@@ -1053,8 +1039,9 @@ namespace Orbital.Simulation
             return false;
         }
 
-        /// <summary>Sends object i down into the atmosphere, and collects its bounty.</summary>
-        private void Deorbit(int i)
+        /// <summary>Sends object i down into the atmosphere, and collects its bounty. <paramref name="shipId"/> is the Hunter
+        /// Ship that shot it, if one did.</summary>
+        private void Deorbit(int i, int shipId = 0)
         {
             var o = State.objects[i];
             int shell = o.shell;
@@ -1062,7 +1049,7 @@ namespace Orbital.Simulation
             o.orbit = OrbitMath.RetroBurn(o.orbit, State.simTime, DeorbitPeriapsis, _k);
             o.ballistic = Math.Max(o.ballistic, 2);
             o.clearUntil = State.simTime + Config.warningTime;
-            Push(SimEventType.CleanupDeorbit, shell, 0, 0, 0, o.id, 0, where);
+            Push(SimEventType.CleanupDeorbit, shell, 0, 0, 0, o.id, shipId, where);
             if (Mods.salvageLevel <= 0) return;
             double bounty = GetSalvageBounty(shell);
             State.money += bounty;
@@ -1168,12 +1155,16 @@ namespace Orbital.Simulation
         {
             Array.Clear(_satellites, 0, _satellites.Length);
             Array.Clear(_inFlight, 0, _inFlight.Length);
+            Array.Clear(_shipsInFlight, 0, _shipsInFlight.Length);
+            Array.Clear(_hunters, 0, _hunters.Length);
+            Array.Clear(_sweepers, 0, _sweepers.Length);
             Array.Clear(_trackedDebris, 0, _trackedDebris.Length);
             Array.Clear(_capturable, 0, _capturable.Length);
             Array.Clear(_incomeWeight, 0, _incomeWeight.Length);
             foreach (var o in State.objects)
             {
-                if (o.kind == ObjectKind.Satellite)
+                if (o.IsShip) (o.IsHunter ? _hunters : _sweepers)[o.shell]++;
+                else if (o.kind == ObjectKind.Satellite)
                 {
                     _satellites[o.shell]++;
                     _incomeWeight[o.shell] += GetIncomeFactor(o.shell, o.family, o.mods);
@@ -1185,7 +1176,8 @@ namespace Orbital.Simulation
                 }
             }
             foreach (var l in State.launches)
-                if (!l.IsRecovery && !l.IsLunar) _inFlight[l.shell] += SatellitesPerLaunch(l.mods);
+                if (Payloads.IsShip(l.payload)) _shipsInFlight[l.shell]++;
+                else if (!l.IsRecovery && !l.IsLunar) _inFlight[l.shell] += SatellitesPerLaunch(l.mods);
         }
     }
 }

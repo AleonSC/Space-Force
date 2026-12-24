@@ -150,11 +150,13 @@ namespace Orbital.UI
                 switch (e.type)
                 {
                     case SimEventType.OrbitInsertion:
-                        if (sim.TryGetObject(e.id, out var sat))
+                        if (Payloads.IsShip(e.payload)) SpawnWorld(e, Payloads.Tag(e.payload) + " READY", UIFactory.Green);
+                        else if (sim.TryGetObject(e.id, out var sat))
                             SpawnWorld(e, "+$" + NumberFormatter.Format(PerSatellite(sim, e.shell, sat.family, sat.mods)) + "/s", UIFactory.Green);
                         break;
                     case SimEventType.SatelliteDestroyed:
-                        SpawnWorld(e, "-$" + NumberFormatter.Format(PerSatellite(sim, e.shell, (int)e.value2, e.flags)) + "/s", UIFactory.Red, 1.1f);
+                        if (Payloads.IsShip(e.payload)) SpawnWorld(e, Payloads.Tag(e.payload) + " LOST", UIFactory.Red, 1.1f);
+                        else SpawnWorld(e, "-$" + NumberFormatter.Format(PerSatellite(sim, e.shell, (int)e.value2, e.flags)) + "/s", UIFactory.Red, 1.1f);
                         break;
                     case SimEventType.LaunchLost:
                         SpawnWorld(e, "LAUNCH LOST", UIFactory.Red, 1.1f);

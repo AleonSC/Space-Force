@@ -52,7 +52,7 @@ namespace Orbital.View
             var state = sim.State;
             var k = sim.Physics;
             double t = _controller.RenderTime;
-            var l = sim.PlanLaunch(state.selectedShell, state.selectedFamily, t);
+            var l = sim.PlanLaunch(state.selectedShell, state.selectedFamily, t, state.selectedPayload);
             float unit = 0.0019f * _camera.Distance, width = unit * WorldSpace.GlowWidth;
             _ascent.widthMultiplier = _transfer.widthMultiplier = width;
             _orbit.widthMultiplier = width * 0.85f;

@@ -127,9 +127,9 @@ namespace Orbital.UI
                 foreach (var card in _cards)
                 {
                     if (!card.Open) continue;
-                    if (e.type == SimEventType.CleanupDeorbit && e.id == card.Threat) card.Say("Debris pulled down", UIFactory.Green);
+                    if (e.type == SimEventType.CleanupDeorbit && e.id == card.Threat) card.Say(e.id2 > 0 ? "Shot down by a Hunter" : "Debris pulled down", UIFactory.Green);
                     if (e.id != card.Satellite) continue;
-                    if (e.type == SimEventType.SatelliteDestroyed) card.Say("Satellite lost", UIFactory.Red);
+                    if (e.type == SimEventType.SatelliteDestroyed) card.Say(Payloads.IsShip(e.payload) ? "Ship lost" : "Satellite lost", UIFactory.Red);
                     else if (e.type == SimEventType.Dodge && e.value > 0) card.Say("Dodged", UIFactory.Green);
                     else if (e.type == SimEventType.ShieldHit && e.id2 > 0) card.Say("The shield held", UIFactory.Cyan);
                 }
@@ -297,9 +297,9 @@ namespace Orbital.UI
                 double left = w.time - _owner._controller.RenderTime;
                 _seconds.Begin().Append("<b>").AppendInt((long)System.Math.Ceiling(System.Math.Max(0, left))).Append("</b><size=15>s</size>");
                 _seconds.Commit();
-                _name.Begin().Append("<b>SAT ").AppendInt(o.id).Append("</b>  <size=12><color=#8AA0C0>").Append(sim.Config.shells[o.shell].name).Append("</color></size>");
+                _name.Begin().Append("<b>").Append(Payloads.Tag(o.payload)).Append(' ').AppendInt(o.id).Append("</b>  <size=12><color=#8AA0C0>").Append(sim.Config.shells[o.shell].name).Append("</color></size>");
                 _name.Commit();
-                var about = _about.Begin().Append(HoverInfo.KindName(w.threat.kind));
+                var about = _about.Begin().Append(HoverInfo.KindName(w.threat));
                 // Collision Avoidance takes them in this order, one each time it is ready.
                 double rate = sim.Mods.autoDodgesPerMinute, wait = rate > 0 ? sim.AutoDodgeWait + place * 60 / rate : double.MaxValue;
                 if (wait < left && sim.CanDodge(o)) about.Append("  <color=#4FD8FF>auto-dodge ").AppendInt((long)System.Math.Ceiling(wait)).Append("s</color>");

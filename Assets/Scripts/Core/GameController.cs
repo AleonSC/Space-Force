@@ -293,18 +293,26 @@ namespace Orbital.Core
 
         // ---------------------------------------------------------------- commands (called by UI)
 
-        public bool Launch() => Sim.Launch(State.selectedShell);
+        /// <summary>Launches the picked payload. Ships go up one at a time: the next launch carries a satellite again.</summary>
+        public bool Launch()
+        {
+            if (!Sim.Launch(State.selectedShell, State.selectedPayload)) return false;
+            Sim.SelectPayload(Payload.Satellite);
+            return true;
+        }
+        /// <summary>Picks what the next launch carries. False if it is still locked.</summary>
+        public bool SelectPayload(Payload payload) => Sim.SelectPayload(payload);
         public bool Clean() => Sim.Clean(State.selectedShell);
         /// <summary>Hold Clean: sweep the selected shell while on.</summary>
         public void SetSweeping(bool on) => Sim.SetSweeping(on);
         public bool BuyUpgrade(int index) => Sim.BuyUpgrade(index);
         /// <summary>Fits a module to a satellite in orbit, or switches its fitted shield on or off.</summary>
         public bool UseModule(int satelliteId, LaunchMod mod) => Sim.UseModule(satelliteId, mod);
-        /// <summary>Fits a module to every satellite in a band (-1 = all bands) that lacks it.</summary>
         /// <summary>Moves a satellite out of the way of what is about to hit it.</summary>
         public bool Dodge(int satelliteId) => Sim.Dodge(satelliteId);
         /// <summary>Pays to pull one large piece of debris down at once.</summary>
         public bool PullDown(int objectId) => Sim.PullDown(objectId);
+        /// <summary>Fits a module to every satellite and ship in a band (-1 = all bands) that lacks it.</summary>
         public bool FitFleet(int shell, LaunchMod mod) => Sim.FitFleet(shell, mod);
         public void SetFleetShields(int shell, bool on) => Sim.SetFleetShields(shell, on);
         public void SelectShell(int shell) => Sim.SelectShell(shell);

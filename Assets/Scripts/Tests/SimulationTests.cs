@@ -569,7 +569,7 @@ namespace Orbital.Tests
                     sb.Append(f.Name).Append('=').Append(f.GetValue(mods) is double[] a ? string.Join(",", a) : f.GetValue(mods)).Append(' ');
                 return sb.ToString();
             }
-            // Targeting Data works on cleanup tech, so own some; every other line must do something by itself.
+            // Targeting Data works on the cleanup tools, so own some; every other line must do something by itself.
             state.upgrades[cfg.FindUpgradeIndex("nets")].level = 1;
             for (int u = 0; u < cfg.upgrades.Length; u++)
             {
@@ -645,36 +645,245 @@ namespace Orbital.Tests
             Assert.AreEqual(bare, sim.GetLaunchCost(1), 1e-6, "every satellite deorbits anyway");
         }
 
-        [Test]
-        public void CaptureNets_PullDownLargeObjects_PaidEach_AndLeaveSmallDebris()
+        // ------------------------------------------------------------------ cleanup ships and the Ground Laser
+
+        /// <summary>A ship at work in a circular orbit.</summary>
+        private static SpaceObject Ship(GameState s, Payload payload, int shell, double a, double inclination = 0.5, double life = 1e9)
         {
-            const int Dead = 30;
+            var ship = new SpaceObject { id = s.nextId++, kind = ObjectKind.Satellite, payload = payload, shell = shell, mass = 500, radius = 0.0031,
+                orbit = new OrbitalElements { a = a, i = inclination }, lifespan = life, expiry = life, born = -100 };
+            s.objects.Add(ship);
+            return ship;
+        }
+
+        [Test]
+        public void Ships_NeedTheirUpgrade_CostMore_AndPayTheSameCrowdingFee()
+        {
+            var plain = NewSim(TestConfigs.Default());
+            Assert.IsTrue(plain.IsUnlocked(Payload.Satellite));
+            foreach (var p in new[] { Payload.HunterShip, Payload.SweeperShip })
+            {
+                Assert.IsFalse(plain.SelectPayload(p));
+                Assert.IsFalse(plain.Launch(0, p), "not unlocked");
+                var sim = WithUpgrade(p == Payload.HunterShip ? "nets" : "sweepers", 1, s => AddSatellites(s, 30));
+                Assert.IsTrue(sim.SelectPayload(p));
+                double fee = sim.GetRocketPrice(0) * sim.GetCrowdingFee(0), cost = sim.GetLaunchCost(0, 0, 0, p), money = sim.State.money;
+                Assert.AreEqual(sim.GetRocketPrice(0) * _config.PayloadCost(p) + fee, cost, 1e-9);
+                Assert.Greater(cost, sim.GetLaunchCost(0));
+                Assert.IsTrue(sim.Launch(0, p));
+                Assert.AreEqual(money - cost, sim.State.money, 1e-3);
+                Assert.AreEqual(1, sim.GetShipsInFlight(0));
+                Assert.AreEqual(0, sim.GetInFlightCount(0), "it will not earn");
+                Assert.AreEqual(31, sim.GetTraffic(0), "but it crowds the band");
+            }
+        }
+
+        [Test]
+        public void Ships_FlyLikeSatellites_EarnNothing_WearOut_AndBurnUp()
+        {
+            for (int shell = 0; shell < 3; shell++)
+            {
+                var sim = WithUpgrade("nets", 1);
+                sim.ToggleLaunchMod(LaunchMod.Rideshare); // means nothing to a ship
+                double ring = _config.shells[shell].ringRadius, offset = _config.shells[shell].shipOffset;
+                for (int k = 0; k < 2; k++)
+                {
+                    Assert.IsTrue(sim.Launch(shell, Payload.HunterShip));
+                    sim.Advance(sim.GetLaunchCooldownDuration() + 0.2);
+                }
+                while (sim.State.launches.Count > 0) sim.Tick(); // either may get there first
+                Assert.AreEqual(2, sim.GetShipCount(shell, Payload.HunterShip), "shell " + shell);
+                Assert.AreEqual(0, sim.GetSatelliteCount(shell));
+                Assert.AreEqual(0, sim.IncomePerSecond, 1e-9, "ships earn nothing");
+                var ships = sim.State.objects.FindAll(o => o.IsShip);
+                Assert.AreEqual(2, ships.Count);
+                ships.Sort((a, b) => a.orbit.a.CompareTo(b.orbit.a));
+                Assert.AreEqual(ring - offset, ships[0].orbit.a, 0.03, "shell " + shell);
+                Assert.AreEqual(ring + offset, ships[1].orbit.a, 0.03, "in high bands one drifts each way, shell " + shell);
+                double life = sim.GetLifespan(shell, 0, Payload.HunterShip);
+                Assert.AreEqual(sim.GetSatelliteLifespan(shell, 0) * _config.shipLifespan, life, 1e-9);
+                long cursor = sim.Events.Head;
+                sim.Advance(life + 0.5);
+                Assert.AreEqual(0, sim.GetShipCount(shell), "shell " + shell);
+                Assert.AreEqual(2, CountEvents(sim, cursor, SimEventType.SatelliteDeorbited), "they take themselves down, shell " + shell);
+            }
+        }
+
+        [Test]
+        public void HunterShip_ShootsLargeDebrisInRange_ForFree_AndLeavesTheRest()
+        {
+            const double Ring = 4.1644;
             void Setup(GameState s)
             {
-                s.money = 1e6;
-                AddSatellites(s, Dead, 1, 4.1644);
-                foreach (var o in s.objects) o.kind = ObjectKind.DeadSatellite;
+                s.money = 1000;
+                s.nextId = 500;
+                Ship(s, Payload.HunterShip, 1, Ring);
+                for (int i = 0; i < 3; i++) // two ahead of it on its own orbit, one on the far side of the Earth
+                    s.objects.Add(new SpaceObject { id = 1 + i, kind = ObjectKind.DeadSatellite, shell = 1, mass = 500, radius = 0.003, born = -100,
+                        orbit = new OrbitalElements { a = Ring, i = 0.5, m0 = i == 0 ? 0.3 : i == 1 ? 0.15 : Math.PI } });
                 s.shells[1].untracked[0] = 20;
             }
-            var idle = NewSim(TestConfigs.Default(), Setup);
-            idle.Advance(60);
-            Assert.AreEqual(Dead, idle.GetTrackedDebris(1), "nothing else brings MEO debris down");
+            var sim = WithUpgrade("nets", 1, Setup);
+            bool Falling(int id) => !sim.CanPullDown(sim.State.objects.Find(o => o.id == id));
+            long cursor = sim.Events.Head;
+            sim.Tick();
+            Assert.IsTrue(Falling(2), "the nearest first");
+            Assert.IsFalse(Falling(1), "one shot, then it reloads");
+            Assert.AreEqual(1, CountEvents(sim, cursor, SimEventType.CleanupDeorbit));
+            for (long e = cursor; e < sim.Events.Head; e++)
+                if (sim.Events.Get(e).type == SimEventType.CleanupDeorbit) Assert.AreEqual(500, sim.Events.Get(e).id2, "says which ship fired");
+            sim.Advance(sim.GetHunterReload() - 0.5);
+            Assert.IsFalse(Falling(1));
+            sim.Advance(1);
+            Assert.IsTrue(Falling(1));
+            sim.Advance(60);
+            Assert.IsFalse(Falling(3), "out of range");
+            Assert.AreEqual(1000, sim.State.money, 1e-6, "running a ship is free");
+            Assert.AreEqual(20, sim.GetUntrackedDebris(1), 0.5, "small debris is for the other tools");
 
-            var sim = WithUpgrade("nets", 6, Setup);
-            Assert.AreEqual(0, sim.GetEffectiveCleanupRate(1), "small debris is left to the other tools");
-            double price = sim.GetCaptureCost(1);
-            Assert.AreEqual(price * 0.3, sim.GetAutoCleanSpendRate(1), 1e-9);
-            sim.Advance(60); // 0.3 a second: about 18
-            int caught = 0;
-            foreach (var o in sim.State.objects) if (o.IsDebris && o.orbit.Periapsis < _config.reentryRadius) caught++;
-            caught += Dead - sim.GetTrackedDebris(1);
-            Assert.That(caught, Is.InRange(9, 28));
-            Assert.AreEqual(1e6 - caught * price, sim.State.money, 1e-6, "each is paid once, also while it falls");
-            Assert.Greater(sim.GetUntrackedDebris(1), 19);
+            var better = WithUpgrade("nets", 3);
+            Assert.AreEqual(sim.GetHunterReload() / 1.6, better.GetHunterReload(), 1e-9);
+            Assert.AreEqual(sim.GetHunterRange(1) * 1.3, better.GetHunterRange(1), 1e-9);
+        }
 
-            sim.State.money = price * 0.5;
-            Assert.AreEqual(0, sim.GetAutoCleanSpendRate(1));
-            Assert.IsTrue(sim.IsCleanupUnpaid(1));
+        [Test]
+        public void HunterShip_ShootsWhatIsAboutToHitSomethingFirst()
+        {
+            var sim = WithUpgrade("nets", 1, s =>
+            {
+                OnCollisionCourse(s, 1, 30);
+                var ship = Ship(s, Payload.HunterShip, 1, 4.1644);
+                ship.orbit = Crossing(0.5, 30, 0);
+                ship.orbit.m0 -= 0.25; // follows the satellite it protects
+                ship.readyAt = 15;
+                s.objects.Add(new SpaceObject { id = 300, kind = ObjectKind.Fragment, shell = 1, mass = 100, radius = 0.003, born = -100, orbit = ship.orbit });
+                s.objects[s.objects.Count - 1].orbit.m0 -= 0.05; // closer to the ship than the threat is
+                _config.shells[1].hunterRange = 20;
+            });
+            sim.Advance(14);
+            Assert.AreEqual(1, sim.Warnings.Count);
+            sim.Advance(1.5);
+            Assert.IsFalse(sim.CanPullDown(sim.State.objects.Find(o => o.id == 101)), "the threat");
+            Assert.IsTrue(sim.CanPullDown(sim.State.objects.Find(o => o.id == 300)), "not the nearest");
+            Assert.AreEqual(0, sim.Warnings.Count);
+        }
+
+        [Test]
+        public void SweeperShip_CollectsTheSmallDebrisOfItsBand()
+        {
+            var sim = WithUpgrade("sweepers", 1, s =>
+            {
+                s.money = 1000;
+                Ship(s, Payload.SweeperShip, 1, 4.1644);
+                s.shells[1].untracked[0] = s.shells[2].untracked[0] = 100;
+            });
+            Assert.AreEqual(_config.sweeperRate, sim.GetEffectiveCleanupRate(1), 1e-9);
+            Assert.AreEqual(0, sim.GetEffectiveCleanupRate(2), "no ship there");
+            sim.Advance(20);
+            Assert.AreEqual(100 - 20 * _config.sweeperRate, sim.GetUntrackedDebris(1), 0.5);
+            Assert.AreEqual(100, sim.GetUntrackedDebris(2), 0.5);
+            Assert.AreEqual(1000, sim.State.money, 1e-6);
+            Assert.AreEqual(1.6, WithUpgrade("sweepers", 3).GetSweeperRate() / _config.sweeperRate, 1e-9);
+        }
+
+        [Test]
+        public void GroundLaser_HitsOnlyWhatPassesOverhead_AndIsPaidPerPiece()
+        {
+            var sim = WithUpgrade("laser", 4, s => { s.money = 1000; s.shells[0].untracked[1] = 4; s.shells[1].untracked[1] = 1000; });
+            Assert.AreEqual(0, sim.GetEffectiveCleanupRate(1), "MEO is out of its reach");
+
+            // With little debris about, its rate is the debris overhead: compare with really flying it over the station.
+            var rng = new System.Random(5);
+            var k = _config.Physics;
+            int over = 0, samples = 200000;
+            for (int i = 0; i < samples; i++)
+            {
+                double t = rng.NextDouble() * 1000;
+                var el = new OrbitalElements { a = _config.shells[0].ringRadius, i = _config.FamilyInclination(0, 1), raan = rng.NextDouble() * 2 * Math.PI, m0 = rng.NextDouble() * 2 * Math.PI };
+                if (sim.IsOverLaser(el.PositionAt(t, k), t)) over++;
+            }
+            double share = over / (double)samples;
+            Assert.That(share, Is.InRange(0.001, 0.2));
+            Assert.AreEqual(4 * share / _config.laserDwell, sim.GetLaserRate(), 0.05 * 4 * share / _config.laserDwell);
+
+            // With plenty it works flat out, and only while there is money.
+            sim = WithUpgrade("laser", 1, s => { s.money = 1000; s.shells[0].untracked[1] = 5000; });
+            foreach (var shell in _config.shells) shell.debrisDecayTime = 0; // only the laser takes debris away
+            Assert.AreEqual(3, sim.GetLaserRate(), 1e-9);
+            double before = sim.GetUntrackedDebris(0);
+            sim.Tick();
+            Assert.AreEqual(1000 - 0.3 * _config.laserCostPerPiece, sim.State.money, 1e-6);
+            Assert.That(before - sim.GetUntrackedDebris(0), Is.LessThan(0.31));
+            sim.State.money = 0;
+            Assert.AreEqual(0, sim.GetLaserRate());
+            Assert.IsTrue(sim.IsCleanupUnpaid(0));
+            Assert.IsFalse(sim.IsCleanupUnpaid(1));
+        }
+
+        [Test]
+        public void AutoLauncher_ReplacesAShipBeforeItWearsOut_Once()
+        {
+            var sim = NewSim(TestConfigs.Default(), s =>
+            {
+                s.upgrades[_config.FindUpgradeIndex("nets")].level = 1;
+                s.upgrades[_config.FindUpgradeIndex("auto_launcher")].level = 1;
+                Ship(s, Payload.HunterShip, 1, 4.1644, _config.FamilyInclination(1, 1), 200).family = 1;
+            });
+            sim.Advance(100);
+            Assert.AreEqual(0, sim.GetShipsInFlight(1), "too early");
+            int most = 0;
+            while (sim.State.simTime < 230)
+            {
+                sim.Tick();
+                most = Math.Max(most, sim.GetShipsInFlight(1) + sim.GetShipCount(1));
+            }
+            Assert.AreEqual(2, most, "one replacement");
+            Assert.AreEqual(1, sim.GetShipCount(1));
+            Assert.AreEqual(1, sim.State.objects.Find(o => o.IsShip).family, "in the same plane");
+            Assert.Greater(sim.GetSatelliteCount(0) + sim.GetInFlightCount(0), 5, "satellites still go up");
+        }
+
+        [Test]
+        public void Ships_WorkWhileOffline()
+        {
+            var sim = WithUpgrade("nets", 6, s =>
+            {
+                s.upgrades[_config.FindUpgradeIndex("sweepers")].level = 1;
+                AddSatellites(s, 20, 1, 4.1644);
+                foreach (var o in s.objects) o.kind = ObjectKind.DeadSatellite;
+                Ship(s, Payload.HunterShip, 1, 4.4644);
+                Ship(s, Payload.SweeperShip, 1, 3.8644);
+                s.shells[1].untracked[0] = 100;
+            });
+            sim.SimulateOffline(600);
+            Assert.Less(sim.GetTrackedDebris(1), 10);
+            Assert.AreEqual(0, sim.GetUntrackedDebris(1), 1);
+        }
+
+        [Test]
+        public void Version4Save_SwapsItsToolsForShips_Once()
+        {
+            GameState old = null;
+            var sim = NewSim(TestConfigs.Default(), s =>
+            {
+                old = s;
+                s.version = 4;
+                s.upgrades[_config.FindUpgradeIndex("nets")].level = 4;
+                s.upgrades[_config.FindUpgradeIndex("sweepers")].level = 1;
+                s.upgrades.Add(new UpgradeLevel { id = "tugs", level = 2 });
+                AddSatellites(s, 3);
+                AddSatellites(s, 3, 1, 4.1644);
+            });
+            Assert.AreEqual(GameState.CurrentVersion, sim.State.version);
+            Assert.AreEqual(3, old.upgrades[_config.FindUpgradeIndex("sweepers")].level, "drones cost more than the first ships do");
+            for (int shell = 0; shell < 3; shell++)
+            {
+                Assert.AreEqual(shell < 2 ? 2 : 0, sim.GetShipCount(shell, Payload.HunterShip), "one per three levels, where it has satellites");
+                Assert.AreEqual(shell < 2 ? 1 : 0, sim.GetShipCount(shell, Payload.SweeperShip));
+            }
+            var again = new SimulationService(_config, SaveSystem.FromJson(SaveSystem.ToJson(sim.State)));
+            Assert.AreEqual(2, again.GetShipCount(0, Payload.HunterShip), "only once, and they are saved");
+            Assert.AreEqual(1, again.GetShipCount(1, Payload.SweeperShip));
         }
 
         [Test]

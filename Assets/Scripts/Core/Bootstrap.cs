@@ -47,6 +47,7 @@ namespace Orbital.Core
             var sky = SpaceBackdrop.Create(world.transform, camera);
             MoonView.Create(world.transform, controller, camera);
             var earth = EarthView.Create(world.transform, controller, camera);
+            GroundLaserView.Create(world.transform, controller, camera);
             var fx = EffectsView.Create(world.transform, controller, camera);
             var objects = ObjectsView.Create(world.transform, controller, camera, fx);
             fx.Debris = DebrisCloudView.Create(world.transform, controller, camera);

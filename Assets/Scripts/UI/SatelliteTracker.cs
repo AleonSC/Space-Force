@@ -9,7 +9,7 @@ using UnityEngine.UI;
 namespace Orbital.UI
 {
     /// <summary>
-    /// Satellite tracker: every working satellite with the lifespan it has left, and its modules (energy shield, solar
+    /// Satellite tracker: every cleanup ship and working satellite with the lifespan it has left, and its modules (energy shield, solar
     /// panels, ion drive) to fit or switch right there. Above the list: a band filter, the same modules for the whole
     /// fleet, and what new launches are fitted with. Clicking a satellite sends the close-up camera to it.
     /// It takes the place of the upgrade panel while open. Only the rows in view exist, so big fleets stay cheap.
@@ -31,7 +31,7 @@ namespace Orbital.UI
         private readonly TextMeshProUGUI _empty;
         private readonly List<Row> _rows = new List<Row>();
 
-        // The list, newest satellite first. While the pointer is over it nothing moves: satellites that are gone keep
+        // The list: ships, then satellites, the newest of each first. While the pointer is over it nothing moves: satellites that are gone keep
         // their place (greyed out) until it leaves, so a click never lands on the wrong one.
         private readonly List<int> _ids = new List<int>(), _scratch = new List<int>();
         private readonly HashSet<int> _listed = new HashSet<int>();
@@ -179,13 +179,13 @@ namespace Orbital.UI
 
             RebuildList();
             int all = 0;
-            for (int s = 0; s < sim.ShellCount; s++) all += sim.GetSatelliteCount(s);
+            for (int s = 0; s < sim.ShellCount; s++) all += sim.GetSatelliteCount(s) + sim.GetShipCount(s);
             for (int i = 0; i < _filterLabels.Length; i++)
             {
                 bool on = i - 1 == _band;
                 Tint(_filterBgs[i], on ? UIFactory.SegmentOnColor : UIFactory.Clear);
                 _filterLabels[i].Begin().Append(on ? "<b>" : "<color=#B3C2D8><b>").Append(i == 0 ? "All" : sim.Config.shells[i - 1].name)
-                    .Append(on ? "</b>" : "</b></color>").Append(" <size=12><color=#8AA0C0>").AppendInt(i == 0 ? all : sim.GetSatelliteCount(i - 1)).Append("</color></size>");
+                    .Append(on ? "</b>" : "</b></color>").Append(" <size=12><color=#8AA0C0>").AppendInt(i == 0 ? all : sim.GetSatelliteCount(i - 1) + sim.GetShipCount(i - 1)).Append("</color></size>");
                 _filterLabels[i].Commit();
             }
 
@@ -203,7 +203,8 @@ namespace Orbital.UI
                 _fleet[i].Note.Commit();
             }
 
-            int mods = state.launchMods, shell = state.selectedShell;
+            var payload = state.selectedPayload;
+            int mods = Payloads.Mods(payload, state.launchMods), shell = state.selectedShell;
             for (int i = 0; i < _new.Length; i++)
             {
                 var mod = LaunchMods.Modules[i];
@@ -213,10 +214,10 @@ namespace Orbital.UI
                 _new[i].Note.Commit();
             }
             var nt = _newText.Begin().Append("life in ").Append(sim.Config.shells[shell].name).Append(' ');
-            AppendTime(nt, sim.GetSatelliteLifespan(shell, mods) / sim.GetDrain(mods));
-            nt.Append("  ·  risk ").AppendPercent(sim.GetNewSatelliteRisk(shell, mods));
+            AppendTime(nt, sim.GetLifespan(shell, mods, payload) / sim.GetDrain(mods));
+            if (!Payloads.IsShip(payload)) nt.Append("  ·  risk ").AppendPercent(sim.GetNewSatelliteRisk(shell, mods));
             double pay = sim.GetIncomeFactor(shell, state.selectedFamily, mods) / sim.GetIncomeFactor(shell, state.selectedFamily, 0) - 1;
-            if (pay > 0.005) nt.Append("  ·  <color=#5CF0AE>+").AppendPercent(pay).Append(" pay</color>");
+            if (pay > 0.005 && !Payloads.IsShip(payload)) nt.Append("  ·  <color=#5CF0AE>+").AppendPercent(pay).Append(" pay</color>");
             _newText.Commit();
 
             PlaceRows(true);
@@ -227,13 +228,14 @@ namespace Orbital.UI
             _live.Clear();
             _scratch.Clear();
             var objects = Sim.State.objects;
-            for (int i = objects.Count - 1; i >= 0; i--)
-            {
-                var o = objects[i];
-                if (o.kind != ObjectKind.Satellite || _band >= 0 && o.shell != _band) continue;
-                _live[o.id] = o;
-                _scratch.Add(o.id);
-            }
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = objects.Count - 1; i >= 0; i--)
+                {
+                    var o = objects[i];
+                    if (o.kind != ObjectKind.Satellite || o.IsShip != (pass == 0) || _band >= 0 && o.shell != _band) continue;
+                    _live[o.id] = o;
+                    _scratch.Add(o.id);
+                }
 
             bool hold = _ids.Count > 0 && RectTransformUtility.RectangleContainsScreenPoint(_viewport, GameInput.MousePosition, null);
             if (hold)
@@ -289,6 +291,7 @@ namespace Orbital.UI
             private readonly Meter _life;
             private readonly ModuleButton[] _modules = new ModuleButton[LaunchMods.Modules.Length];
             private int _index = -1, _id = -1;
+            private Payload _payload;
 
             public Row(SatelliteTracker owner, Transform content, float width)
             {
@@ -327,6 +330,7 @@ namespace Orbital.UI
                     _background.rectTransform.anchoredPosition = new Vector2(0, -index * RowStep);
                 }
                 if (id == _id && !refresh) return;
+                if (id != _id && !_owner._live.ContainsKey(id)) _payload = _owner.Sim.TryGetObject(id, out var gone) ? gone.payload : Payload.Satellite;
                 _id = id;
                 Fill();
             }
@@ -336,12 +340,16 @@ namespace Orbital.UI
                 var sim = _owner.Sim;
                 bool watched = _owner._controller.WatchedSatellite == _id;
                 bool live = _owner._live.TryGetValue(_id, out var o);
-                var n = _name.Begin().Append("<b>SAT ").AppendInt(_id).Append("</b>");
+                if (live) _payload = o.payload;
+                bool ship = Payloads.IsShip(_payload);
+                var icon = UIIcons.Get(PayloadPicker.IconFor(_payload));
+                if (_icon.sprite != icon) _icon.sprite = icon;
+                var n = _name.Begin().Append("<b>").Append(Payloads.Tag(_payload)).Append(' ').AppendInt(_id).Append("</b>");
                 if (live) n.Append("  <size=12><color=#8AA0C0>").Append(sim.Config.shells[o.shell].name).Append("</color></size>");
                 _name.Commit();
                 Tint(_background, watched && live ? UIFactory.SelectedRowColor : UIFactory.RowColor);
                 Tint(_border, watched && live ? UIFactory.Cyan : UIFactory.LineColor);
-                Tint(_icon, live ? UIFactory.Cyan : UIFactory.Hex(0x56657E));
+                Tint(_icon, !live ? UIFactory.Hex(0x56657E) : ship ? UIFactory.Green : UIFactory.Cyan);
 
                 var time = _time.Begin();
                 if (!live)

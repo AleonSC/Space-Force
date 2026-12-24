@@ -1,6 +1,7 @@
 using Orbital.Core;
 using System.Collections.Generic;
 using Orbital.Physics;
+using Orbital.Simulation;
 using UnityEngine;
 
 namespace Orbital.View
@@ -36,15 +37,19 @@ namespace Orbital.View
         public SweepCam SweepCam { get; set; }
         private Material _laserMaterial;
 
-        // Ground-based cleanup lasers: each shot climbs from a site on the surface, burns its target, then fades.
+        // Cleanup lasers: each shot climbs from its source (a Hunter or Sweeper Ship, the Ground Laser, or for the player's own
+        // sweeping a site on the surface), burns its target, then fades.
         private const float LaserTravel = 0.12f, LaserHold = 0.16f, LaserFade = 0.22f, LaserStagger = 0.07f;
         private const int MaxLasers = 48;
 
         private struct Zap
         {
-            public OrbitalElements orbit;  // moving target (untracked piece)
-            public bool fixedTarget;       // tracked object: aim at the event position
-            public Vector3 target, site;
+            public OrbitalElements orbit;  // target: an untracked piece...
+            public int targetId;           // ...or a tracked object
+            public int shipId;             // fired by this ship...
+            public bool station;           // ...or by the Ground Laser
+            public Vector3 target, site;   // where they were last seen
+            public Color color;
             public float start;
             public bool hit;
             public LineRenderer line;
@@ -66,7 +71,8 @@ namespace Orbital.View
         private readonly List<Wave> _rings = new List<Wave>();
         private readonly Stack<LineRenderer> _ringPool = new Stack<LineRenderer>();
 
-        // Auto-cleanup lasers: one shot per piece the cleanup tech removes, capped so fast-forward stays readable.
+        // One shot per piece the Sweeper Ships of a band (or, in the last place, the Ground Laser) remove, capped so
+        // fast-forward stays readable.
         private const float MaxAutoShotsPerSecond = 6f;
         private double[] _autoPending = System.Array.Empty<double>();
         private float[] _autoBudget = System.Array.Empty<float>();
@@ -396,8 +402,8 @@ namespace Orbital.View
                         Burst(p, Vector3.zero, 4, 0.02f, Smoke, 0.25f, 1f);
                         break;
                     case SimEventType.CleanupDeorbit:
-                        FireLaser(default, true, p, LaserStagger * 2);
-                        if (SweepCam != null) SweepCam.PushedDown(e.shell, e.id);
+                        Shoot(new Zap { targetId = e.id, target = p, shipId = e.id2, color = e.id2 > 0 ? Green : Laser }, e.id2 > 0 ? 0 : LaserStagger * 2);
+                        if (SweepCam != null && e.id2 == 0) SweepCam.PushedDown(e.shell, e.id); // not what a Hunter Ship shot
                         Flash(p, Green, 1.2f, 0.5f);
                         Burst(p, Vector3.zero, 6, 0.05f, Cyan, 0.2f, 0.8f);
                         break;
@@ -452,8 +458,8 @@ namespace Orbital.View
         }
 
         /// <summary>
-        /// Cleanup tech removes debris continuously (Mods.cleanupRate per second of sim time). Fire one laser per piece
-        /// removed, aimed at pieces that just vanished from the cloud when possible.
+        /// Sweeper Ships and the Ground Laser remove debris continuously. Show one shot per piece, aimed at pieces that just
+        /// vanished from the cloud when they are in reach.
         /// </summary>
         private void AutoCleanupLasers()
         {
@@ -461,34 +467,86 @@ namespace Orbital.View
             double simTime = sim.State.simTime;
             double dt = double.IsNaN(_lastSimTime) ? 0 : simTime - _lastSimTime;
             _lastSimTime = simTime;
-            if (dt <= 0) return;
+            if (dt <= 0 || Debris == null) return;
 
-            var rates = sim.Mods.cleanupRate;
-            if (_autoPending.Length != rates.Length)
+            int shells = sim.ShellCount;
+            if (_autoPending.Length != shells + 1)
             {
-                _autoPending = new double[rates.Length];
-                _autoBudget = new float[rates.Length];
+                _autoPending = new double[shells + 1];
+                _autoBudget = new float[shells + 1];
             }
-            for (int s = 0; s < rates.Length; s++)
+            for (int s = 0; s < shells; s++)
+                for (int n = ShotsDue(s, s, sim.GetShipCount(s, Payload.SweeperShip) * sim.GetSweeperRate(), dt); n > 0; n--) ShowSweeper(s);
+            for (int n = ShotsDue(shells, SimulationService.LaserBand, sim.GetLaserRate(), dt); n > 0; n--) ShowGroundLaser();
+        }
+
+        private int ShotsDue(int slot, int shell, double rate, double dt)
+        {
+            if (rate <= 0 || _controller.Sim.GetUntrackedDebris(shell) < 1) { _autoPending[slot] = 0; return 0; }
+            // Real-time shot budget; removals beyond it (fast-forward, big rates) are not shown.
+            _autoBudget[slot] = Mathf.Min(2f, _autoBudget[slot] + MaxAutoShotsPerSecond * _dt);
+            _autoPending[slot] = System.Math.Min(_autoPending[slot] + rate * dt, 2);
+            int shots = Mathf.Min((int)_autoPending[slot], (int)_autoBudget[slot]);
+            _autoPending[slot] -= shots;
+            _autoBudget[slot] -= shots;
+            return shots;
+        }
+
+        /// <summary>One of the band's sweepers draws in a piece near it.</summary>
+        private void ShowSweeper(int shell)
+        {
+            var sim = _controller.Sim;
+            SpaceObject ship = null;
+            int seen = 0;
+            foreach (var o in sim.State.objects)
+                if (o.IsShip && o.payload == Payload.SweeperShip && o.shell == shell && _rng.Next(++seen) == 0) ship = o;
+            if (ship == null) return;
+            Vector3 from = PositionOf(ship);
+            FindTargets(shell);
+            int nearest = -1;
+            float best = (float)sim.Config.shells[shell].ringRadius * 0.7f;
+            for (int i = 0; i < _targets.Count; i++)
             {
-                double rate = sim.GetEffectiveCleanupRate(s); // nothing fires while cleanup goes unpaid
-                if (rate <= 0 || sim.GetUntrackedDebris(s) < 1) { _autoPending[s] = 0; continue; }
-                // Real-time shot budget per shell; removals beyond it (fast-forward, big rates) are not shown.
-                _autoBudget[s] = Mathf.Min(2f, _autoBudget[s] + MaxAutoShotsPerSecond * _dt);
-                _autoPending[s] = System.Math.Min(_autoPending[s] + rate * dt, 2);
-                int shots = Mathf.Min((int)_autoPending[s], (int)_autoBudget[s]);
-                if (shots <= 0) continue;
-                _autoPending[s] -= shots;
-                _autoBudget[s] -= shots;
-                _targets.Clear();
-                if (Debris != null)
-                {
-                    Debris.CaptureVanished(s, _targets, shots);
-                    while (_targets.Count < shots && Debris.PickVisible(s, _rng, out var el)) _targets.Add(el);
-                }
-                for (int i = 0; i < _targets.Count; i++)
-                    FireLaser(_targets[i], false, Vector3.zero, (float)_rng.NextDouble() * LaserStagger * 2);
+                Vector3 p = PositionOf(_targets[i]);
+                float d = (p - from).magnitude;
+                if (d >= best || ThroughTheEarth(from, p)) continue;
+                best = d;
+                nearest = i;
             }
+            if (nearest >= 0) Shoot(new Zap { orbit = _targets[nearest], shipId = ship.id, color = Green }, 0);
+        }
+
+        /// <summary>The Ground Laser hits a piece that is passing over it.</summary>
+        private void ShowGroundLaser()
+        {
+            var sim = _controller.Sim;
+            double t = _controller.RenderTime;
+            if (GroundLaserView.Current == null || !GroundLaserView.Current.Built) return;
+            foreach (var z in _zaps) if (z.station) return; // it has one barrel
+            FindTargets(SimulationService.LaserBand);
+            foreach (var el in _targets)
+            {
+                if (!sim.IsOverLaser(el.PositionAt(t, sim.Physics), t)) continue;
+                Shoot(new Zap { orbit = el, station = true, color = Laser }, 0);
+                return;
+            }
+        }
+
+        /// <summary>Pieces of a band to choose a target from: first those that have just vanished.</summary>
+        private void FindTargets(int shell)
+        {
+            _targets.Clear();
+            Debris.CaptureVanished(shell, _targets, 8);
+            while (_targets.Count < 60 && Debris.PickVisible(shell, _rng, out var el)) _targets.Add(el);
+        }
+
+        private Vector3 PositionOf(in OrbitalElements el) => WorldSpace.ToUnity(el.PositionAt(_controller.RenderTime, _controller.Sim.Physics));
+        private Vector3 PositionOf(SpaceObject o) => PositionOf(o.orbit);
+
+        private static bool ThroughTheEarth(Vector3 a, Vector3 b)
+        {
+            Vector3 d = b - a;
+            return (a + d * Mathf.Clamp01(-Vector3.Dot(a, d) / Mathf.Max(d.sqrMagnitude, 1e-9f))).sqrMagnitude < 1f;
         }
 
         // ------------------------------------------------------------------ cleanup lasers
@@ -506,32 +564,67 @@ namespace Orbital.View
                 Debris.CaptureVanished(shell, _targets, want);
                 while (_targets.Count < want && Debris.PickVisible(shell, _rng, out var el)) _targets.Add(el);
             }
-            for (int i = 0; i < _targets.Count; i++) FireLaser(_targets[i], false, Vector3.zero, i * LaserStagger);
+            for (int i = 0; i < _targets.Count; i++) Shoot(new Zap { orbit = _targets[i], color = Laser }, i * LaserStagger);
             if (SweepCam != null) SweepCam.Swept(shell, _targets, removed);
         }
 
-        private void FireLaser(in OrbitalElements orbit, bool fixedTarget, Vector3 target, float delay)
+        private void Shoot(Zap zap, float delay)
         {
             if (_zaps.Count >= MaxLasers) return;
-            var zap = new Zap { orbit = orbit, fixedTarget = fixedTarget, target = target, start = _now + delay };
-            Vector3 aim = fixedTarget ? target : TargetOf(zap);
-            float r = aim.magnitude;
+            zap.start = _now + delay;
+            if (zap.shipId > 0 && zap.targetId > 0) _aims[zap.shipId] = (zap.target, zap.start); // a hunter turns to fire
+            Follow(ref zap);
+            float r = zap.target.magnitude;
             if (r < 1.001f) return;
-            // Site on the surface near the sub-target point, well inside the target's horizon so the beam clears Earth.
-            Vector3 up = aim / r;
-            float maxAngle = Mathf.Min(0.35f, 0.6f * Mathf.Acos(Mathf.Clamp(1f / r, -1f, 1f)));
-            Vector3 axis = Vector3.Cross(up, RandomDir());
-            if (axis.sqrMagnitude < 1e-6f) axis = Vector3.Cross(up, Vector3.right);
-            float angle = maxAngle * (0.3f + 0.7f * (float)_rng.NextDouble()) * Mathf.Rad2Deg;
-            zap.site = Quaternion.AngleAxis(angle, axis.normalized) * up * 1.003f;
+            bool own = zap.shipId <= 0 && !zap.station; // the player's
+            if (!own && zap.site.sqrMagnitude < 0.5f) return; // what fired it is already gone
+            if (own)
+            {
+                // Site on the surface near the sub-target point, well inside the target's horizon so the beam clears Earth.
+                Vector3 up = zap.target / r;
+                float maxAngle = Mathf.Min(0.35f, 0.6f * Mathf.Acos(Mathf.Clamp(1f / r, -1f, 1f)));
+                Vector3 axis = Vector3.Cross(up, RandomDir());
+                if (axis.sqrMagnitude < 1e-6f) axis = Vector3.Cross(up, Vector3.right);
+                float angle = maxAngle * (0.3f + 0.7f * (float)_rng.NextDouble()) * Mathf.Rad2Deg;
+                zap.site = Quaternion.AngleAxis(angle, axis.normalized) * up * 1.003f;
+            }
             zap.line = _linePool.Count > 0 ? _linePool.Pop() : WorldSpace.Line("CleanupLaser", transform, Laser, false, _laserMaterial);
             zap.line.positionCount = 2;
             zap.line.enabled = false;
             _zaps.Add(zap);
         }
 
-        private Vector3 TargetOf(in Zap z) =>
-            z.fixedTarget ? z.target : WorldSpace.ToUnity(z.orbit.PositionAt(_controller.RenderTime, _controller.Sim.Physics));
+        /// <summary>Moves both ends of a shot along with what they are on. One that is gone keeps its last place.</summary>
+        private void Follow(ref Zap z)
+        {
+            var sim = _controller.Sim;
+            if (z.targetId <= 0) z.target = PositionOf(z.orbit);
+            else if (sim.TryGetObject(z.targetId, out var o)) z.target = PositionOf(o);
+            if (z.shipId > 0)
+            {
+                if (sim.TryGetObject(z.shipId, out var ship)) z.site = PositionOf(ship);
+                if (_aims.TryGetValue(z.shipId, out var aim) && aim.start <= z.start) _aims[z.shipId] = (z.target, z.start);
+            }
+            else if (z.station && GroundLaserView.Current != null)
+            {
+                GroundLaserView.Current.AimAt(z.target);
+                z.site = GroundLaserView.Current.Muzzle;
+            }
+        }
+
+        /// <summary>A ship's attitude: flying as <paramref name="rot"/>, but nose to its target for as long as it fires.</summary>
+        public Quaternion Aimed(int shipId, Vector3 position, Quaternion rot)
+        {
+            if (!_aims.TryGetValue(shipId, out var aim)) return rot;
+            float t = _now - aim.start - LaserTravel - LaserHold - LaserFade;
+            if (t > TurnBack) { _aims.Remove(shipId); return rot; }
+            float share = Mathf.SmoothStep(0f, 1f, (_now - aim.start) / LaserTravel) * (1f - Mathf.SmoothStep(0f, 1f, t / TurnBack));
+            Vector3 to = aim.target - position;
+            return to.sqrMagnitude < 1e-10f ? rot : Quaternion.Slerp(rot, Quaternion.LookRotation(to, position), share);
+        }
+
+        private const float TurnBack = 0.7f;
+        private readonly Dictionary<int, (Vector3 target, float start)> _aims = new Dictionary<int, (Vector3, float)>();
 
         private void UpdateLasers()
         {
@@ -548,7 +641,8 @@ namespace Orbital.View
                     continue;
                 }
 
-                Vector3 target = TargetOf(z);
+                Follow(ref z);
+                Vector3 target = z.target;
                 float reach = Mathf.Clamp01(t / LaserTravel);
                 Vector3 tip = Vector3.Lerp(z.site, target, reach);
                 float fade = 1f - Mathf.Clamp01((t - LaserTravel - LaserHold) / LaserFade);
@@ -559,12 +653,12 @@ namespace Orbital.View
                 lr.SetPosition(1, tip);
                 lr.startWidth = Pixels(z.site, 2.6f * WorldSpace.GlowWidth) * fade;
                 lr.endWidth = Pixels(tip, 2.0f * WorldSpace.GlowWidth) * fade;
-                Color c = Color.Lerp(Laser, LaserCore, 0.35f * fade);
+                Color c = Color.Lerp(z.color, LaserCore, 0.35f * fade);
                 lr.startColor = new Color(c.r, c.g, c.b, 0.9f * fade);
                 lr.endColor = new Color(c.r, c.g, c.b, fade);
 
-                // Muzzle glow at the ground site while the beam is on.
-                if (fade > 0.2f) Emit(z.site, Vector3.zero, Scale(z.site) * 0.45f * fade, 0.06f, Laser);
+                // Muzzle glow where it is fired from while the beam is on.
+                if (fade > 0.2f) Emit(z.site, Vector3.zero, Scale(z.site) * 0.45f * fade, 0.06f, z.color);
 
                 if (!z.hit)
                 {
@@ -574,7 +668,7 @@ namespace Orbital.View
                     {
                         z.hit = true;
                         Flash(target, LaserCore, 1.3f, 0.25f);
-                        Flash(target, Laser, 0.9f, 0.5f);
+                        Flash(target, z.color, 0.9f, 0.5f);
                     }
                 }
                 else if (fade > 0.5f)

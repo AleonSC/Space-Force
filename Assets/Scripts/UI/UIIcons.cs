@@ -6,8 +6,8 @@ namespace Orbital.UI
     public enum Icon
     {
         Rocket, Satellite, Debris, Orbit, Camera, Asteroid, Menu, Coin, Shield, Sweep, Auto, Target, Radar, Warning,
-        Lost, Booster, Disposal, Parachute, Rideshare, Clock, Thruster, Formation, List, Laser, Net, Tug, Recycle, Gauge, Star, Check, Solar, Chevron,
-        Moon, Ice, Pause
+        Lost, Booster, Disposal, Parachute, Rideshare, Clock, Thruster, Formation, List, Laser, Hunter, Tug, Recycle, Gauge, Star, Check, Solar, Chevron,
+        Moon, Ice, Pause, Sweeper
     }
 
     /// <summary>The interface's line icons, drawn once at runtime from distance fields (no image files).</summary>
@@ -104,11 +104,14 @@ namespace Orbital.UI
                     return Min(Min(Disc(p, -0.62f, 0.5f, 0.12f), Disc(p, -0.62f, 0f, 0.12f), Disc(p, -0.62f, -0.5f, 0.12f)), Line(p, -0.24f, 0.5f, 0.7f, 0.5f), Line(p, -0.24f, 0f, 0.7f, 0f), Line(p, -0.24f, -0.5f, 0.4f, -0.5f));
                 case Icon.Laser:
                     return Min(Line(p, -0.75f, -0.75f, 0.2f, 0.2f), Disc(p, 0.34f, 0.34f, 0.17f), Min(Line(p, 0.34f, 0.7f, 0.34f, 0.88f), Line(p, 0.7f, 0.34f, 0.88f, 0.34f), Line(p, 0.6f, 0.6f, 0.74f, 0.74f)), Line(p, 0.06f, 0.62f, -0.06f, 0.74f), Line(p, 0.62f, 0.06f, 0.74f, -0.06f));
-                case Icon.Net:
+                case Icon.Hunter: // a swept-wing ship firing ahead
                 {
-                    float grid = Min(Mathf.Abs(Mathf.Abs(p.x + p.y) - 0.3f) * 0.707f, Mathf.Abs(Mathf.Abs(p.x - p.y) - 0.3f) * 0.707f) - 0.045f;
-                    return Min(Mathf.Max(grid, Disc(p, 0f, 0f, 0.7f)), Circle(p, 0f, 0f, 0.74f));
+                    var q = Turn(p, 45f);
+                    return Min(Poly(q, 0f, 0.32f, 0.62f, -0.78f, 0f, -0.46f, -0.62f, -0.78f), Line(q, 0f, 0.5f, 0f, 0.74f, 0.06f), Disc(q, 0f, 0.96f, 0.12f));
                 }
+                case Icon.Sweeper: // a ship with an open scoop, and what flies into it
+                    return Min(Box(p, -0.6f, 0f, 0.24f, 0.26f), Line(p, -0.4f, 0f, -0.02f, 0f), Arc(p, 0.42f, 0f, 0.46f, 95f, 265f),
+                        Min(Disc(p, 0.4f, 0.1f, 0.1f), Disc(p, 0.66f, -0.2f, 0.09f), Disc(p, 0.84f, 0.18f, 0.08f)));
                 case Icon.Tug:
                     return Min(Frame(p, -0.4f, 0f, 0.36f, 0.3f), Line(p, 0.04f, 0f, 0.3f, 0f), Arc(p, 0.62f, 0f, 0.32f, 60f, 300f), Line(p, -0.5f, -0.55f, -0.3f, -0.55f, 0.05f));
                 case Icon.Recycle:

@@ -296,14 +296,14 @@ namespace Orbital.View
             _orbit = o.orbit;
             _pushing = pushing;
             if (o.kind == ObjectKind.Fragment) { Cut(_models.Junk[o.id % _models.Junk.Length]); return; }
-            Cut(_models.Tracked(NameOf(o.kind), _objects.ModelOf(o)));
+            Cut(_models.Tracked(NameOf(o), _objects.ModelOf(o)));
         }
 
-        private static string NameOf(ObjectKind kind)
+        private static string NameOf(SpaceObject o)
         {
-            switch (kind)
+            switch (o.kind)
             {
-                case ObjectKind.DeadSatellite: return "Dead satellite";
+                case ObjectKind.DeadSatellite: return Payloads.IsShip(o.payload) ? "Dead " + Payloads.Name(o.payload) : "Dead satellite";
                 case ObjectKind.Booster: return "Spent core stage";
                 case ObjectKind.UpperStage: return "Spent upper stage";
                 case ObjectKind.Fairing: return "Payload fairing";

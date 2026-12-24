@@ -67,7 +67,7 @@ namespace Orbital.View
                     if (o.kind != ObjectKind.Satellite || o.shell != shell) continue;
                     var lr = _tracks[used] ?? (_tracks[used] = WorldSpace.Line("Track", transform, Color.white, true));
                     float h = WorldSpace.Hash01(o.id);
-                    lr.startColor = lr.endColor = Color.HSVToRGB(0.5f + 0.12f * h, 0.45f, 1f) * new Color(1, 1, 1, 0.13f);
+                    lr.startColor = lr.endColor = Color.HSVToRGB(o.IsShip ? 0.4f : 0.5f + 0.12f * h, 0.45f, 1f) * new Color(1, 1, 1, o.IsShip ? 0.3f : 0.13f);
                     lr.widthMultiplier = width;
                     lr.enabled = true;
                     Sample(o.orbit, t, k, lr);
