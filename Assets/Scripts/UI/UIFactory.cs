@@ -1,3 +1,4 @@
+using Orbital.Core;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -46,7 +47,7 @@ namespace Orbital.UI
             canvas.sortingOrder = 10;
             var scaler = go.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920, 1080);
+            scaler.referenceResolution = ScreenLayout.Reference;
             // Never smaller than the reference in either direction, so the panels cannot collide on odd aspect ratios.
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             go.AddComponent<GraphicRaycaster>();
@@ -190,7 +191,7 @@ namespace Orbital.UI
             tmp.richText = true;
             tmp.textWrappingMode = TextWrappingModes.Normal;
             tmp.overflowMode = TextOverflowModes.Overflow;
-            tmp.text = initial;
+            tmp.text = Wording.For(initial);
             return tmp;
         }
 
@@ -211,7 +212,12 @@ namespace Orbital.UI
             nav.mode = Navigation.Mode.None; // arrow keys and Tab belong to the game
             button.navigation = nav;
             background.gameObject.AddComponent<PointerFeedback>().Init(button, cut);
-            if (onClick != null) button.onClick.AddListener(onClick);
+            if (onClick != null)
+            {
+                var control = background.gameObject;
+                button.onClick.AddListener(() => { if (!Tip.WasRead(control)) onClick(); });
+            }
+            if (ScreenLayout.Touch) background.raycastPadding = Vector4.one * -3f; // fingers are not precise
             // Deselect after clicking, otherwise Space (the Launch hotkey) would also "submit" this button again.
             button.onClick.AddListener(ClearSelection);
             return button;
@@ -259,9 +265,23 @@ namespace Orbital.UI
             _icon = UIFactory.Glyph("Icon", Root, icon, UIFactory.DimTextColor);
             UIFactory.Pin(_icon.rectTransform, new Vector2(0, 0.5f), 11, 0, 19, 19);
             var t = UIFactory.Text("Label", Root, 14.5f, UIFactory.TextColor, TextAlignmentOptions.Midline,
-                label + " <size=12><color=#8AA0C0>[" + key + "]</color></size>");
+                label + (ScreenLayout.Touch ? "" : " <size=12><color=#8AA0C0>[" + key + "]</color></size>"));
             t.textWrappingMode = TextWrappingModes.NoWrap;
             UIFactory.Stretch(t.rectTransform, 32, 0, 6, 0);
+        }
+
+        /// <summary>For small screens: the name in small letters under the icon.</summary>
+        public ToggleChip(Transform parent, string label, Icon icon, Color accent, UnityAction onClick)
+        {
+            _accent = accent;
+            UIFactory.Button(label, parent, UIFactory.SegmentColor, onClick, out _bg);
+            Root = _bg.rectTransform;
+            _border = UIFactory.Border(_bg, UIFactory.StrongLineColor);
+            _icon = UIFactory.Glyph("Icon", Root, icon, UIFactory.DimTextColor);
+            UIFactory.Pin(_icon.rectTransform, new Vector2(0.5f, 1), 0, -5, 19, 19);
+            var t = UIFactory.Text("Label", Root, 12, UIFactory.TextColor, TextAlignmentOptions.Bottom, label);
+            t.textWrappingMode = TextWrappingModes.NoWrap;
+            UIFactory.Stretch(t.rectTransform, 0, 0, 0, 3);
         }
 
         public void Set(bool on)

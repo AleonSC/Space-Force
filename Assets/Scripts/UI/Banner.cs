@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Orbital.Core;
 using Orbital.View;
 using TMPro;
 using UnityEngine;
@@ -12,7 +13,8 @@ namespace Orbital.UI
     /// </summary>
     public sealed class Banner
     {
-        private const float In = 0.35f, Hold = 2.8f, Out = 0.45f, Width = 560f;
+        private const float In = 0.35f, Hold = 2.8f, Out = 0.45f;
+        private static float Width => ScreenLayout.Compact ? 500f : 560f;
 
         private struct Message
         {
@@ -49,7 +51,7 @@ namespace Orbital.UI
             UIFactory.Place(_icon.rectTransform, 27, 20, 38, 38);
             _kicker = UIFactory.Label("Kicker", _rt, "", 13);
             UIFactory.Stretch(_kicker.rectTransform, 92, 15, 16, 40);
-            _body = UIFactory.Display("Body", _rt, 21, UIFactory.TextColor, TextAlignmentOptions.TopLeft);
+            _body = UIFactory.Display("Body", _rt, ScreenLayout.Compact ? 18 : 21, UIFactory.TextColor, TextAlignmentOptions.TopLeft);
             UIFactory.Stretch(_body.rectTransform, 92, 34, 16, 8);
             glass.gameObject.SetActive(false);
         }
@@ -59,6 +61,7 @@ namespace Orbital.UI
 
         public void Show(string kicker, string body, Color color, Icon icon, Sfx? sound)
         {
+            kicker = Wording.For(kicker);
             // Drop duplicates of what is already queued (e.g. warnings flickering at a threshold).
             foreach (var m in _queue) if (m.body == body) return;
             _queue.Enqueue(new Message { kicker = kicker, body = body, color = color, icon = icon, sound = sound });

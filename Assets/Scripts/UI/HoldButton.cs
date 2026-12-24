@@ -27,5 +27,6 @@ namespace Orbital.UI
         public void OnPointerEnter(PointerEventData e) => _inside = true;
         public void OnPointerExit(PointerEventData e) => _inside = false;
         private void OnDisable() => _down = false;
+        private void OnApplicationPause(bool paused) => _down &= !paused; // the release may never arrive
     }
 }

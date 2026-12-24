@@ -33,11 +33,18 @@ namespace Orbital.Core
         }
         private bool _launchCamOn;
 
-        /// <summary>UI intent: the satellite tracker is open. It shares its place with the Moon base.</summary>
+        /// <summary>UI intent: the satellite tracker is open. It shares its place with the Moon base, and on small screens
+        /// with the mining planner.</summary>
         public bool TrackerOpen
         {
             get => _trackerOpen;
-            set { _trackerOpen = value; if (value) MoonMode = false; }
+            set
+            {
+                _trackerOpen = value;
+                if (!value) return;
+                MoonMode = false;
+                if (ScreenLayout.Compact) _recoveryMode = false;
+            }
         }
         private bool _trackerOpen;
 
@@ -116,7 +123,13 @@ namespace Orbital.Core
         public bool RecoveryMode
         {
             get => _recoveryMode;
-            set { _recoveryMode = value; if (value) MoonMode = false; }
+            set
+            {
+                _recoveryMode = value;
+                if (!value) return;
+                MoonMode = false;
+                if (ScreenLayout.Compact) _trackerOpen = false;
+            }
         }
         private bool _recoveryMode;
         /// <summary>Target asteroid id, or -1.</summary>
@@ -334,9 +347,25 @@ namespace Orbital.Core
             SaveSystem.TrySave(State);
         }
 
+        /// <summary>When the game went to the background (Unix seconds), 0 while it is in front.</summary>
+        private double _leftAt;
+
+        /// <summary>Phones stop a game while another app is in front: it catches up on that time as it does after a restart.</summary>
         private void OnApplicationPause(bool paused)
         {
-            if (paused) Save();
+            if (paused)
+            {
+                Save();
+                _leftAt = SaveSystem.NowUnixSeconds();
+                return;
+            }
+            double away = _leftAt > 0 ? SaveSystem.NowUnixSeconds() - _leftAt : 0;
+            _leftAt = 0;
+            // Short looks elsewhere are not worth a line in the log.
+            if (Sim == null || !Application.isMobilePlatform || TimeScale <= 0f || away < 5) return;
+            Sim.SetSweeping(false);
+            Sim.SimulateOffline(away);
+            _accumulator = 0;
         }
 
         private void OnApplicationQuit() => Save();

@@ -14,12 +14,15 @@ namespace Orbital.UI
     /// Hover the mouse over anything in space (satellites, stages, fairings, fragments, rockets, asteroids, the Moon base) to get
     /// a small box saying what it is, with its band, altitude, speed and orbit. Picking is done in screen space:
     /// every object is projected and the nearest one within a few pixels of the cursor wins (objects behind the
-    /// Earth or the Moon are skipped). A bracket closes in on the hovered object.
+    /// Earth or the Moon are skipped). A bracket closes in on the hovered object. On a touch screen a tap picks an object,
+    /// and the box stays with it until another tap.
     /// </summary>
     public sealed class HoverInfo : MonoBehaviour
     {
         /// <summary>Pick radius in reference (1080p) pixels.</summary>
         private const float PickRadius = 14f;
+        /// <summary>The same for a finger, in canvas units.</summary>
+        private const float FingerRadius = 40f;
         private const float BoxWidth = 312f, TextLeft = 48f, PadRight = 12f, PadY = 12f;
         private const float RefreshInterval = 0.1f;
 
@@ -35,6 +38,8 @@ namespace Orbital.UI
         private int _index, _shownId = -1;
         private Vector3 _targetPos, _targetVel;
         private float _refresh, _lock;
+        private TargetType _held; // picked by a tap
+        private int _heldId;
 
         public static HoverInfo Create(RectTransform root, GameController controller, System.Func<bool> blocked)
         {
@@ -72,17 +77,16 @@ namespace Orbital.UI
 
         private void LateUpdate()
         {
-            Vector2 mouse = GameInput.MousePosition;
-            bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
             var cam = Camera.main;
-            if (cam == null || _blocked() || overUi || !Pick(cam, mouse))
+            float uiScale = ((RectTransform)transform).lossyScale.x;
+            bool touch = TouchInput.Active;
+            if (cam == null || _blocked() || !(touch ? PickByTap(cam, FingerRadius * uiScale) : PickByMouse(cam)))
             {
                 _type = TargetType.None;
                 Show(false);
                 return;
             }
 
-            float uiScale = ((RectTransform)transform).lossyScale.x;
             Vector3 screen = cam.WorldToScreenPoint(_targetPos);
             _marker.position = new Vector3(screen.x, screen.y, 0);
 
@@ -97,21 +101,120 @@ namespace Orbital.UI
                 _refresh = RefreshInterval;
                 _shownId = id;
                 _shownType = _type;
-                _text.text = Describe();
+                _text.text = Wording.For(Describe());
                 _icon.sprite = UIIcons.Get(IconFor(out Color tint));
                 _icon.color = tint;
                 float h = _text.GetPreferredValues(_text.text, BoxWidth - TextLeft - PadRight, 0).y + PadY * 2;
                 _box.sizeDelta = new Vector2(BoxWidth, h);
             }
             Show(true);
+            if (touch) { PlaceBeside(cam, screen, uiScale); return; }
 
             // Box beside the cursor, flipped to stay on screen.
-            Vector2 size = _box.sizeDelta * uiScale;
+            Vector2 mouse = GameInput.MousePosition, size = _box.sizeDelta * uiScale;
             float gap = 18f * uiScale;
             bool left = mouse.x + gap + size.x > Screen.width;
             bool down = mouse.y + gap + size.y > Screen.height;
             _box.pivot = new Vector2(left ? 1 : 0, down ? 1 : 0);
             _box.position = new Vector3(mouse.x + (left ? -gap : gap), mouse.y + (down ? -gap : gap), 0);
+        }
+
+        private bool PickByMouse(Camera cam)
+        {
+            _held = TargetType.None;
+            bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            return !overUi && Pick(cam, GameInput.MousePosition, PickRadius * Screen.height / 1080f);
+        }
+
+        /// <summary>Picks what is tapped, and finds it again in the frames after that.</summary>
+        private bool PickByTap(Camera cam, float radius)
+        {
+            if (TouchInput.Tapped(out Vector2 at))
+            {
+                bool hit = Pick(cam, at, radius);
+                int id = hit ? TargetId() : -1;
+                if (_type == _held && id == _heldId) hit = false; // a second tap lets go
+                _held = hit ? _type : TargetType.None;
+                _heldId = id;
+            }
+            if (_held == TargetType.None) return false;
+            if (Find()) return true;
+            _held = TargetType.None; // it is gone
+            return false;
+        }
+
+        /// <summary>The box beside the object it is about, on the side with more room. Behind the Earth or the Moon the object is not marked.</summary>
+        private void PlaceBeside(Camera cam, Vector3 screen, float uiScale)
+        {
+            Vector3 eye = cam.transform.position, moon = _moon;
+            bool seen = screen.z > 0f && !Behind(eye, _targetPos, 0.98f) && (_type == TargetType.Moon || !Behind(eye - moon, _targetPos - moon, _moon.w * _moon.w * 0.98f));
+            if (_marker.gameObject.activeSelf != seen) _marker.gameObject.SetActive(seen);
+            Vector2 size = _box.sizeDelta * uiScale, half = size * 0.5f, at = screen;
+            if (screen.z <= 0f) at = new Vector2(Screen.width, Screen.height) * 0.5f;
+            float gap = 34f * uiScale, edge = 6f * uiScale;
+            bool left = at.x > Screen.width * 0.5f;
+            at.x += (gap + half.x) * (left ? -1f : 1f);
+            at.x = Mathf.Clamp(at.x, (ScreenLayout.Left * uiScale) + edge + half.x, Screen.width - (ScreenLayout.Right * uiScale) - edge - half.x);
+            at.y = Mathf.Clamp(at.y, (ScreenLayout.Bottom * uiScale) + edge + half.y, Screen.height - (ScreenLayout.Top * uiScale) - edge - half.y);
+            _box.pivot = new Vector2(0.5f, 0.5f);
+            _box.position = new Vector3(at.x, at.y, 0);
+        }
+
+        /// <summary>Finds the held object again, wherever it is now.</summary>
+        private bool Find()
+        {
+            var sim = _controller.Sim;
+            var state = sim.State;
+            double t = _controller.RenderTime;
+            Vector3 moon = WorldSpace.ToUnity(sim.Moon.PositionAt(t));
+            _moon = new Vector4(moon.x, moon.y, moon.z, (float)sim.Moon.Radius);
+            Vec3d p, v;
+            switch (_held)
+            {
+                case TargetType.Object:
+                    for (int i = 0; i < state.objects.Count; i++)
+                    {
+                        if (state.objects[i].id != _heldId) continue;
+                        state.objects[i].orbit.StateAt(t, sim.Physics, out p, out v);
+                        return Set(TargetType.Object, i, WorldSpace.ToUnity(p), WorldSpace.ToUnity(v));
+                    }
+                    return false;
+                case TargetType.Ascent:
+                case TargetType.MoonShip:
+                    for (int i = 0; i < state.launches.Count; i++)
+                    {
+                        var l = state.launches[i];
+                        if (l.id != _heldId) continue;
+                        if (l.phase == 0 && t >= l.t0) return Set(TargetType.Ascent, i, Trajectory.Ascent(sim, l, t, out Vector3 dir), dir);
+                        if (l.phase != 3 || !l.IsLunar) return false;
+                        sim.MoonShipAt(l, t, out p, out v, out _);
+                        return Set(TargetType.MoonShip, i, WorldSpace.ToUnity(p), WorldSpace.ToUnity(v));
+                    }
+                    return false;
+                case TargetType.Booster:
+                    for (int i = 0; i < state.homebound.Count; i++)
+                    {
+                        var b = state.homebound[i];
+                        if (b.flight.id != _heldId) continue;
+                        if (t < b.flight.ascentEnd || t >= b.landTime) return false;
+                        sim.BoosterAt(b.flight, t, out p, out v, out _, out _);
+                        return Set(TargetType.Booster, i, WorldSpace.ToUnity(p), WorldSpace.ToUnity(v));
+                    }
+                    return false;
+                case TargetType.Asteroid:
+                    for (int i = 0; i < state.asteroids.Count; i++)
+                        if (state.asteroids[i].id == _heldId)
+                            return AsteroidView.Current != null && AsteroidView.Current.TryGet(i, out Vector3 at, out Vector3 speed, out _, out _) && Set(TargetType.Asteroid, i, at, speed);
+                    return false;
+                case TargetType.MoonSite:
+                    return MoonView.Current != null && Set(TargetType.MoonSite, _heldId, MoonView.Current.SitePosition(_heldId), Vector3.zero);
+                case TargetType.GroundLaser:
+                    return GroundLaserView.Current != null && GroundLaserView.Current.Built && Set(TargetType.GroundLaser, 0, GroundLaserView.Current.Position, Vector3.zero);
+                case TargetType.Moon:
+                    sim.Moon.StateAt(t, out p, out v);
+                    return Set(TargetType.Moon, 0, WorldSpace.ToUnity(p), WorldSpace.ToUnity(v));
+                default: return false;
+            }
         }
 
         private int TargetId()
@@ -122,16 +225,17 @@ namespace Orbital.UI
                 case TargetType.MoonShip:
                 case TargetType.Ascent: return _controller.Sim.State.launches[_index].id;
                 case TargetType.Booster: return _controller.Sim.State.homebound[_index].flight.id;
+                case TargetType.Asteroid: return _controller.Sim.State.asteroids[_index].id;
                 default: return _index;
             }
         }
 
         // ------------------------------------------------------------------ picking
 
-        private bool Pick(Camera cam, Vector2 mouse)
+        /// <param name="radius">In screen pixels.</param>
+        private bool Pick(Camera cam, Vector2 mouse, float radius)
         {
-            float best = PickRadius * Screen.height / 1080f;
-            best *= best;
+            float best = radius * radius;
             _type = TargetType.None;
             Vector3 camPos = cam.transform.position;
             var sim = _controller.Sim;
@@ -185,7 +289,7 @@ namespace Orbital.UI
             if (laser != null && laser.Built && Consider(cam, camPos, mouse, laser.Position, ref best)) { Set(TargetType.GroundLaser, 0, laser.Position, Vector3.zero); return true; }
             // The Moon base's sites, with a wider reach (they are larger), and last the Moon as a whole while it is small.
             float pixel = 2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Screen.height;
-            best = Mathf.Pow(26f * Screen.height / 1080f, 2);
+            best = Mathf.Pow(Mathf.Max(26f * Screen.height / 1080f, radius), 2);
             if (MoonView.Current != null)
                 for (int i = 0; i < _controller.Config.moonBuildings.Length; i++)
                 {
@@ -195,7 +299,7 @@ namespace Orbital.UI
                 }
             if (_type != TargetType.None) return true;
             float across = _moon.w / ((moon - camPos).magnitude * pixel);
-            best = Mathf.Pow(Mathf.Max(across, PickRadius * Screen.height / 1080f), 2);
+            best = Mathf.Pow(Mathf.Max(across, radius), 2);
             Vector4 whole = _moon;
             _moon.w = 0; // it does not hide itself
             bool hit = across < 90f * Screen.height / 1080f && Consider(cam, camPos, mouse, moon, ref best);
@@ -208,12 +312,13 @@ namespace Orbital.UI
 
         private Vector4 _moon; // centre and radius
 
-        private void Set(TargetType type, int index, Vector3 pos, Vector3 vel)
+        private bool Set(TargetType type, int index, Vector3 pos, Vector3 vel)
         {
             _type = type;
             _index = index;
             _targetPos = pos;
             _targetVel = vel;
+            return true;
         }
 
         /// <summary>True if p is on screen, in front of the Earth and the Moon, and closer to the cursor than the best so far.</summary>

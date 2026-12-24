@@ -13,8 +13,9 @@ namespace Orbital.Simulation
     /// </summary>
     public sealed partial class SimulationService
     {
-        /// <summary>Share of the climb flown at the steady slow pace; the rest is the speeding up at the end.</summary>
-        private const double SlowShare = 0.5;
+        /// <summary>Share of the climb flown at the steady slow pace; the rest is the speeding up at the end. The smaller it
+        /// is, the earlier and gentler that begins, and the slower the start.</summary>
+        private const double SlowShare = 0.35;
 
         private readonly Dictionary<(double inc, bool ascending), AscentProfile> _climbs = new Dictionary<(double, bool), AscentProfile>();
 
@@ -92,14 +93,14 @@ namespace Orbital.Simulation
 
         /// <summary>
         /// Where a rocket is on its way to the transfer burn at game time <paramref name="t"/>, and which way it points:
-        /// under power, or gliding round the parking orbit if it has to wait for its burn there.
+        /// under power, or gliding round the parking orbit if it has to wait for its burn there. The rocket only becomes a
+        /// tracked object at the first tick after that burn: until then this follows its transfer orbit, so it never waits.
         /// </summary>
         public void AscentAt(LaunchRecord l, double t, out Vec3d position, out Vec3d direction)
         {
-            t = Math.Min(t, l.ascentEnd);
             if (t > l.ascentEnd - l.coast)
             {
-                ParkingOrbit(l).StateAt(t, _k, out position, out Vec3d v);
+                (t > l.ascentEnd ? TransferOrbit(l) : ParkingOrbit(l)).StateAt(t, _k, out position, out Vec3d v);
                 direction = v.Normalized;
                 return;
             }
